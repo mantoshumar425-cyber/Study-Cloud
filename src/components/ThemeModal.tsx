@@ -24,6 +24,14 @@ export const ThemeModal: React.FC<ThemeModalProps> = ({
 }) => {
   const themes: ThemeOption[] = [
     {
+      id: 'light',
+      name: 'White Mode (Default)',
+      desc: 'Bright & crisp clean white',
+      icon: Sun,
+      previewBg: '#ffffff',
+      previewAccent: '#2563eb',
+    },
+    {
       id: 'dark',
       name: 'Dark Mode',
       desc: 'Sleek midnight look',
@@ -86,14 +94,6 @@ export const ThemeModal: React.FC<ThemeModalProps> = ({
       icon: Zap,
       previewBg: '#0a0b10',
       previewAccent: '#00f0ff',
-    },
-    {
-      id: 'light',
-      name: 'Light Mode',
-      desc: 'Bright & clean daytime',
-      icon: Sun,
-      previewBg: '#f8fafc',
-      previewAccent: '#4f46e5',
     },
   ];
 

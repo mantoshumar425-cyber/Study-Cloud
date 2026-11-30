@@ -50,97 +50,115 @@ export const BatchCard: React.FC<BatchCardProps> = ({
     }
   };
 
+  const kickerText = [
+    batch.exam,
+    batch.class ? `Class ${batch.class}` : '',
+    batch.language,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
   return (
     <div
       onClick={() => onSelect(batch)}
       onMouseEnter={schedulePrefetch}
       onMouseLeave={cancelPrefetch}
       onTouchStart={schedulePrefetch}
-      className="group relative flex flex-col overflow-hidden rounded-3xl border border-[var(--card-border)] bg-[var(--card-bg)] shadow-[var(--card-shadow)] transition-all duration-300 hover:-translate-y-1 hover:border-[var(--primary-color)]/70 hover:shadow-xl cursor-pointer"
+      className="group relative flex flex-col overflow-hidden rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] shadow-[var(--card-shadow)] transition-all duration-200 hover:-translate-y-0.5 hover:border-[var(--primary-color)]/60 hover:shadow-lg cursor-pointer"
     >
-      {/* Banner / Thumbnail */}
-      <div className="relative aspect-video w-full overflow-hidden bg-slate-900/60">
+      {/* Thumbnail Area */}
+      <div className="relative aspect-[16/10] w-full overflow-hidden bg-[var(--bg-tertiary)]">
         {!imgError && batch.photo ? (
           <img
             src={batch.photo}
             alt={batch.name}
             loading="lazy"
             decoding="async"
+            referrerPolicy="no-referrer"
             onError={() => setImgError(true)}
             className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
           />
         ) : (
-          <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-indigo-950 via-slate-900 to-purple-950 p-4 text-center">
-            <GraduationCap className="h-10 w-10 text-indigo-400 opacity-80 mb-1.5" />
-            <span className="font-['Sora'] text-xs sm:text-sm font-bold text-slate-200 line-clamp-2">
+          <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-amber-50 via-orange-50 to-amber-100 p-3 text-center">
+            <div className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-slate-900/80 bg-white shadow-sm mb-1.5">
+              <GraduationCap className="h-5 w-5 text-slate-900" />
+            </div>
+            <span className="font-['Sora'] text-[11px] font-extrabold text-slate-800 line-clamp-2">
               {batch.name}
             </span>
           </div>
         )}
 
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/65 via-transparent to-black/25" />
-
         {/* Favorite Heart Button */}
         <button
+          type="button"
           onClick={handleFavoriteClick}
-          className={`absolute top-2.5 right-2.5 z-10 flex h-8 w-8 items-center justify-center rounded-full backdrop-blur-md transition-all active:scale-90 ${
+          className={`absolute top-2 right-2 z-10 flex h-7 w-7 items-center justify-center rounded-full backdrop-blur-md transition-all active:scale-90 ${
             isFavorite
-              ? 'bg-pink-600 text-white shadow-md shadow-pink-600/40'
-              : 'bg-black/55 text-white hover:bg-black/75 hover:text-pink-400'
+              ? 'bg-pink-600 text-white shadow-md shadow-pink-600/30'
+              : 'bg-slate-900/55 text-white hover:bg-slate-900/80 hover:text-pink-300'
           }`}
           title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+          aria-label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
         >
-          <Heart className={`h-4 w-4 ${isFavorite ? 'fill-white' : ''}`} />
+          <Heart className={`h-3.5 w-3.5 ${isFavorite ? 'fill-white' : ''}`} />
         </button>
 
-        {/* Exam & Class Strip */}
-        {(batch.exam || batch.class) && (
-          <div className="absolute top-2.5 left-2.5 rounded-lg bg-black/70 px-2.5 py-0.5 text-[10px] font-bold tracking-wide text-white backdrop-blur-md border border-white/10">
-            {[batch.exam, batch.class ? `Class ${batch.class}` : ''].filter(Boolean).join(' · ')}
-          </div>
-        )}
-
         {/* Hover Signature Quick Play Orb */}
-        <div className="absolute inset-0 flex items-center justify-center bg-black/35 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+        <div className="absolute inset-0 flex items-center justify-center bg-slate-950/35 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
           <button
+            type="button"
             onClick={handlePlayClick}
-            className="sc-play-orb h-14 w-14"
+            className="sc-play-orb h-11 w-11"
             title="Start Lectures"
+            aria-label="Start Lectures"
           >
-            <Play className="h-6 w-6 fill-current ml-0.5" />
+            <Play className="h-5 w-5 fill-current ml-0.5" />
           </button>
         </div>
-
-        {/* Language Tag */}
-        {batch.language && (
-          <div className="absolute bottom-2.5 left-2.5 rounded-md bg-[var(--primary-color)]/95 px-2 py-0.5 text-[10px] font-extrabold text-white shadow-sm">
-            {batch.language}
-          </div>
-        )}
       </div>
 
-      {/* Content */}
-      <div className="flex flex-1 flex-col p-4">
-        <h3 className="font-['Sora'] text-[14.5px] sm:text-[15.5px] font-extrabold tracking-[-0.015em] text-[var(--text-primary)] line-clamp-2 leading-[1.35] group-hover:text-[var(--primary-color)] transition-colors">
+      {/* Card Body */}
+      <div className="flex flex-1 flex-col p-3 sm:p-3.5">
+        {kickerText && (
+          <p className="text-[10px] font-extrabold uppercase tracking-[0.06em] text-rose-600 line-clamp-1 mb-1">
+            {kickerText}
+          </p>
+        )}
+
+        <h3 className="font-['Sora'] text-[13.5px] sm:text-[15px] font-extrabold tracking-[-0.015em] text-[var(--text-primary)] line-clamp-2 leading-[1.32] group-hover:text-[var(--primary-color)] transition-colors">
           {batch.name}
         </h3>
 
         {batch.byName && (
-          <p className="mt-1.5 text-[12px] font-medium text-[var(--text-secondary)]/90 line-clamp-1">
-            {batch.byName}
+          <p className="mt-1 text-[11px] font-medium text-[var(--text-secondary)] line-clamp-1 flex items-center gap-1">
+            <BookOpen className="h-3 w-3 shrink-0 text-[var(--text-tertiary)]" />
+            <span className="truncate">{batch.byName}</span>
           </p>
         )}
 
-        <div className="mt-auto pt-3 flex items-center justify-between border-t border-[var(--card-border)] text-[11.5px] text-[var(--text-secondary)]">
-          <div className="flex items-center gap-1.5">
-            <BookOpen className="h-3.5 w-3.5 text-[var(--primary-color)]" />
-            <span className="font-semibold tracking-tight">{batch.isVidyapeeth ? 'Vidyapeeth' : 'Lectures + Notes'}</span>
-          </div>
-          {batch.amount !== undefined && (
-            <span className="font-mono tabular-nums font-extrabold text-emerald-400">
-              {batch.amount > 0 ? `₹${batch.amount}` : 'Free Access'}
+        <div className="mt-auto pt-2.5 space-y-2.5">
+          <div className="flex items-baseline gap-2">
+            <span className="font-['Sora'] text-sm sm:text-base font-extrabold text-[var(--text-primary)] tabular-nums">
+              FREE
             </span>
-          )}
+            {batch.amount !== undefined && batch.amount > 0 && (
+              <span className="font-mono text-xs font-semibold text-[var(--text-tertiary)] line-through tabular-nums">
+                ₹{batch.amount}
+              </span>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelect(batch);
+            }}
+            className="sc-card-cta w-full rounded-xl py-2 px-3 text-center text-xs font-extrabold shadow-sm transition active:scale-[0.98] whitespace-nowrap"
+          >
+            {batch.isVidyapeeth ? 'Explore Center' : 'Enroll Now'}
+          </button>
         </div>
       </div>
     </div>

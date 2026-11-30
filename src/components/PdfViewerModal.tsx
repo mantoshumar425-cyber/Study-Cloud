@@ -441,18 +441,18 @@ export const PdfViewerModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-[90] flex h-[100dvh] w-full flex-col bg-[#05110b]/98 text-slate-100 backdrop-blur-md">
+    <div className="fixed inset-0 z-[90] flex h-[100dvh] w-full flex-col bg-slate-100 text-slate-900">
       {/* Top Reader Toolbar */}
-      <div className="flex h-14 sm:h-16 shrink-0 items-center justify-between gap-2 border-b border-emerald-500/20 bg-[#0a1c13] px-3 sm:px-5">
+      <div className="flex h-14 sm:h-16 shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 sm:px-5 shadow-xs">
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#22C55E]/30 bg-[#16A34A]/20 text-[#4ade80]">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-blue-200 bg-blue-50 text-blue-600">
             <FileText className="h-4.5 w-4.5" />
           </div>
           <div className="min-w-0">
-            <h3 className="font-['Sora'] text-xs sm:text-sm font-bold text-white truncate">
+            <h3 className="font-['Sora'] text-xs sm:text-sm font-bold text-slate-900 truncate">
               {title}
             </h3>
-            <p className="font-mono text-[11px] text-emerald-200/70 flex items-center gap-1.5">
+            <p className="font-mono text-[11px] text-slate-500 flex items-center gap-1.5 tabular-nums">
               <span>
                 {loading
                   ? 'Opening HD inline PDF reader...'
@@ -460,20 +460,18 @@ export const PdfViewerModal: React.FC = () => {
                   ? `Page ${currentPage}/${numPages} · Inline Viewer`
                   : 'PDF Preview'}
               </span>
-              <span className="rounded bg-[#16A34A]/30 border border-[#22C55E]/40 px-1.5 py-0.5 text-[9px] font-extrabold tracking-wider text-[#4ade80]">
-                HD
-              </span>
+              <span className="font-extrabold tracking-wider text-blue-600">HD</span>
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {/* Zoom controls */}
-          <div className="hidden sm:flex items-center gap-1 rounded-xl border border-emerald-500/25 bg-[#16A34A]/15 px-1.5 py-1">
+          <div className="hidden sm:flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-1.5 py-1">
             <button
               type="button"
               onClick={() => setZoom((z) => Math.max(0.6, Number((z - 0.15).toFixed(2))))}
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-emerald-100 hover:bg-[#16A34A] hover:text-white transition"
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-700 hover:bg-blue-600 hover:text-white transition"
               title="Zoom Out"
             >
               <ZoomOut className="h-3.5 w-3.5" />
@@ -481,7 +479,7 @@ export const PdfViewerModal: React.FC = () => {
             <button
               type="button"
               onClick={() => setZoom(1)}
-              className="px-1.5 font-mono text-[11px] font-bold text-white hover:text-[#4ade80]"
+              className="px-1.5 font-mono text-[11px] font-bold text-slate-800 hover:text-blue-600 tabular-nums"
               title="Reset Zoom"
             >
               {Math.round(zoom * 100)}%
@@ -489,7 +487,7 @@ export const PdfViewerModal: React.FC = () => {
             <button
               type="button"
               onClick={() => setZoom((z) => Math.min(3, Number((z + 0.2).toFixed(2))))}
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-emerald-100 hover:bg-[#16A34A] hover:text-white transition"
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-700 hover:bg-blue-600 hover:text-white transition"
               title="Zoom In"
             >
               <ZoomIn className="h-3.5 w-3.5" />
@@ -501,10 +499,10 @@ export const PdfViewerModal: React.FC = () => {
             type="button"
             disabled={savingBookmark || loading}
             onClick={() => void handleToggleBookmarkPage()}
-            className={`flex h-9 items-center gap-1.5 rounded-xl border px-2.5 sm:px-3 text-xs font-bold transition ${
+            className={`flex h-9 items-center gap-1.5 rounded-xl border px-2.5 sm:px-3 text-xs font-bold transition whitespace-nowrap ${
               isCurrentPageBookmarked
-                ? 'border-[#22C55E] bg-[#16A34A] text-white'
-                : 'border-emerald-500/25 bg-emerald-950/60 text-emerald-100 hover:bg-[#16A34A]/25'
+                ? 'border-blue-600 bg-blue-600 text-white'
+                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
             }`}
             title={isCurrentPageBookmarked ? `Page ${currentPage} Bookmarked` : `Bookmark Page ${currentPage}`}
           >
@@ -518,14 +516,14 @@ export const PdfViewerModal: React.FC = () => {
           <button
             type="button"
             onClick={() => setShowBookmarksDrawer((prev) => !prev)}
-            className={`flex h-9 items-center gap-1 rounded-xl border px-2.5 text-xs font-bold transition ${
+            className={`flex h-9 items-center gap-1 rounded-xl border px-2.5 text-xs font-bold transition whitespace-nowrap ${
               showBookmarksDrawer
-                ? 'border-[#22C55E] bg-[#16A34A]/30 text-[#4ade80]'
-                : 'border-emerald-500/25 bg-emerald-950/60 text-emerald-100 hover:bg-[#16A34A]/25'
+                ? 'border-blue-600 bg-blue-50 text-blue-700'
+                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
             }`}
             title="View Saved Page Bookmarks"
           >
-            <span className="font-mono text-[11px]">{currentPdfBookmarks.length}</span>
+            <span className="font-mono text-[11px] tabular-nums">{currentPdfBookmarks.length}</span>
             <span className="hidden md:inline">Saved</span>
           </button>
 
@@ -533,12 +531,12 @@ export const PdfViewerModal: React.FC = () => {
           <button
             type="button"
             onClick={() => setNightMode((prev) => !prev)}
-            className={`flex h-9 items-center gap-1.5 rounded-xl border px-2.5 sm:px-3 text-xs font-bold transition ${
+            className={`flex h-9 items-center gap-1.5 rounded-xl border px-2.5 sm:px-3 text-xs font-bold transition whitespace-nowrap ${
               nightMode
-                ? 'border-[#22C55E] bg-[#16A34A]/30 text-[#4ade80]'
-                : 'border-emerald-500/25 bg-emerald-950/60 text-emerald-100 hover:bg-[#16A34A]/25'
+                ? 'border-slate-800 bg-slate-900 text-white'
+                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
             }`}
-            title="Toggle Night Reading Mode"
+            title="Toggle Page Night Invert Mode"
           >
             {nightMode ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
             <span className="hidden md:inline">{nightMode ? 'Day' : 'Dark'}</span>
@@ -549,7 +547,7 @@ export const PdfViewerModal: React.FC = () => {
             type="button"
             disabled={downloading}
             onClick={handleExplicitDownload}
-            className="flex h-9 items-center gap-1.5 rounded-xl bg-[#16A34A] px-3 text-xs font-bold text-white shadow-[0_0_14px_rgba(34,197,94,0.35)] hover:bg-[#22C55E] disabled:opacity-60 transition"
+            className="flex h-9 items-center gap-1.5 rounded-xl bg-blue-600 px-3 text-xs font-bold text-white shadow-sm hover:bg-blue-700 disabled:opacity-60 transition whitespace-nowrap"
             title="Download PDF"
           >
             {downloading ? (
@@ -566,7 +564,7 @@ export const PdfViewerModal: React.FC = () => {
           <button
             type="button"
             onClick={() => setPdfRequest(null)}
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-500/25 bg-emerald-950/60 text-emerald-100 hover:border-[#22C55E] hover:bg-[#16A34A] hover:text-white transition"
+            className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-100 transition"
             aria-label="Close PDF Viewer"
             title="Close"
           >
@@ -576,26 +574,26 @@ export const PdfViewerModal: React.FC = () => {
       </div>
 
       {/* Mobile Compact Zoom Bar */}
-      <div className="flex sm:hidden items-center justify-between border-b border-emerald-500/15 bg-[#07160e] px-3 py-1.5 text-xs">
-        <span className="font-mono text-emerald-200/80">
+      <div className="flex sm:hidden items-center justify-between border-b border-slate-200 bg-slate-50 px-3 py-1.5 text-xs">
+        <span className="font-mono text-slate-600 tabular-nums">
           {numPages > 0 ? `${numPages} pages` : 'Loading...'}
         </span>
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => setZoom((z) => Math.max(0.6, Number((z - 0.15).toFixed(2))))}
-            className="rounded-lg bg-[#16A34A]/25 border border-emerald-500/25 p-1.5 text-emerald-100 hover:bg-[#16A34A]"
+            className="rounded-lg bg-white border border-slate-200 p-1.5 text-slate-700 hover:bg-blue-600 hover:text-white transition"
             aria-label="Zoom Out"
           >
             <ZoomOut className="h-3.5 w-3.5" />
           </button>
-          <span className="font-mono text-[11px] font-bold text-white">
+          <span className="font-mono text-[11px] font-bold text-slate-800 tabular-nums">
             {Math.round(zoom * 100)}%
           </span>
           <button
             type="button"
             onClick={() => setZoom((z) => Math.min(3, Number((z + 0.2).toFixed(2))))}
-            className="rounded-lg bg-[#16A34A]/25 border border-emerald-500/25 p-1.5 text-emerald-100 hover:bg-[#16A34A]"
+            className="rounded-lg bg-white border border-slate-200 p-1.5 text-slate-700 hover:bg-blue-600 hover:text-white transition"
             aria-label="Zoom In"
           >
             <ZoomIn className="h-3.5 w-3.5" />
@@ -607,22 +605,24 @@ export const PdfViewerModal: React.FC = () => {
         {/* Scrollable Rendered Pages Viewport */}
         <div
           ref={scrollContainerRef}
-          className="flex-1 overflow-y-auto px-2 sm:px-6 py-5 space-y-6"
+          className={`flex-1 overflow-y-auto px-2 sm:px-6 py-5 space-y-6 transition-colors ${
+            nightMode ? 'bg-slate-900' : 'bg-slate-100'
+          }`}
         >
           {loading ? (
-            <div className="flex h-full min-h-[50vh] flex-col items-center justify-center gap-3 text-sm text-emerald-100">
-              <Loader2 className="h-9 w-9 animate-spin text-[#22C55E]" />
+            <div className="flex h-full min-h-[50vh] flex-col items-center justify-center gap-3 text-sm text-slate-600">
+              <Loader2 className="h-9 w-9 animate-spin text-blue-600" />
               <span>Loading PDF pages inside Study Cloud reader...</span>
             </div>
           ) : error ? (
-            <div className="mx-auto max-w-md rounded-2xl border border-emerald-500/30 bg-[#0a1c13] p-6 text-center space-y-3 mt-10">
-              <AlertCircle className="h-8 w-8 text-[#4ade80] mx-auto" />
-              <p className="text-sm text-emerald-100">{error}</p>
+            <div className="mx-auto max-w-md rounded-2xl border border-slate-200 bg-white p-6 text-center space-y-3 mt-10 shadow-sm">
+              <AlertCircle className="h-8 w-8 text-blue-600 mx-auto" />
+              <p className="text-sm text-slate-700">{error}</p>
               <div className="flex items-center justify-center gap-2.5 pt-1">
                 <button
                   type="button"
                   onClick={() => void loadPdfDocument(pdfRequest.url, title)}
-                  className="flex items-center gap-1.5 rounded-xl bg-[#16A34A] hover:bg-[#22C55E] px-4 py-2 text-xs font-bold text-white transition"
+                  className="flex items-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 px-4 py-2 text-xs font-bold text-white transition"
                 >
                   <RotateCw className="h-3.5 w-3.5" />
                   <span>Retry</span>
@@ -630,7 +630,7 @@ export const PdfViewerModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleExplicitDownload}
-                  className="rounded-xl border border-emerald-500/25 bg-emerald-950/60 px-4 py-2 text-xs font-bold text-emerald-100 hover:bg-[#16A34A]/30 transition"
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 transition"
                 >
                   Download Instead
                 </button>
@@ -662,23 +662,23 @@ export const PdfViewerModal: React.FC = () => {
 
         {/* Saved Bookmarks Drawer */}
         {showBookmarksDrawer && (
-          <div className="w-72 sm:w-80 shrink-0 border-l border-emerald-500/25 bg-[#0a1c13] p-4 flex flex-col gap-3 overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-emerald-500/20 pb-2.5">
-              <h4 className="font-['Sora'] text-sm font-bold text-white flex items-center gap-1.5">
-                <Bookmark className="h-4 w-4 text-[#22C55E]" />
+          <div className="w-72 sm:w-80 shrink-0 border-l border-slate-200 bg-white p-4 flex flex-col gap-3 overflow-y-auto shadow-lg">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
+              <h4 className="font-['Sora'] text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                <Bookmark className="h-4 w-4 text-blue-600" />
                 <span>Bookmarked Pages</span>
               </h4>
               <button
                 type="button"
                 onClick={() => setShowBookmarksDrawer(false)}
-                className="rounded-lg p-1 text-emerald-200/70 hover:bg-[#16A34A]/20"
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="space-y-2 rounded-xl border border-emerald-500/20 bg-emerald-950/50 p-3">
-              <div className="text-[11px] font-bold text-[#4ade80]">
+            <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <div className="text-[11px] font-bold text-blue-600">
                 Save Page {currentPage} with Note
               </div>
               <input
@@ -686,13 +686,13 @@ export const PdfViewerModal: React.FC = () => {
                 value={bookmarkNote}
                 onChange={(e) => setBookmarkNote(e.target.value)}
                 placeholder="Optional note (e.g. Important formula)"
-                className="w-full rounded-lg border border-emerald-500/25 bg-[#05110b] px-2.5 py-1.5 text-xs text-white focus:border-[#22C55E] focus:outline-none"
+                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none"
               />
               <button
                 type="button"
                 disabled={savingBookmark}
                 onClick={() => void handleToggleBookmarkPage(bookmarkNote || `Page ${currentPage} highlight`)}
-                className="w-full rounded-lg bg-[#16A34A] hover:bg-[#22C55E] py-1.5 text-xs font-bold text-white transition"
+                className="w-full rounded-lg bg-blue-600 hover:bg-blue-700 py-1.5 text-xs font-bold text-white transition"
               >
                 {savingBookmark ? 'Saving...' : `Bookmark Page ${currentPage}`}
               </button>
@@ -700,31 +700,31 @@ export const PdfViewerModal: React.FC = () => {
 
             <div className="space-y-2">
               {currentPdfBookmarks.length === 0 ? (
-                <p className="text-xs text-emerald-200/60 py-4 text-center">
+                <p className="text-xs text-slate-500 py-4 text-center">
                   No pages bookmarked in this PDF yet.
                 </p>
               ) : (
                 currentPdfBookmarks.map((bm) => (
                   <div
                     key={bm.bookmarkId}
-                    className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/20 bg-emerald-950/40 p-2.5"
+                    className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5"
                   >
                     <button
                       type="button"
                       onClick={() => scrollToPage(bm.pageNumber)}
                       className="flex-1 min-w-0 text-left"
                     >
-                      <div className="font-mono text-xs font-bold text-[#4ade80]">
+                      <div className="font-mono text-xs font-bold text-blue-600 tabular-nums">
                         Page {bm.pageNumber}
                       </div>
                       {bm.note && (
-                        <div className="text-[11px] text-emerald-100/80 truncate">{bm.note}</div>
+                        <div className="text-[11px] text-slate-600 truncate">{bm.note}</div>
                       )}
                     </button>
                     <button
                       type="button"
                       onClick={() => void handleDeleteBookmark(bm.bookmarkId)}
-                      className="rounded-lg p-1.5 text-emerald-200/60 hover:text-rose-400"
+                      className="rounded-lg p-1.5 text-slate-400 hover:text-rose-500"
                       title="Remove Bookmark"
                     >
                       <Trash2 className="h-3.5 w-3.5" />

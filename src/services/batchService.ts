@@ -34,7 +34,7 @@ const CACHE_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 
 const FAVORITES_KEY = 'studystark_favorites';
 const HISTORY_KEY = 'studystark_history';
-const THEME_KEY = 'theme-mode';
+const THEME_KEY = 'studycloud_theme_v2';
 
 type BatchCatalogResult = {
   batches: BatchItem[];
@@ -810,7 +810,7 @@ export function getStoredTheme(): ThemeId {
   } catch {
     // ignore
   }
-  return 'dark';
+  return 'light';
 }
 
 export function setStoredTheme(theme: ThemeId): void {

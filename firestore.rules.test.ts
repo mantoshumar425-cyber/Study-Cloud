@@ -1,4 +1,5 @@
-import { describe, it, expect } from '@jest/globals';
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
 
 /**
  * Security Rule Verification Suite — Dirty Dozen Payloads
@@ -21,9 +22,9 @@ export const DIRTY_DOZEN_CASES = [
 
 describe('Study Cloud Firestore Hardened Rules — Dirty Dozen', () => {
   it('defines all 12 adversarial security assertions', () => {
-    expect(DIRTY_DOZEN_CASES).toHaveLength(12);
+    assert.equal(DIRTY_DOZEN_CASES.length, 12);
     for (const c of DIRTY_DOZEN_CASES) {
-      expect(c.expected).toBe('PERMISSION_DENIED');
+      assert.equal(c.expected, 'PERMISSION_DENIED');
     }
   });
 });

@@ -915,7 +915,6 @@ export function registerPlatformRoutes(app: express.Application, wsHub: Platform
       const orderId = `ord_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
       const session = await stripe.checkout.sessions.create({
         mode: 'payment',
-        payment_method_types: ['card'],
         line_items: [
           {
             price_data: {

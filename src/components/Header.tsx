@@ -154,14 +154,14 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={() => onTabChange('notifications')}
             className={`relative flex h-9 w-9 items-center justify-center rounded-xl border transition shrink-0 ${
               currentTab === 'notifications'
-                ? 'border-[#22C55E] bg-[#16A34A] text-white'
+                ? 'border-[var(--primary-color)] bg-[var(--primary-color)] text-white'
                 : 'border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:border-[var(--primary-color)] hover:text-[var(--text-primary)]'
             }`}
             title="Notifications"
           >
             <Bell className="h-4 w-4" />
             {unreadNotifications > 0 && (
-              <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#16A34A] px-1 font-mono text-[9px] font-extrabold text-white ring-2 ring-[var(--bg-primary)]">
+              <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--primary-color)] px-1 font-mono text-[9px] font-extrabold text-white ring-2 ring-[var(--bg-primary)]">
                 {unreadNotifications}
               </span>
             )}
@@ -173,7 +173,7 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={() => onTabChange('cart')}
             className={`flex h-9 w-9 items-center justify-center rounded-xl border transition shrink-0 ${
               currentTab === 'cart'
-                ? 'border-[#22C55E] bg-[#16A34A] text-white'
+                ? 'border-[var(--primary-color)] bg-[var(--primary-color)] text-white'
                 : 'border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:border-[var(--primary-color)] hover:text-[var(--text-primary)]'
             }`}
             title="Course Store & Cart"
@@ -194,7 +194,7 @@ export const Header: React.FC<HeaderProps> = ({
           >
             <FolderDown
               className={`h-3.5 w-3.5 ${
-                currentTab === 'downloads' ? 'text-white' : 'text-emerald-400'
+                currentTab === 'downloads' ? 'text-white' : 'text-[var(--primary-color)]'
               }`}
             />
             {downloadsCount > 0 && (
@@ -206,7 +206,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               onClick={onOpenShare}
-              className="hidden md:flex h-9 w-9 items-center justify-center rounded-xl border border-indigo-500/35 bg-indigo-500/15 text-indigo-300 transition hover:bg-indigo-600 hover:text-white shrink-0"
+              className="hidden md:flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--primary-color)] transition hover:bg-[var(--primary-color)] hover:text-white shrink-0"
               title="Share Study Cloud Website"
             >
               <Share2 className="h-3.5 w-3.5" />
@@ -250,12 +250,12 @@ export const Header: React.FC<HeaderProps> = ({
               onClick={() => onTabChange('profile')}
               className={`flex h-9 items-center gap-2 rounded-xl border px-2 text-xs font-bold transition shrink-0 ${
                 currentTab === 'profile'
-                  ? 'border-[#22C55E] bg-[#16A34A] text-white'
-                  : 'border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-primary)] hover:border-[#22C55E]'
+                  ? 'border-[var(--primary-color)] bg-[var(--primary-color)] text-white'
+                  : 'border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-primary)] hover:border-[var(--primary-color)]'
               }`}
               title="Student Profile"
             >
-              <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-[#16A34A] font-['Sora'] text-[11px] font-extrabold text-white">
+              <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-[var(--primary-color)] font-['Sora'] text-[11px] font-extrabold text-white">
                 {initials}
               </span>
               <span className="hidden sm:inline max-w-[90px] truncate">
@@ -266,7 +266,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               onClick={openAuthModal}
-              className="flex h-9 items-center gap-1.5 rounded-xl bg-[#16A34A] hover:bg-[#22C55E] px-3 text-xs font-bold text-white shadow-sm transition shrink-0"
+              className="flex h-9 items-center gap-1.5 rounded-xl bg-[var(--primary-color)] hover:opacity-90 px-3 text-xs font-bold text-white shadow-sm transition shrink-0"
               title="Student Login / Sign Up"
             >
               <LogIn className="h-3.5 w-3.5" />

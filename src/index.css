@@ -1,28 +1,23 @@
 @import "tailwindcss";
 
 :root {
-  --primary-color: #6366f1;
-  --primary-color-rgb: 99, 102, 241;
-  --secondary-color: #8b5cf6;
-  --accent-color: #ec4899;
-  --bg-primary: #09090f;
-  --bg-secondary: #12121a;
-  --bg-tertiary: #1a1a24;
-  --card-bg: #12121a;
-  --card-border: #232332;
-  --text-primary: #f8fafc;
-  --text-secondary: #94a3b8;
+  --primary-color: #2563eb;
+  --primary-color-rgb: 37, 99, 235;
+  --secondary-color: #4f46e5;
+  --accent-color: #f59e0b;
+  --bg-primary: #ffffff;
+  --bg-secondary: #f8fafc;
+  --bg-tertiary: #f1f5f9;
+  --card-bg: #ffffff;
+  --card-border: #e2e8f0;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
   --text-tertiary: #64748b;
-  --card-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.4), 0 8px 10px -6px rgba(0, 0, 0, 0.3);
+  --card-shadow: 0 4px 16px -2px rgba(15, 23, 42, 0.06), 0 2px 6px -2px rgba(15, 23, 42, 0.04);
 }
 
 body {
   background-color: var(--bg-primary);
-  background-image: radial-gradient(
-    ellipse 85% 45% at 50% -10%,
-    rgba(var(--primary-color-rgb), 0.11),
-    transparent 65%
-  );
   color: var(--text-primary);
   font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -151,18 +146,123 @@ body.cyberpunk-neon {
 }
 
 body.light {
-  --primary-color: #4f46e5;
-  --primary-color-rgb: 79, 70, 229;
-  --secondary-color: #4338ca;
-  --bg-primary: #f8fafc;
-  --bg-secondary: #ffffff;
+  --primary-color: #2563eb;
+  --primary-color-rgb: 37, 99, 235;
+  --secondary-color: #4f46e5;
+  --bg-primary: #ffffff;
+  --bg-secondary: #f8fafc;
   --bg-tertiary: #f1f5f9;
   --card-bg: #ffffff;
   --card-border: #e2e8f0;
   --text-primary: #0f172a;
   --text-secondary: #475569;
-  --text-tertiary: #94a3b8;
-  --card-shadow: 0 4px 12px -2px rgba(15, 23, 42, 0.06), 0 2px 4px -2px rgba(15, 23, 42, 0.04);
+  --text-tertiary: #64748b;
+  --card-shadow: 0 4px 16px -2px rgba(15, 23, 42, 0.06), 0 2px 6px -2px rgba(15, 23, 42, 0.04);
+}
+
+/* PW-Style Hero Sunburst & Improved 3D Text Art */
+.sc-hero-sunburst {
+  background-color: #fffbeb;
+  background-image:
+    radial-gradient(circle at 50% 42%, rgba(254, 240, 138, 0.78) 0%, rgba(255, 251, 235, 0.94) 60%, #ffffff 100%),
+    repeating-conic-gradient(
+      from 0deg at 50% 44%,
+      rgba(251, 191, 36, 0.16) 0deg 9deg,
+      transparent 9deg 18deg
+    );
+}
+
+body.dark-mode .sc-hero-sunburst {
+  background-color: var(--card-bg);
+  background-image:
+    radial-gradient(circle at 50% 42%, rgba(245, 158, 11, 0.18) 0%, rgba(var(--primary-color-rgb), 0.1) 60%, transparent 100%),
+    repeating-conic-gradient(
+      from 0deg at 50% 44%,
+      rgba(251, 191, 36, 0.06) 0deg 9deg,
+      transparent 9deg 18deg
+    );
+}
+
+.sc-text-art {
+  font-family: 'Outfit', 'Sora', sans-serif;
+  letter-spacing: -0.025em;
+  background: linear-gradient(180deg, #ff9900 0%, #ff5a00 54%, #c2410c 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-stroke: 0.75px rgba(124, 45, 18, 0.45);
+  filter:
+    drop-shadow(0 2px 0 #9a3412)
+    drop-shadow(0 4px 0 rgba(124, 45, 18, 0.45))
+    drop-shadow(0 10px 22px rgba(234, 88, 12, 0.25));
+}
+
+body.dark-mode .sc-text-art {
+  background: linear-gradient(180deg, #fef08a 0%, #fb923c 55%, #ea580c 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-stroke: 0.75px rgba(254, 240, 138, 0.25);
+  filter:
+    drop-shadow(0 2px 0 #7c2d12)
+    drop-shadow(0 4px 0 rgba(0, 0, 0, 0.55))
+    drop-shadow(0 10px 24px rgba(251, 146, 60, 0.3));
+}
+
+.sc-warm-band {
+  background: linear-gradient(180deg, #ffe7ba 0%, #ffefd2 45%, #ffffff 100%);
+}
+
+body.dark-mode .sc-warm-band {
+  background: linear-gradient(180deg, rgba(245, 158, 11, 0.14) 0%, rgba(245, 158, 11, 0.05) 55%, transparent 100%);
+}
+
+.sc-card-cta {
+  background-color: #0f172a;
+  color: #ffffff;
+}
+
+.sc-card-cta:hover {
+  background-color: #1e293b;
+}
+
+body.dark-mode .sc-card-cta {
+  background-color: var(--primary-color);
+  color: #ffffff;
+}
+
+body.dark-mode .sc-card-cta:hover {
+  filter: brightness(1.08);
+}
+
+.sc-spotlight-card {
+  background-color: #fff7d6;
+  border: 2px solid #0f172a;
+  box-shadow: 0 6px 0 rgba(15, 23, 42, 0.88);
+  color: #0f172a;
+}
+
+.sc-spotlight-sub {
+  color: #334155;
+}
+
+body.dark-mode .sc-spotlight-card {
+  background-color: var(--card-bg);
+  border: 2px solid var(--card-border);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  color: var(--text-primary);
+}
+
+body.dark-mode .sc-spotlight-sub {
+  color: var(--text-secondary);
+}
+
+.sc-wave-fill {
+  fill: #ffe7ba;
+}
+
+body.dark-mode .sc-wave-fill {
+  fill: rgba(245, 158, 11, 0.14);
 }
 
 /* Signature Video Play Buttons & Orbs */

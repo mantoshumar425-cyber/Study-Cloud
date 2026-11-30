@@ -10,6 +10,10 @@ import {
   Trophy,
   Plus,
   Gem,
+  Users,
+  ChevronDown,
+  ChevronUp,
+  X,
 } from 'lucide-react';
 import { AdventureState, BatchItem, WatchHistoryItem, ThemeId, NavTab, AppControls } from './types';
 import {
@@ -117,10 +121,11 @@ export default function App() {
   const [isAboutModalOpen, setIsAboutModalOpen] = useState(false);
   const [isAddBatchModalOpen, setIsAddBatchModalOpen] = useState(false);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
-  const [currentTheme, setCurrentTheme] = useState<ThemeId>('dark');
+  const [currentTheme, setCurrentTheme] = useState<ThemeId>('light');
   const [appControls, setAppControls] = useState<AppControls | null>(null);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isDesktopSidebarCollapsed, setIsDesktopSidebarCollapsed] = useState(false);
+  const [isGoalPickerOpen, setIsGoalPickerOpen] = useState(false);
 
   // Pagination for large 18k batch catalog
   const [displayCount, setDisplayCount] = useState(36);
@@ -335,14 +340,43 @@ export default function App() {
     { id: 'mybatches', label: 'My Batches', icon: Compass, count: myBatches.length },
     { id: 'jee', label: 'IIT-JEE', icon: Flame },
     { id: 'neet', label: 'NEET', icon: Sparkles },
-    { id: 'vidyapeeth', label: 'Vidyapeeth Centers', count: vidyapeethBatches.length || '2.2K+' },
     { id: 'class12', label: 'Class 12' },
     { id: 'class11', label: 'Class 11' },
     { id: 'class10', label: 'Class 10' },
     { id: 'class9', label: 'Class 9' },
+    { id: 'vidyapeeth', label: 'Vidyapeeth', count: vidyapeethBatches.length || '2.2K+' },
     { id: 'dropper', label: 'Droppers' },
     { id: 'upsc', label: 'UPSC' },
   ];
+
+  const activeGoalLabel = useMemo(() => {
+    const classLabel =
+      selectedClass !== 'all'
+        ? selectedClass === 'dropper'
+          ? 'Dropper Batch'
+          : `Class ${selectedClass}`
+        : '';
+    const catObj = categories.find((c) => c.id === activeCategory);
+    if (classLabel && activeCategory !== 'all') {
+      return `${classLabel} · ${catObj?.label || activeCategory}`;
+    }
+    if (classLabel) {
+      return `${classLabel} - CBSE & Boards`;
+    }
+    if (activeCategory === 'all') {
+      return 'All Classes - CBSE, JEE & NEET';
+    }
+    return `${catObj?.label || activeCategory} · Study Cloud`;
+  }, [activeCategory, selectedClass, allBatches.length, vidyapeethBatches.length, myBatches.length]);
+
+  const featuredSpotlightBatch = useMemo(() => {
+    return (
+      filteredBatches.find((b) => (b.name || '').toLowerCase().includes('project 45')) ||
+      filteredBatches[0] ||
+      allBatches[0] ||
+      null
+    );
+  }, [filteredBatches, allBatches]);
 
   return (
     <div className="min-h-screen flex bg-[var(--bg-primary)] text-[var(--text-primary)] transition-colors">
@@ -568,288 +602,469 @@ export default function App() {
             />
           </div>
         ) : (
-          /* VIEW 5: BATCHES & SEARCH */
-          <div className="w-full px-3 sm:px-5 lg:px-6 py-4 sm:py-5 space-y-5">
-            {/* Batch Adventure & Streak Hub */}
-            <div className="relative overflow-hidden rounded-3xl border border-[var(--card-border)] bg-gradient-to-br from-[var(--card-bg)] via-[var(--card-bg)] to-[var(--primary-color)]/10 p-4 sm:p-6 shadow-sm">
-              <div className="pointer-events-none absolute -right-14 -top-14 h-44 w-44 rounded-full bg-[var(--primary-color)]/15 blur-3xl" />
-              <div className="relative flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-[var(--text-secondary)]">
-                    <span className="font-['Sora'] font-extrabold tracking-tight text-[var(--primary-color)]">
-                      Study Cloud · Lv.{adventureMetrics.level} {adventureMetrics.rank}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono tabular-nums font-semibold">
-                      {allBatches.length > 0 ? `${allBatches.length.toLocaleString()} Batches` : 'Loading Batches...'}
-                    </span>
-                  </div>
-                  <h1 className="font-['Sora'] text-2xl sm:text-3xl lg:text-[2.1rem] font-extrabold tracking-[-0.03em] leading-[1.15] bg-gradient-to-r from-[var(--text-primary)] via-[var(--text-primary)] to-[var(--primary-color)] bg-clip-text text-transparent">
-                    Study Cloud — Batches &amp; Learning Hub
-                  </h1>
-                  <p className="text-[13px] sm:text-[14.5px] font-medium text-[var(--text-secondary)] max-w-2xl leading-relaxed tracking-[-0.005em]">
-                    Track your daily study streak, explore Khazana, PW Pi, PW Community, PW Test, and stream
-                    lectures with HD notes inside one distraction-free workspace.
-                  </p>
+          /* VIEW 5: PW-STYLE LIGHT HOME & BATCHES DISCOVERY */
+          <div className="w-full">
+            {/* Top Sunburst Hero Section */}
+            <section className="sc-hero-sunburst relative overflow-hidden pt-3.5 sm:pt-5 pb-10 sm:pb-12">
+              <div className="mx-auto max-w-7xl px-3 sm:px-5 lg:px-6 space-y-3.5">
+                {/* 1. Search Bar */}
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--text-tertiary)]" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => {
+                      setSearchQuery(e.target.value);
+                      setDisplayCount(36);
+                    }}
+                    placeholder="Search for batches, exams (JEE, NEET), teachers, or class..."
+                    className="w-full rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] py-2.5 sm:py-3 pl-10 pr-14 text-xs sm:text-sm font-medium text-[var(--text-primary)] placeholder-[var(--text-tertiary)] shadow-sm focus:border-[var(--primary-color)] focus:outline-none focus:ring-2 focus:ring-[var(--primary-color)]/20 transition"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 flex h-6 w-6 items-center justify-center rounded-full bg-[var(--bg-tertiary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      aria-label="Clear search"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
 
-                {/* Live Adventure Stats + Add Batch Controls */}
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-                  <div className="grid grid-cols-3 gap-3.5 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-4 py-2.5 text-center">
-                    <div>
-                      <div className="flex items-center justify-center gap-1 font-mono tabular-nums text-base sm:text-lg font-extrabold text-amber-400">
-                        <Flame className="h-4 w-4" />
-                        <span>{adventureMetrics.currentStreak}d</span>
-                      </div>
-                      <div className="text-[11px] text-[var(--text-secondary)]">Streak</div>
+                {/* 2. Selected Class / Goal Selector Bar */}
+                <div className="rounded-2xl border border-amber-200/70 bg-[var(--card-bg)]/85 backdrop-blur-md px-3.5 py-2.5 shadow-sm">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-indigo-600 border border-indigo-100">
+                        <Users className="h-4 w-4" />
+                      </span>
+                      <span className="font-['Sora'] text-xs sm:text-sm font-extrabold text-[var(--text-primary)] truncate">
+                        {activeGoalLabel}
+                      </span>
                     </div>
                     <button
                       type="button"
-                      onClick={() => {
-                        setCurrentTab('leaderboard');
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                      }}
-                      className="rounded-lg hover:bg-emerald-500/10 px-1.5 py-0.5 transition cursor-pointer"
-                      title="View Total XP Leaderboard"
+                      onClick={() => setIsGoalPickerOpen((prev) => !prev)}
+                      className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs sm:text-sm font-extrabold text-[var(--primary-color)] hover:bg-[var(--primary-color)]/10 transition whitespace-nowrap shrink-0"
                     >
-                      <div className="flex items-center justify-center gap-1 font-mono tabular-nums text-base sm:text-lg font-extrabold text-emerald-400">
-                        <Trophy className="h-4 w-4" />
-                        <span>{adventureMetrics.xp}</span>
-                      </div>
-                      <div className="text-[11px] text-[var(--text-secondary)]">Total XP · Rank</div>
+                      <span>{isGoalPickerOpen ? 'Done' : 'Change'}</span>
+                      {isGoalPickerOpen ? (
+                        <ChevronUp className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      )}
                     </button>
-                    <div>
-                      <div className="font-mono tabular-nums text-base sm:text-lg font-extrabold text-[var(--text-primary)]">
-                        {adventureMetrics.completedCount}
+                  </div>
+
+                  {isGoalPickerOpen && (
+                    <div className="mt-3 pt-3 border-t border-[var(--card-border)] grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[10px] font-extrabold uppercase tracking-wider text-[var(--text-tertiary)] mb-1">
+                          Class / Target
+                        </label>
+                        <select
+                          value={selectedClass}
+                          onChange={(e) => {
+                            setSelectedClass(e.target.value);
+                            setDisplayCount(36);
+                          }}
+                          className="w-full rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-3 py-2 text-xs font-bold text-[var(--text-primary)] focus:outline-none focus:border-[var(--primary-color)]"
+                        >
+                          <option value="all">Class: All Classes</option>
+                          <option value="12">Class 12</option>
+                          <option value="11">Class 11</option>
+                          <option value="10">Class 10</option>
+                          <option value="9">Class 9</option>
+                          <option value="dropper">Dropper</option>
+                        </select>
                       </div>
-                      <div className="text-[11px] text-[var(--text-secondary)]">Cleared</div>
+                      <div>
+                        <label className="block text-[10px] font-extrabold uppercase tracking-wider text-[var(--text-tertiary)] mb-1">
+                          Medium / Language
+                        </label>
+                        <select
+                          value={selectedLanguage}
+                          onChange={(e) => {
+                            setSelectedLanguage(e.target.value);
+                            setDisplayCount(36);
+                          }}
+                          className="w-full rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-3 py-2 text-xs font-bold text-[var(--text-primary)] focus:outline-none focus:border-[var(--primary-color)]"
+                        >
+                          <option value="all">Language: All Mediums</option>
+                          <option value="hinglish">Hinglish</option>
+                          <option value="hindi">Hindi</option>
+                          <option value="english">English</option>
+                        </select>
+                      </div>
                     </div>
+                  )}
+                </div>
+
+                {/* 3. VIEW OTHER BATCHES Quick Chips (clean spacing — never overlaps Text Art) */}
+                <div className="flex items-center gap-3 pt-0.5">
+                  <div className="shrink-0 text-[10px] font-extrabold uppercase leading-tight tracking-wider text-[var(--text-secondary)]">
+                    VIEW OTHER
+                    <br />
+                    BATCHES
+                  </div>
+                  <div className="flex flex-1 items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+                    {categories.map((cat) => {
+                      const isActive = activeCategory === cat.id;
+                      const Icon = cat.icon;
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => {
+                            setActiveCategory(cat.id);
+                            setDisplayCount(36);
+                          }}
+                          className={`flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition-all whitespace-nowrap ${
+                            isActive
+                              ? 'bg-slate-900 text-white shadow-sm'
+                              : 'border border-amber-200/80 bg-[var(--card-bg)] text-[var(--text-primary)] shadow-sm hover:border-[var(--primary-color)]'
+                          }`}
+                        >
+                          {Icon && <Icon className="h-3.5 w-3.5" />}
+                          <span>{cat.label}</span>
+                          {cat.count !== undefined && (
+                            <span
+                              className={`rounded-md px-1.5 py-0.5 text-[10px] font-mono tabular-nums ${
+                                isActive
+                                  ? 'bg-white/20 text-white'
+                                  : 'bg-[var(--bg-tertiary)] text-[var(--text-secondary)]'
+                              }`}
+                            >
+                              {cat.count}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 4. Hero Text Art + Custom Vector Study Kit Showcase */}
+                <div className="pt-3 sm:pt-4 flex flex-col items-center text-center">
+                  {/* Improved 3D Extruded Text Art */}
+                  <div className="relative select-none">
+                    <h1 className="sc-text-art text-4xl sm:text-5xl lg:text-6xl font-black uppercase leading-none tracking-tight">
+                      STUDY CLOUD
+                    </h1>
+                  </div>
+
+                  {/* Clean Dark Sub-banner Pill */}
+                  <div className="mt-2.5 inline-flex items-center justify-center rounded-full bg-slate-950 px-4 py-1 text-[10.5px] sm:text-xs font-extrabold uppercase tracking-[0.08em] text-amber-300 shadow-md">
+                    ALL BATCHES · 100% FREE COMEBACK ACCESS
+                  </div>
+
+                  {/* Crisp Inline Vector Study Kit & Lightning Bolts */}
+                  <div className="mt-4 flex items-center justify-center gap-4 sm:gap-8">
+                    {/* Left Lightning Bolt */}
+                    <svg
+                      viewBox="0 0 64 84"
+                      className="h-12 w-10 sm:h-16 sm:w-12 drop-shadow-[0_4px_10px_rgba(245,158,11,0.35)] -rotate-12"
+                      aria-hidden="true"
+                    >
+                      <defs>
+                        <linearGradient id="boltLeft" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="#fef08a" />
+                          <stop offset="100%" stopColor="#f59e0b" />
+                        </linearGradient>
+                      </defs>
+                      <path
+                        d="M38 4L10 46h20l-6 34 30-44H34L38 4z"
+                        fill="url(#boltLeft)"
+                        stroke="#0f172a"
+                        strokeWidth="3.5"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+
+                    {/* Center Study Kit Vector Podium */}
+                    <svg
+                      viewBox="0 0 220 135"
+                      className="h-28 w-44 sm:h-36 sm:w-56 drop-shadow-[0_10px_18px_rgba(234,88,12,0.18)]"
+                      aria-hidden="true"
+                    >
+                      {/* Orange circular podium */}
+                      <ellipse cx="110" cy="117" rx="82" ry="13" fill="#ea580c" />
+                      <ellipse cx="110" cy="113" rx="82" ry="11" fill="#fb923c" />
+                      <ellipse cx="110" cy="112" rx="70" ry="7" fill="#fed7aa" />
+
+                      {/* Clipboard behind */}
+                      <rect x="64" y="14" width="92" height="98" rx="10" fill="#c2410c" stroke="#7c2d12" strokeWidth="2.5" />
+                      <rect x="71" y="24" width="78" height="82" rx="5" fill="#fffbeb" />
+                      <rect x="92" y="8" width="36" height="12" rx="4" fill="#334155" />
+                      <circle cx="110" cy="48" r="14" fill="#0f172a" />
+                      <text x="110" y="53" textAnchor="middle" fill="#ffffff" fontSize="12" fontWeight="900" fontFamily="Outfit, sans-serif">
+                        SC
+                      </text>
+
+                      {/* Highlighter box on left */}
+                      <rect x="34" y="58" width="44" height="54" rx="6" fill="#ffffff" stroke="#cbd5e1" strokeWidth="2" />
+                      <rect x="40" y="64" width="7" height="34" rx="2" fill="#f43f5e" />
+                      <rect x="49" y="62" width="7" height="36" rx="2" fill="#facc15" />
+                      <rect x="58" y="64" width="7" height="34" rx="2" fill="#22c55e" />
+                      <rect x="67" y="66" width="7" height="32" rx="2" fill="#3b82f6" />
+
+                      {/* Dark Notebook center-front */}
+                      <rect x="86" y="64" width="44" height="50" rx="5" fill="#0f172a" stroke="#334155" strokeWidth="2" />
+                      <circle cx="108" cy="84" r="9" fill="#2563eb" />
+                      <text x="108" y="87" textAnchor="middle" fill="#ffffff" fontSize="7.5" fontWeight="800" fontFamily="Sora, sans-serif">
+                        NOTES
+                      </text>
+
+                      {/* Pencil Pouch on right */}
+                      <rect x="136" y="82" width="52" height="29" rx="7" fill="#d97706" stroke="#78350f" strokeWidth="2" />
+                      <rect x="142" y="89" width="40" height="7" rx="3" fill="#fef3c7" />
+                    </svg>
+
+                    {/* Right Lightning Bolt */}
+                    <svg
+                      viewBox="0 0 64 84"
+                      className="h-12 w-10 sm:h-16 sm:w-12 drop-shadow-[0_4px_10px_rgba(245,158,11,0.35)] rotate-12"
+                      aria-hidden="true"
+                    >
+                      <defs>
+                        <linearGradient id="boltRight" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="#fef08a" />
+                          <stop offset="100%" stopColor="#f59e0b" />
+                        </linearGradient>
+                      </defs>
+                      <path
+                        d="M38 4L10 46h20l-6 34 30-44H34L38 4z"
+                        fill="url(#boltRight)"
+                        stroke="#0f172a"
+                        strokeWidth="3.5"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </div>
+
+                  {/* 5. Featured Spotlight Card */}
+                  <div className="sc-spotlight-card mt-4 w-full max-w-2xl rounded-2xl p-4 sm:p-5 text-left">
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="text-[10.5px] font-extrabold uppercase tracking-[0.08em] text-amber-600">
+                          Study Cloud Spotlight · {allBatches.length > 0 ? `${allBatches.length.toLocaleString()} Batches` : 'Syncing...'}
+                        </div>
+                        <h2 className="font-['Sora'] text-base sm:text-xl font-black line-clamp-1">
+                          {featuredSpotlightBatch ? featuredSpotlightBatch.name : 'PROJECT 45 · All Batches'}
+                        </h2>
+                        <p className="sc-spotlight-sub text-xs font-semibold line-clamp-1">
+                          HD Lectures, DPP Notes, Khazana &amp; Free Batch Access
+                        </p>
+                        <div className="pt-1.5 flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (featuredSpotlightBatch) {
+                                setSelectedBatch(featuredSpotlightBatch);
+                              }
+                            }}
+                            className="sc-card-cta rounded-full px-5 py-2 text-xs sm:text-sm font-extrabold shadow-sm transition active:scale-95 whitespace-nowrap"
+                          >
+                            Enroll Now
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCurrentTab('leaderboard');
+                              window.scrollTo({ top: 0, behavior: 'smooth' });
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-[var(--card-border)] bg-[var(--card-bg)] px-3 py-1.5 text-[11px] font-extrabold text-[var(--text-primary)] hover:border-[var(--primary-color)] transition whitespace-nowrap"
+                          >
+                            <Trophy className="h-3.5 w-3.5 text-amber-600" />
+                            <span className="tabular-nums">{adventureMetrics.xp} XP · Rank</span>
+                          </button>
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-100/90 px-2.5 py-1.5 text-[11px] font-extrabold text-amber-900 tabular-nums whitespace-nowrap">
+                            <Flame className="h-3.5 w-3.5 text-orange-600" />
+                            <span>{adventureMetrics.currentStreak}d Streak</span>
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Large Lightning Bolt Accent */}
+                      <svg
+                        viewBox="0 0 64 84"
+                        className="hidden sm:block h-20 w-16 shrink-0 drop-shadow-[0_6px_12px_rgba(245,158,11,0.35)]"
+                        aria-hidden="true"
+                      >
+                        <path
+                          d="M38 4L10 46h20l-6 34 30-44H34L38 4z"
+                          fill="#facc15"
+                          stroke="#0f172a"
+                          strokeWidth="3.2"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Scalloped Wavy Divider */}
+              <div className="pointer-events-none absolute inset-x-0 -bottom-px overflow-hidden leading-none">
+                <svg
+                  viewBox="0 0 1200 40"
+                  preserveAspectRatio="none"
+                  className="block h-5 sm:h-7 w-full"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M0,20 Q30,0 60,20 T120,20 T180,20 T240,20 T300,20 T360,20 T420,20 T480,20 T540,20 T600,20 T660,20 T720,20 T780,20 T840,20 T900,20 T960,20 T1020,20 T1080,20 T1140,20 T1200,20 L1200,40 L0,40 Z"
+                    className="sc-wave-fill"
+                  />
+                </svg>
+              </div>
+            </section>
+
+            {/* Warm Peach Batches Section */}
+            <section className="sc-warm-band py-5 sm:py-7">
+              <div className="mx-auto max-w-7xl px-3 sm:px-5 lg:px-6 space-y-4">
+                {/* Section Header + Quick Workspace Actions */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="font-['Sora'] text-xl sm:text-2xl font-extrabold tracking-[-0.02em] text-[var(--text-primary)]">
+                      {activeCategory === 'mybatches'
+                        ? 'My Enrolled Batches'
+                        : activeCategory === 'all'
+                        ? 'Explore All Batches'
+                        : `${categories.find((c) => c.id === activeCategory)?.label || 'Filtered'} Batches`}
+                    </h2>
+                    <p className="text-xs text-[var(--text-secondary)]">
+                      Showing <strong className="text-[var(--text-primary)] tabular-nums">{displayedBatches.length}</strong> of{' '}
+                      <strong className="text-[var(--text-primary)] tabular-nums">{filteredBatches.length.toLocaleString()}</strong> batches
+                      {searchQuery && (
+                        <span>
+                          {' '}· Search: <span className="font-semibold text-[var(--primary-color)]">"{searchQuery}"</span>
+                        </span>
+                      )}
+                    </p>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
                     <button
+                      type="button"
                       onClick={() => {
                         setCurrentTab('khazana');
                         window.scrollTo({ top: 0, behavior: 'smooth' });
                       }}
-                      className="flex flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3.5 py-2 text-xs font-bold text-amber-400 hover:bg-amber-500/25 transition whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-[var(--card-bg)] px-3 py-2 text-xs font-extrabold text-amber-700 shadow-sm hover:bg-amber-50 transition whitespace-nowrap"
                     >
-                      <Gem className="h-4 w-4" />
+                      <Gem className="h-3.5 w-3.5 text-amber-600" />
                       <span>Khazana</span>
                     </button>
                     <button
+                      type="button"
                       onClick={() => {
                         setActiveCategory('mybatches');
                         setDisplayCount(36);
                       }}
-                      className="flex flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-3.5 py-2 text-xs font-bold text-[var(--text-primary)] hover:border-[var(--primary-color)] transition whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] px-3 py-2 text-xs font-extrabold text-[var(--text-primary)] shadow-sm hover:border-[var(--primary-color)] transition whitespace-nowrap"
                     >
-                      <Compass className="h-4 w-4 text-[var(--primary-color)]" />
+                      <Compass className="h-3.5 w-3.5 text-[var(--primary-color)]" />
                       <span>My Batches ({myBatches.length})</span>
                     </button>
                     <button
+                      type="button"
                       onClick={() => setIsAddBatchModalOpen(true)}
-                      className="flex flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-xl bg-[var(--primary-color)] px-4 py-2 text-xs font-bold text-white shadow-sm hover:opacity-90 transition active:scale-95 whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--primary-color)] px-3.5 py-2 text-xs font-extrabold text-white shadow-sm hover:opacity-90 transition active:scale-95 whitespace-nowrap"
                     >
-                      <Plus className="h-4 w-4" />
+                      <Plus className="h-3.5 w-3.5" />
                       <span>Add Batch</span>
                     </button>
                   </div>
                 </div>
-              </div>
-            </div>
 
-            {/* Search Input & Filters Box */}
-            <div className="flex flex-col md:flex-row items-stretch md:items-center gap-2.5">
-              {/* Search Bar */}
-              <div className="relative flex-1">
-                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--text-secondary)]" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => {
-                    setSearchQuery(e.target.value);
-                    setDisplayCount(36);
-                  }}
-                  placeholder="Search 18,000+ batches by name, exam (JEE, NEET), teacher, or class..."
-                  className="w-full rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] py-2.5 pl-10 pr-14 text-xs sm:text-sm text-[var(--text-primary)] placeholder-[var(--text-secondary)] shadow-sm focus:border-[var(--primary-color)] focus:outline-none focus:ring-2 focus:ring-[var(--primary-color)]/20 transition"
-                />
-                {searchQuery && (
-                  <button
-                    onClick={() => setSearchQuery('')}
-                    className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  >
-                    Clear
-                  </button>
+                {/* Error Banner if catalog failed */}
+                {batchError && (
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs sm:text-sm text-red-700">
+                    <span>Could not refresh batch catalog: {batchError}</span>
+                    <button
+                      type="button"
+                      onClick={() => loadBatches()}
+                      className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-500 transition"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                )}
+
+                {/* Batches Grid (2-col mobile, 3-col tablet, 4-col desktop) */}
+                {isLoadingBatches ? (
+                  <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-4">
+                    {Array.from({ length: 8 }).map((_, i) => (
+                      <div
+                        key={i}
+                        className="flex flex-col overflow-hidden rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] animate-pulse"
+                      >
+                        <div className="aspect-[16/10] w-full bg-[var(--bg-tertiary)]" />
+                        <div className="p-3.5 space-y-2.5">
+                          <div className="h-3 w-1/2 rounded bg-[var(--bg-tertiary)]" />
+                          <div className="h-4 w-5/6 rounded bg-[var(--bg-tertiary)]" />
+                          <div className="h-8 w-full rounded-xl bg-[var(--bg-tertiary)]" />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : filteredBatches.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--card-border)] bg-[var(--card-bg)] p-8 text-center">
+                    <GraduationCap className="h-10 w-10 text-[var(--text-tertiary)] mb-2.5" />
+                    <h3 className="font-['Sora'] text-base font-bold text-[var(--text-primary)]">
+                      No Batches Found
+                    </h3>
+                    <p className="mt-1 text-xs sm:text-sm text-[var(--text-secondary)] max-w-sm">
+                      We couldn't find any batches matching your filter. Try adjusting your keyword or
+                      selecting "All Batches".
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setActiveCategory('all');
+                        setSelectedLanguage('all');
+                        setSelectedClass('all');
+                      }}
+                      className="mt-4 rounded-xl bg-[var(--primary-color)] px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-sm hover:opacity-90"
+                    >
+                      Reset Filters
+                    </button>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-4">
+                    {displayedBatches.map((batch, idx) => (
+                      <BatchCard
+                        key={`${batch.batch_id}-${idx}`}
+                        batch={batch}
+                        isFavorite={favorites.includes(batch.batch_id)}
+                        onToggleFavorite={handleToggleFavorite}
+                        onSelect={(b) => setSelectedBatch(b)}
+                        onQuickPlay={(b) => setSelectedBatch(b)}
+                      />
+                    ))}
+                  </div>
+                )}
+
+                {/* Load More Button */}
+                {displayedBatches.length < filteredBatches.length && (
+                  <div className="flex justify-center pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setDisplayCount((prev) => prev + 36)}
+                      className="flex items-center gap-2 rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] px-5 py-2.5 text-xs sm:text-sm font-bold text-[var(--text-primary)] shadow-sm hover:border-[var(--primary-color)] hover:bg-[var(--bg-secondary)] transition active:scale-95"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5 text-[var(--primary-color)]" />
+                      <span>
+                        Load More Batches ({(filteredBatches.length - displayedBatches.length).toLocaleString()} remaining)
+                      </span>
+                    </button>
+                  </div>
                 )}
               </div>
-
-              {/* Language & Class Filters */}
-              <div className="flex items-center gap-2.5">
-                <select
-                  value={selectedLanguage}
-                  onChange={(e) => {
-                    setSelectedLanguage(e.target.value);
-                    setDisplayCount(36);
-                  }}
-                  className="rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] px-3 py-2.5 text-xs sm:text-sm font-semibold text-[var(--text-primary)] focus:outline-none focus:border-[var(--primary-color)]"
-                >
-                  <option value="all">Language: All</option>
-                  <option value="hinglish">Hinglish</option>
-                  <option value="hindi">Hindi</option>
-                  <option value="english">English</option>
-                </select>
-
-                <select
-                  value={selectedClass}
-                  onChange={(e) => {
-                    setSelectedClass(e.target.value);
-                    setDisplayCount(36);
-                  }}
-                  className="rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] px-3 py-2.5 text-xs sm:text-sm font-semibold text-[var(--text-primary)] focus:outline-none focus:border-[var(--primary-color)]"
-                >
-                  <option value="all">Class: All</option>
-                  <option value="12">Class 12</option>
-                  <option value="11">Class 11</option>
-                  <option value="10">Class 10</option>
-                  <option value="9">Class 9</option>
-                  <option value="dropper">Dropper</option>
-                </select>
-              </div>
-            </div>
-
-            {/* Category Filter Tabs (Horizontal Scroll) */}
-            <div className="flex items-center gap-2 overflow-x-auto pb-1.5 no-scrollbar">
-              {categories.map((cat) => {
-                const isActive = activeCategory === cat.id;
-                const Icon = cat.icon;
-                return (
-                  <button
-                    key={cat.id}
-                    onClick={() => {
-                      setActiveCategory(cat.id);
-                      setDisplayCount(36);
-                    }}
-                    className={`flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-bold transition-all ${
-                      isActive
-                        ? 'bg-[var(--primary-color)] text-white shadow-sm shadow-indigo-600/20'
-                        : 'border border-[var(--card-border)] bg-[var(--card-bg)] text-[var(--text-secondary)] hover:border-[var(--primary-color)]/40 hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    {Icon && <Icon className="h-3.5 w-3.5" />}
-                    <span>{cat.label}</span>
-                    {cat.count && (
-                      <span
-                        className={`rounded-md px-1.5 py-0.5 text-[11px] ${
-                          isActive ? 'bg-white/20 text-white' : 'bg-[var(--bg-tertiary)] text-[var(--text-secondary)]'
-                        }`}
-                      >
-                        {cat.count}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Results Status */}
-            <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
-              <span>
-                Showing <strong className="text-[var(--text-primary)]">{displayedBatches.length}</strong> of{' '}
-                <strong className="text-[var(--text-primary)]">{filteredBatches.length.toLocaleString()}</strong> batches
-              </span>
-              {searchQuery && (
-                <span>
-                  Filtered by query: <span className="text-[var(--primary-color)] font-semibold">"{searchQuery}"</span>
-                </span>
-              )}
-            </div>
-
-            {/* Error Banner if catalog failed */}
-            {batchError && (
-              <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs sm:text-sm text-red-300">
-                <span>Could not refresh batch catalog: {batchError}</span>
-                <button
-                  type="button"
-                  onClick={() => loadBatches()}
-                  className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-500 transition"
-                >
-                  Retry
-                </button>
-              </div>
-            )}
-
-            {/* Batches Grid */}
-            {isLoadingBatches ? (
-              /* Skeletons */
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4">
-                {Array.from({ length: 8 }).map((_, i) => (
-                  <div
-                    key={i}
-                    className="flex flex-col overflow-hidden rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] animate-pulse"
-                  >
-                    <div className="aspect-video w-full bg-[var(--bg-tertiary)]" />
-                    <div className="p-4 space-y-2.5">
-                      <div className="h-4 w-3/4 rounded bg-[var(--bg-tertiary)]" />
-                      <div className="h-3.5 w-1/2 rounded bg-[var(--bg-tertiary)]" />
-                      <div className="h-3.5 w-full rounded bg-[var(--bg-tertiary)]" />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : filteredBatches.length === 0 ? (
-              /* Empty state */
-              <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--card-border)] bg-[var(--bg-secondary)]/50 p-8 text-center">
-                <GraduationCap className="h-10 w-10 text-slate-500 mb-2.5" />
-                <h3 className="font-['Sora'] text-base font-bold text-[var(--text-primary)]">
-                  No Batches Found
-                </h3>
-                <p className="mt-1 text-xs sm:text-sm text-[var(--text-secondary)] max-w-sm">
-                  We couldn't find any batches matching your filter. Try adjusting your keyword or
-                  selecting "All Batches".
-                </p>
-                <button
-                  onClick={() => {
-                    setSearchQuery('');
-                    setActiveCategory('all');
-                    setSelectedLanguage('all');
-                    setSelectedClass('all');
-                  }}
-                  className="mt-4 rounded-xl bg-[var(--primary-color)] px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-sm hover:opacity-90"
-                >
-                  Reset Filters
-                </button>
-              </div>
-            ) : (
-              /* Compact 4-col Responsive Batch Cards Grid */
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4">
-                {displayedBatches.map((batch, idx) => (
-                  <BatchCard
-                    key={`${batch.batch_id}-${idx}`}
-                    batch={batch}
-                    isFavorite={favorites.includes(batch.batch_id)}
-                    onToggleFavorite={handleToggleFavorite}
-                    onSelect={(b) => setSelectedBatch(b)}
-                    onQuickPlay={(b) => setSelectedBatch(b)}
-                  />
-                ))}
-              </div>
-            )}
-
-            {/* Load More Button */}
-            {displayedBatches.length < filteredBatches.length && (
-              <div className="flex justify-center pt-2">
-                <button
-                  onClick={() => setDisplayCount((prev) => prev + 36)}
-                  className="flex items-center gap-2 rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] px-5 py-2.5 text-xs sm:text-sm font-bold text-[var(--text-primary)] shadow-sm hover:border-[var(--primary-color)] hover:bg-[var(--bg-tertiary)] transition active:scale-95"
-                >
-                  <RefreshCw className="h-3.5 w-3.5 text-[var(--primary-color)]" />
-                  <span>
-                    Load More Batches ({(filteredBatches.length - displayedBatches.length).toLocaleString()} remaining)
-                  </span>
-                </button>
-              </div>
-            )}
+            </section>
           </div>
         )}
       </main>
@@ -890,6 +1105,7 @@ export default function App() {
             handleRefreshHistory();
           }}
           onSelectSubBatch={(subBatch) => setSelectedBatch(subBatch)}
+          onAdventureUpdate={() => setAdventureState(getAdventureState())}
         />
       )}
 
