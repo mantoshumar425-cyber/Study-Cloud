@@ -96,7 +96,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <div className="pointer-events-none absolute -right-12 -top-12 h-48 w-48 rounded-full bg-[#16A34A]/15 blur-3xl" />
         <div className="relative flex flex-col lg:flex-row lg:items-center justify-between gap-5">
           <div className="space-y-2">
-            <div className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-emerald-400">
+            <div className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
               <Sparkles className="h-3.5 w-3.5" />
               <span>Study Cloud · Student Workspace</span>
             </div>
@@ -122,7 +122,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           {/* Live Metrics Grid */}
           <div className="grid grid-cols-3 gap-3 rounded-2xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-3.5 text-center shrink-0">
             <div>
-              <div className="flex items-center justify-center gap-1 font-mono text-lg font-extrabold text-amber-400">
+              <div className="flex items-center justify-center gap-1 font-mono text-lg font-extrabold text-amber-600 dark:text-amber-400">
                 <Flame className="h-4 w-4" />
                 <span>{metrics.currentStreak}d</span>
               </div>
@@ -133,7 +133,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               onClick={() => onNavigateTab('leaderboard')}
               className="rounded-lg hover:bg-emerald-500/10 px-2 transition"
             >
-              <div className="flex items-center justify-center gap-1 font-mono text-lg font-extrabold text-emerald-400">
+              <div className="flex items-center justify-center gap-1 font-mono text-lg font-extrabold text-emerald-600 dark:text-emerald-400">
                 <Trophy className="h-4 w-4" />
                 <span>{metrics.xp}</span>
               </div>
@@ -180,7 +180,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 className="group text-left rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-3.5 hover:border-[#22C55E] transition space-y-2.5"
               >
                 <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
-                  <span className="truncate font-semibold text-emerald-400">
+                  <span className="truncate font-semibold text-emerald-600 dark:text-emerald-400">
                     {item.batchName || 'Recorded Lecture'}
                   </span>
                   <span className="font-mono">{item.progressPercent || 0}%</span>
@@ -228,8 +228,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <span
                       className={`rounded-md px-2 py-0.5 uppercase ${
                         cls.status === 'live'
-                          ? 'bg-rose-500/20 text-rose-400'
-                          : 'bg-amber-500/20 text-amber-400'
+                          ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                          : 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
                       }`}
                     >
                       {cls.status === 'live' ? 'LIVE NOW' : 'UPCOMING'}
@@ -265,13 +265,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="space-y-2.5">
             <div className="flex items-center justify-between">
               <h2 className="font-['Sora'] text-base font-extrabold flex items-center gap-2">
-                <Bell className="h-4 w-4 text-amber-400" />
+                <Bell className="h-4 w-4 text-amber-600 dark:text-amber-400" />
                 <span>Announcements</span>
               </h2>
               <button
                 type="button"
                 onClick={() => onNavigateTab('notifications')}
-                className="text-xs font-bold text-[#22C55E] hover:underline"
+                className="text-xs font-bold text-[#16A34A] dark:text-[#22C55E] hover:underline"
               >
                 All Alerts
               </button>
@@ -289,13 +289,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="space-y-2.5">
             <div className="flex items-center justify-between">
               <h2 className="font-['Sora'] text-base font-extrabold flex items-center gap-2">
-                <ClipboardCheck className="h-4 w-4 text-emerald-400" />
+                <ClipboardCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                 <span>Recent Test Results</span>
               </h2>
               <button
                 type="button"
                 onClick={() => onNavigateTab('test')}
-                className="text-xs font-bold text-[#22C55E] hover:underline"
+                className="text-xs font-bold text-[#16A34A] dark:text-[#22C55E] hover:underline"
               >
                 Take Test
               </button>
@@ -309,7 +309,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 recentAttempts.map((att) => (
                   <div key={att.attemptId} className="flex items-center justify-between text-xs">
                     <span className="truncate font-semibold pr-2">{att.testTitle}</span>
-                    <span className="font-mono font-bold text-emerald-400 shrink-0">
+                    <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
                       {att.score}/{att.maxScore} ({att.accuracyPercent}%)
                     </span>
                   </div>
@@ -347,13 +347,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <img
                   src={course.thumbnail}
                   alt={course.title}
+                  referrerPolicy="no-referrer"
                   className="h-full w-full object-cover"
                 />
               </div>
               <div className="p-3.5 flex-1 flex flex-col justify-between space-y-2.5">
                 <div>
                   <div className="flex items-center justify-between text-[11px] font-bold">
-                    <span className="text-emerald-400">{course.classLevel}</span>
+                    <span className="text-emerald-600 dark:text-emerald-400">{course.classLevel}</span>
                     <span className="text-[var(--text-secondary)]">{course.category}</span>
                   </div>
                   <h3 className="font-['Sora'] text-sm font-bold text-[var(--text-primary)] line-clamp-2 mt-0.5">

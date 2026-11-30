@@ -1034,6 +1034,71 @@ export function registerPlatformRoutes(app: express.Application, wsHub: Platform
     });
   });
 
+  app.post('/api/live-classes/:classId/join', async (req, res) => {
+    const classId = String(req.params.classId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+    if (!classId) {
+      return res.status(400).json({ success: false, message: 'Invalid class ID.' });
+    }
+    const token = extractBearerToken(req);
+    const verified = token ? await verifyFirebaseIdToken(token) : null;
+    const uid = verified?.uid || String(req.body?.uid || `guest_${crypto.randomBytes(4).toString('hex')}`).slice(0, 128);
+    const name = String(req.body?.name || verified?.name || 'Student').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Student';
+
+    const allAtt = readVaultJson<Record<string, any[]>>(LIVE_ATTENDANCE_KEY)?.data || {};
+    const classAtt = Array.isArray(allAtt[classId]) ? allAtt[classId] : [];
+    if (!classAtt.some((a) => a.userId === uid)) {
+      classAtt.push({ userId: uid, classId, studentName: name, joinedAt: Date.now() });
+      allAtt[classId] = classAtt.slice(-500);
+      writeVaultJson(LIVE_ATTENDANCE_KEY, allAtt);
+    }
+    return res.json({ success: true, attendance: allAtt[classId] });
+  });
+
+  app.post('/api/live-classes/:classId/messages', requireFirebaseUser, (req, res) => {
+    const user = (req as any).firebaseUser as VerifiedFirebaseUser;
+    const classId = String(req.params.classId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+    const kind = req.body?.kind === 'qa' ? 'qa' : 'chat';
+    const text = String(req.body?.text || '').trim().slice(0, 1000);
+    const senderName = String(req.body?.senderName || user.name || 'Student').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Student';
+    if (!classId || !text) {
+      return res.status(400).json({ success: false, message: 'Message text is required.' });
+    }
+
+    const entry = {
+      messageId: `msg_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      classId,
+      userId: user.uid,
+      senderName,
+      kind,
+      text,
+      createdAt: Date.now(),
+    };
+    const allMsgs = readVaultJson<Record<string, any[]>>(LIVE_MESSAGES_KEY)?.data || {};
+    const list = Array.isArray(allMsgs[classId]) ? allMsgs[classId] : [];
+    list.push(entry);
+    allMsgs[classId] = list.slice(-250);
+    writeVaultJson(LIVE_MESSAGES_KEY, allMsgs);
+    return res.status(201).json({ success: true, message: entry });
+  });
+
+  app.post('/api/live-classes/:classId/reply', requireAdminUser, (req, res) => {
+    const classId = String(req.params.classId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+    const messageId = String(req.body?.messageId || '');
+    const reply = String(req.body?.reply || '').trim().slice(0, 1000);
+    if (!classId || !messageId || !reply) {
+      return res.status(400).json({ success: false, message: 'Message ID and reply text required.' });
+    }
+    const allMsgs = readVaultJson<Record<string, any[]>>(LIVE_MESSAGES_KEY)?.data || {};
+    const list = Array.isArray(allMsgs[classId]) ? allMsgs[classId] : [];
+    const target = list.find((m) => m.messageId === messageId);
+    if (!target) {
+      return res.status(404).json({ success: false, message: 'Question not found.' });
+    }
+    target.reply = reply;
+    writeVaultJson(LIVE_MESSAGES_KEY, allMsgs);
+    return res.json({ success: true, message: target });
+  });
+
   // 4. DPP (Daily Practice Problems)
   app.get('/api/dpp', (req, res) => {
     const subject = String(req.query.subject || 'all').toLowerCase();

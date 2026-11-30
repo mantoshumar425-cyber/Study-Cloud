@@ -150,10 +150,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ adventureState }) => {
             <img
               src={user.photoURL}
               alt={displayName}
+              referrerPolicy="no-referrer"
               className="h-16 w-16 rounded-2xl object-cover ring-2 ring-[#22C55E]"
             />
           ) : (
-            <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-[#16A34A]/20 text-[#22C55E] font-['Sora'] text-2xl font-extrabold">
+            <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-[#16A34A]/20 text-emerald-700 dark:text-[#22C55E] font-['Sora'] text-2xl font-extrabold">
               {(displayName || 'S')[0].toUpperCase()}
             </div>
           )}
@@ -161,13 +162,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ adventureState }) => {
             <div className="flex items-center gap-2">
               <h1 className="font-['Sora'] text-xl font-extrabold">{displayName || 'Study Scholar'}</h1>
               {user.emailVerified && (
-                <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-400">
+                <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
                   <ShieldCheck className="h-3.5 w-3.5" /> Verified
                 </span>
               )}
             </div>
             <p className="text-xs text-[var(--text-secondary)]">{user.email}</p>
-            <p className="text-xs font-semibold text-emerald-400 mt-0.5">
+            <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5">
               {targetClass} · {targetExam} · Lv.{metrics.level} {metrics.rank}
             </p>
           </div>
@@ -185,7 +186,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ adventureState }) => {
           <button
             type="button"
             onClick={() => void logout()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs font-bold text-red-400 hover:bg-red-500/20 transition"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs font-bold text-red-600 dark:text-red-400 hover:bg-red-500/20 transition"
           >
             <LogOut className="h-3.5 w-3.5" />
             <span>Logout</span>
@@ -195,14 +196,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ adventureState }) => {
 
       {!user.emailVerified && (
         <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <span className="text-amber-300 font-semibold">
+          <span className="text-amber-800 dark:text-amber-300 font-semibold">
             Your email is not verified yet. Verify via the link sent to {user.email} to enable cloud Firestore writes.
           </span>
           <div className="flex gap-2">
             <button
               type="button"
               onClick={() => void sendVerificationEmail()}
-              className="rounded-xl border border-amber-400/40 px-3 py-1.5 font-bold text-amber-200"
+              className="rounded-xl border border-amber-500/40 px-3 py-1.5 font-bold text-amber-800 dark:text-amber-200"
             >
               Resend Email
             </button>
@@ -225,7 +226,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ adventureState }) => {
         >
           <h2 className="font-['Sora'] text-base font-extrabold">Account Settings</h2>
           {savedNotice && (
-            <div className="rounded-xl bg-emerald-500/15 border border-emerald-500/30 p-2.5 text-xs text-emerald-300">
+            <div className="rounded-xl bg-emerald-500/15 border border-emerald-500/30 p-2.5 text-xs text-emerald-700 dark:text-emerald-300 font-semibold">
               {savedNotice}
             </div>
           )}
@@ -296,11 +297,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ adventureState }) => {
             </h2>
             <div className="grid grid-cols-3 gap-2 text-center text-xs">
               <div className="rounded-xl bg-[var(--bg-secondary)] p-3">
-                <div className="font-mono text-base font-extrabold text-emerald-400">{metrics.xp}</div>
+                <div className="font-mono text-base font-extrabold text-emerald-600 dark:text-emerald-400">{metrics.xp}</div>
                 <div className="text-[var(--text-secondary)]">Total XP</div>
               </div>
               <div className="rounded-xl bg-[var(--bg-secondary)] p-3">
-                <div className="font-mono text-base font-extrabold text-amber-400">{metrics.currentStreak}d</div>
+                <div className="font-mono text-base font-extrabold text-amber-600 dark:text-amber-400">{metrics.currentStreak}d</div>
                 <div className="text-[var(--text-secondary)]">Streak</div>
               </div>
               <div className="rounded-xl bg-[var(--bg-secondary)] p-3">
@@ -312,7 +313,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ adventureState }) => {
 
           <div className="rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-5 space-y-2.5">
             <h3 className="font-['Sora'] text-sm font-extrabold flex items-center gap-2">
-              <BookOpen className="h-4 w-4 text-[#22C55E]" />
+              <BookOpen className="h-4 w-4 text-[#16A34A] dark:text-[#22C55E]" />
               <span>Enrolled Store Courses ({enrollments.length})</span>
             </h3>
             {enrollments.length === 0 ? (
@@ -322,7 +323,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ adventureState }) => {
                 {enrollments.map((enr) => (
                   <div key={enr.courseId} className="flex items-center justify-between">
                     <span className="font-semibold">{enr.courseTitle}</span>
-                    <span className="inline-flex items-center gap-1 text-emerald-400 font-bold">
+                    <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-bold">
                       <CheckCircle2 className="h-3.5 w-3.5" /> {enr.paymentStatus}
                     </span>
                   </div>
@@ -333,7 +334,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ adventureState }) => {
 
           <div className="rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-5 space-y-2.5">
             <h3 className="font-['Sora'] text-sm font-extrabold flex items-center gap-2">
-              <ClipboardCheck className="h-4 w-4 text-[#22C55E]" />
+              <ClipboardCheck className="h-4 w-4 text-[#16A34A] dark:text-[#22C55E]" />
               <span>Recent Test Performance ({attempts.length})</span>
             </h3>
             {attempts.length === 0 ? (
@@ -343,7 +344,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ adventureState }) => {
                 {attempts.slice(0, 4).map((a) => (
                   <div key={a.attemptId} className="flex items-center justify-between">
                     <span className="truncate pr-2">{a.testTitle}</span>
-                    <span className="font-mono font-bold text-emerald-400">
+                    <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
                       {a.score}/{a.maxScore} · {a.accuracyPercent}%
                     </span>
                   </div>

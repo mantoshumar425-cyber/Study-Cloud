@@ -4,7 +4,7 @@ import crypto from 'crypto';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
-import { GoogleGenAI, Content, Part } from '@google/genai';
+import { GoogleGenAI, Content, Part, ThinkingLevel, Type } from '@google/genai';
 import {
   callStudyParchamPw,
   getStudyParchamBatchDetails,
@@ -2073,110 +2073,193 @@ export function createApiApp(): express.Express {
     });
   };
 
+  const mapThinkingLevel = (depth?: string): ThinkingLevel => {
+    if (depth === 'fast') return ThinkingLevel.LOW;
+    if (depth === 'deep') return ThinkingLevel.XHIGH;
+    return ThinkingLevel.MEDIUM;
+  };
+
+  const buildStudyAiPayload = (body: any) => {
+    const {
+      messages = [],
+      context = {},
+      mode = 'doubt',
+      language = 'hinglish',
+      thinkingDepth = 'balanced',
+      useWebSearch = false,
+    } = (body || {}) as {
+      messages?: Array<{
+        role: 'user' | 'model';
+        text?: string;
+        image?: { mimeType: string; data: string };
+      }>;
+      context?: {
+        batchName?: string;
+        subjectName?: string;
+        topicName?: string;
+        lectureTitle?: string;
+      };
+      mode?: 'doubt' | 'formula' | 'quiz' | 'flashcards' | 'summary' | 'planner' | 'pyq';
+      language?: 'hinglish' | 'hindi' | 'english';
+      thinkingDepth?: 'fast' | 'balanced' | 'deep';
+      useWebSearch?: boolean;
+    };
+
+    const langGuide =
+      language === 'hindi'
+        ? 'Respond primarily in clean Devanagari Hindi, keeping mathematical symbols, SI units, equations, and chemical formulas in standard notation.'
+        : language === 'english'
+        ? 'Respond in crisp, clear academic English tailored for Indian competitive (JEE/NEET/UPSC) and CBSE/State board exam preparation.'
+        : 'Respond in natural Hinglish (conversational Hindi written in Roman script mixed with crisp English scientific/technical terms) just like top Indian JEE/NEET/Board mentors.';
+
+    const modeGuide =
+      mode === 'formula'
+        ? 'Task focus: Build a structured Formula & Law Cheat-Sheet including Markdown comparison tables where helpful, SI units, boundary conditions, constants, and quick memory shortcuts.'
+        : mode === 'quiz'
+        ? 'Task focus: Create 5 exam-level practice MCQs with options (A, B, C, D) first, followed by a clear Answer Key and concise step-by-step solutions + exam trap notes.'
+        : mode === 'flashcards'
+        ? 'Task focus: Create 6 high-retention active-recall Q&A revision cards with crisp triggers and key formulas.'
+        : mode === 'summary'
+        ? 'Task focus: Deliver high-yield One-Page Revision Notes, definitions, key diagrams/relations described clearly, and top common mistakes to avoid.'
+        : mode === 'planner'
+        ? 'Task focus: Design a realistic, actionable Study Roadmap / Daily Time-Table with clear topic priorities, revision loops (Spaced Repetition), PYQ drills, and realistic daily blocks.'
+        : mode === 'pyq'
+        ? 'Task focus: Analyze Previous Year Question (PYQ) trends, high-weightage subtopics, recurring NTA/CBSE examiner traps, and a solved representative PYQ-style numerical/conceptual problem.'
+        : 'Task focus: Solve the student doubt step-by-step with rigorous reasoning, state the governing law/concept clearly, double-check all arithmetic/algebra, highlight common exam traps, and end with 1 quick takeaway.';
+
+    const contextLines: string[] = [];
+    if (context?.batchName) contextLines.push(`Batch: ${context.batchName}`);
+    if (context?.subjectName) contextLines.push(`Subject: ${context.subjectName}`);
+    if (context?.topicName) contextLines.push(`Chapter/Topic: ${context.topicName}`);
+    if (context?.lectureTitle) contextLines.push(`Current Lecture: ${context.lectureTitle}`);
+
+    const systemInstruction = [
+      'You are Study Cloud AI (Advanced Academic Mentor), built inside Study Cloud for Class 9-12, IIT-JEE, NEET, and UPSC aspirants.',
+      langGuide,
+      modeGuide,
+      contextLines.length > 0 ? `Active Study Context:\n${contextLines.join('\n')}` : '',
+      'Formatting rules: Use clean headings (###), bullet points, Markdown tables (`| Col | Col |`) when comparing formulas/cases, bold key terms (**term**), and readable math notation. Be direct, encouraging, and mathematically rigorous.',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const recentMessages = Array.isArray(messages) ? messages.slice(-16) : [];
+    const contents: Content[] = [];
+
+    for (const msg of recentMessages) {
+      const parts: Part[] = [];
+      if (msg.image?.mimeType && msg.image?.data) {
+        parts.push({
+          inlineData: {
+            mimeType: msg.image.mimeType,
+            data: msg.image.data,
+          },
+        });
+      }
+      if (msg.text && msg.text.trim()) {
+        parts.push({ text: msg.text.trim() });
+      } else if (parts.length > 0) {
+        parts.push({ text: 'Please analyze and solve this uploaded question step by step.' });
+      }
+      if (parts.length > 0) {
+        contents.push({
+          role: msg.role === 'model' ? 'model' : 'user',
+          parts,
+        });
+      }
+    }
+
+    const thinkingLevel = mapThinkingLevel(thinkingDepth);
+    const config: Record<string, any> = {
+      systemInstruction,
+      thinkingConfig: { thinkingLevel },
+    };
+    if (useWebSearch) {
+      config.tools = [{ googleSearch: {} }];
+    }
+
+    return { contents, config, mode, language, thinkingDepth };
+  };
+
+  const extractGroundingSources = (resp: any): Array<{ title: string; uri: string }> => {
+    const chunks = resp?.candidates?.[0]?.groundingMetadata?.groundingChunks;
+    if (!Array.isArray(chunks)) return [];
+    const seen = new Set<string>();
+    const out: Array<{ title: string; uri: string }> = [];
+    for (const c of chunks) {
+      const uri = c?.web?.uri;
+      if (typeof uri === 'string' && uri.startsWith('http') && !seen.has(uri)) {
+        seen.add(uri);
+        out.push({
+          title: String(c?.web?.title || uri.replace(/^https?:\/\/(www\.)?/, '').split('/')[0] || 'Source'),
+          uri,
+        });
+      }
+    }
+    return out.slice(0, 6);
+  };
+
+  const formatGeminiError = (err: any) => {
+    let status = Number(err?.status || 500);
+    let cleanMsg = String(err?.message || 'AI request failed');
+    try {
+      const parsed = JSON.parse(cleanMsg);
+      if (parsed?.error?.message) cleanMsg = String(parsed.error.message);
+      if (parsed?.error?.code) status = Number(parsed.error.code);
+    } catch {
+      // keep cleanMsg
+    }
+
+    if (status === 403 || cleanMsg.includes('PERMISSION_DENIED') || cleanMsg.includes('API_KEY_INVALID')) {
+      return {
+        status: status === 403 ? 403 : 400,
+        message: 'Please check your GEMINI_API_KEY in the Settings > Secrets panel.',
+      };
+    }
+    if (status === 429 || cleanMsg.includes('RESOURCE_EXHAUSTED')) {
+      return {
+        status: 429,
+        message: 'AI rate limit reached right now. Please wait a few seconds and try again.',
+      };
+    }
+    if (status === 503 || cleanMsg.includes('UNAVAILABLE') || cleanMsg.includes('high demand')) {
+      return {
+        status: 503,
+        message: 'Study Cloud AI abhi busy hai (high demand). 5 second baad dubara Ask par tap karein.',
+      };
+    }
+    return {
+      status: status >= 400 && status < 600 ? status : 500,
+      message: cleanMsg,
+    };
+  };
+
   app.post('/api/ai/chat', async (req, res) => {
     try {
-      const {
-        messages = [],
-        context = {},
-        mode = 'doubt',
-        language = 'hinglish',
-      } = (req.body || {}) as {
-        messages?: Array<{
-          role: 'user' | 'model';
-          text?: string;
-          image?: { mimeType: string; data: string };
-        }>;
-        context?: {
-          batchName?: string;
-          subjectName?: string;
-          topicName?: string;
-          lectureTitle?: string;
-        };
-        mode?: 'doubt' | 'formula' | 'quiz' | 'summary';
-        language?: 'hinglish' | 'hindi' | 'english';
-      };
-
-      if (!Array.isArray(messages) || messages.length === 0) {
+      if (!Array.isArray(req.body?.messages) || req.body.messages.length === 0) {
         return res.status(400).json({ success: false, message: 'Please type a question or upload an image.' });
       }
 
-      const ai = getGeminiClient();
-
-      const langGuide =
-        language === 'hindi'
-          ? 'Respond primarily in clean Devanagari Hindi, keeping mathematical symbols, SI units, and chemical formulas in standard notation.'
-          : language === 'english'
-          ? 'Respond in crisp, clear English tailored for Indian competitive and board exam preparation.'
-          : 'Respond in natural Hinglish (conversational Hindi written in Roman script mixed with clear English technical/scientific terms) just like top Indian PW/JEE/NEET mentors.';
-
-      const modeGuide =
-        mode === 'formula'
-          ? 'Task focus: Provide a well-organized Formula Sheet, key laws, units, constants, and quick memory tricks for the requested topic.'
-          : mode === 'quiz'
-          ? 'Task focus: Create 5 exam-level practice MCQs with options (A, B, C, D) first, followed by a clear Answer Key and brief step-by-step solutions.'
-          : mode === 'summary'
-          ? 'Task focus: Give concise high-yield revision notes, key definitions, and common exam pitfalls in bullet points.'
-          : 'Task focus: Solve the student doubt step-by-step clearly, explain the underlying concept, verify calculations carefully, and highlight any common exam trap.';
-
-      const contextLines: string[] = [];
-      if (context?.batchName) contextLines.push(`Batch: ${context.batchName}`);
-      if (context?.subjectName) contextLines.push(`Subject: ${context.subjectName}`);
-      if (context?.topicName) contextLines.push(`Chapter/Topic: ${context.topicName}`);
-      if (context?.lectureTitle) contextLines.push(`Current Lecture: ${context.lectureTitle}`);
-
-      const systemInstruction = [
-        'You are Study Cloud AI, an expert Indian academic mentor & doubt solver built inside VidCloud (for Class 9-12, IIT-JEE, NEET, and UPSC students).',
-        langGuide,
-        modeGuide,
-        contextLines.length > 0 ? `Active Study Context:\n${contextLines.join('\n')}` : '',
-        'Formatting rules: Use clean headings (###), bullet points, bold key terms (**term**), and readable formulas. Keep explanations direct, encouraging, and accurate without inventing external links.',
-      ]
-        .filter(Boolean)
-        .join('\n\n');
-
-      const recentMessages = messages.slice(-14);
-      const contents: Content[] = [];
-
-      for (const msg of recentMessages) {
-        const parts: Part[] = [];
-        if (msg.image?.mimeType && msg.image?.data) {
-          parts.push({
-            inlineData: {
-              mimeType: msg.image.mimeType,
-              data: msg.image.data,
-            },
-          });
-        }
-        if (msg.text && msg.text.trim()) {
-          parts.push({ text: msg.text.trim() });
-        } else if (parts.length > 0) {
-          parts.push({ text: 'Please solve and explain this uploaded question step by step.' });
-        }
-        if (parts.length > 0) {
-          contents.push({
-            role: msg.role === 'model' ? 'model' : 'user',
-            parts,
-          });
-        }
-      }
-
+      const { contents, config } = buildStudyAiPayload(req.body);
       if (contents.length === 0) {
         return res.status(400).json({ success: false, message: 'Message content cannot be empty.' });
       }
 
+      const ai = getGeminiClient();
       let responseText = '';
+      let sources: Array<{ title: string; uri: string }> = [];
       let lastErr: any = null;
       const retryDelays = [700, 1500];
+
       for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
         try {
           const response = await ai.models.generateContent({
             model: 'gemini-4-hydrogen',
             contents,
-            config: {
-              systemInstruction,
-            },
+            config,
           });
           responseText = response.text?.trim() || '';
+          sources = extractGroundingSources(response);
           lastErr = null;
           break;
         } catch (err: any) {
@@ -2199,37 +2282,10 @@ export function createApiApp(): express.Express {
       }
 
       if (lastErr) {
-        let status = Number(lastErr?.status || 500);
-        let cleanMsg = String(lastErr?.message || 'AI request failed');
-        try {
-          const parsed = JSON.parse(cleanMsg);
-          if (parsed?.error?.message) cleanMsg = String(parsed.error.message);
-          if (parsed?.error?.code) status = Number(parsed.error.code);
-        } catch {
-          // keep cleanMsg as-is
-        }
-
-        if (status === 403 || cleanMsg.includes('PERMISSION_DENIED') || cleanMsg.includes('API_KEY_INVALID')) {
-          return res.status(status === 403 ? 403 : 400).json({
-            success: false,
-            message: 'Please check your GEMINI_API_KEY in the Settings > Secrets panel.',
-          });
-        }
-        if (status === 429 || cleanMsg.includes('RESOURCE_EXHAUSTED')) {
-          return res.status(429).json({
-            success: false,
-            message: 'AI rate limit reached right now. Please wait a few seconds and try again.',
-          });
-        }
-        if (status === 503 || cleanMsg.includes('UNAVAILABLE') || cleanMsg.includes('high demand')) {
-          return res.status(503).json({
-            success: false,
-            message: 'Study Cloud AI abhi busy hai (high demand). 5 second baad dubara Ask par tap karein.',
-          });
-        }
-        return res.status(status >= 400 && status < 600 ? status : 500).json({
+        const formatted = formatGeminiError(lastErr);
+        return res.status(formatted.status).json({
           success: false,
-          message: cleanMsg,
+          message: formatted.message,
         });
       }
 
@@ -2243,12 +2299,305 @@ export function createApiApp(): express.Express {
       return res.json({
         success: true,
         reply: responseText,
+        sources,
       });
     } catch (err: any) {
       return res.status(500).json({
         success: false,
         message: err?.message || 'Could not reach Study Cloud AI right now.',
       });
+    }
+  });
+
+  app.post('/api/ai/stream', async (req, res) => {
+    if (!Array.isArray(req.body?.messages) || req.body.messages.length === 0) {
+      return res.status(400).json({ success: false, message: 'Please type a question or upload an image.' });
+    }
+
+    const { contents, config } = buildStudyAiPayload(req.body);
+    if (contents.length === 0) {
+      return res.status(400).json({ success: false, message: 'Message content cannot be empty.' });
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    if (typeof (res as any).flushHeaders === 'function') {
+      (res as any).flushHeaders();
+    }
+
+    let aborted = false;
+    req.on('close', () => {
+      aborted = true;
+    });
+
+    const writeEvent = (payload: Record<string, any>) => {
+      if (aborted || res.writableEnded) return;
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    };
+
+    try {
+      const ai = getGeminiClient();
+      const stream = await ai.models.generateContentStream({
+        model: 'gemini-4-hydrogen',
+        contents,
+        config,
+      });
+
+      const allSources = new Map<string, { title: string; uri: string }>();
+      let fullText = '';
+
+      for await (const chunk of stream) {
+        if (aborted) break;
+        const delta = chunk.text || '';
+        if (delta) {
+          fullText += delta;
+          writeEvent({ type: 'delta', text: delta });
+        }
+        const chunkSources = extractGroundingSources(chunk);
+        for (const s of chunkSources) {
+          if (!allSources.has(s.uri)) allSources.set(s.uri, s);
+        }
+      }
+
+      if (!aborted) {
+        if (!fullText.trim()) {
+          writeEvent({
+            type: 'error',
+            message: 'Study Cloud AI returned an empty answer. Please rephrase and try again.',
+          });
+        } else {
+          writeEvent({
+            type: 'done',
+            sources: Array.from(allSources.values()),
+          });
+        }
+        res.end();
+      }
+    } catch (err: any) {
+      const formatted = formatGeminiError(err);
+      writeEvent({ type: 'error', message: formatted.message, status: formatted.status });
+      if (!res.writableEnded) res.end();
+    }
+  });
+
+  app.post('/api/ai/structured-practice', async (req, res) => {
+    try {
+      const {
+        topic = '',
+        kind = 'quiz',
+        language = 'hinglish',
+        context = {},
+        image,
+      } = (req.body || {}) as {
+        topic?: string;
+        kind?: 'quiz' | 'flashcards';
+        language?: 'hinglish' | 'hindi' | 'english';
+        context?: { batchName?: string; subjectName?: string; topicName?: string; lectureTitle?: string };
+        image?: { mimeType: string; data: string };
+      };
+
+      const target =
+        topic.trim() ||
+        context?.lectureTitle ||
+        context?.topicName ||
+        context?.subjectName ||
+        'Physics & Chemistry Core Concepts';
+
+      const langNote =
+        language === 'hindi'
+          ? 'Use Devanagari Hindi with standard scientific formulas and units.'
+          : language === 'english'
+          ? 'Use crisp academic English.'
+          : 'Use clear Hinglish (Roman Hindi + English technical terms).';
+
+      const ai = getGeminiClient();
+      const parts: Part[] = [];
+      if (image?.mimeType && image?.data) {
+        parts.push({ inlineData: { mimeType: image.mimeType, data: image.data } });
+      }
+
+      if (kind === 'flashcards') {
+        parts.push({
+          text: `Create 6 high-yield active-recall flashcards for "${target}". ${langNote} Keep fronts concise and backs crystal clear with formulas where applicable.`,
+        });
+        const response = await ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: [{ role: 'user', parts }],
+          config: {
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                flashcards: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      front: { type: Type.STRING },
+                      back: { type: Type.STRING },
+                      formula: { type: Type.STRING },
+                    },
+                    required: ['front', 'back'],
+                  },
+                },
+              },
+              required: ['flashcards'],
+            },
+          },
+        });
+        const parsed = JSON.parse((response.text || '{}').trim());
+        const flashcards = Array.isArray(parsed?.flashcards) ? parsed.flashcards : [];
+        return res.json({ success: true, kind: 'flashcards', flashcards });
+      }
+
+      parts.push({
+        text: `Generate 5 competitive-exam level MCQs (JEE/NEET/Board style) on "${target}". ${langNote} Provide 4 distinct options per question, exact 0-based correctIndex (0..3), topic tag, and a concise solution explanation.`,
+      });
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: [{ role: 'user', parts }],
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              questions: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    question: { type: Type.STRING },
+                    options: {
+                      type: Type.ARRAY,
+                      items: { type: Type.STRING },
+                    },
+                    correctIndex: { type: Type.INTEGER },
+                    explanation: { type: Type.STRING },
+                    topic: { type: Type.STRING },
+                  },
+                  required: ['question', 'options', 'correctIndex', 'explanation'],
+                },
+              },
+            },
+            required: ['questions'],
+          },
+        },
+      });
+      const parsed = JSON.parse((response.text || '{}').trim());
+      const questions = Array.isArray(parsed?.questions)
+        ? parsed.questions
+            .filter((q: any) => Array.isArray(q?.options) && q.options.length >= 2)
+            .map((q: any) => ({
+              question: String(q.question || ''),
+              options: q.options.slice(0, 4).map((o: any) => String(o)),
+              correctIndex: Math.min(3, Math.max(0, Number(q.correctIndex ?? 0))),
+              explanation: String(q.explanation || ''),
+              topic: q.topic ? String(q.topic) : undefined,
+            }))
+        : [];
+      return res.json({ success: true, kind: 'quiz', questions });
+    } catch (err: any) {
+      const formatted = formatGeminiError(err);
+      return res.status(formatted.status).json({ success: false, message: formatted.message });
+    }
+  });
+
+  app.post('/api/ai/transcribe', async (req, res) => {
+    try {
+      const { mimeType = 'audio/webm', data } = (req.body || {}) as {
+        mimeType?: string;
+        data?: string;
+      };
+      if (!data) {
+        return res.status(400).json({ success: false, message: 'No audio recording provided.' });
+      }
+      const ai = getGeminiClient();
+      const response = await ai.models.generateContent({
+        model: 'gemini-3.5-transcribe',
+        contents: {
+          parts: [
+            { inlineData: { mimeType, data } },
+            {
+              text: 'Transcribe this student academic doubt accurately in clean Hindi/Hinglish/English text. Preserve scientific terms, numbers, and symbols cleanly without commentary.',
+            },
+          ],
+        },
+      });
+      const text = response.text?.trim() || '';
+      if (!text) {
+        return res.status(422).json({ success: false, message: 'Voice clear nahi sunai di. Dobara bolein.' });
+      }
+      return res.json({ success: true, text });
+    } catch (err: any) {
+      const formatted = formatGeminiError(err);
+      return res.status(formatted.status).json({ success: false, message: formatted.message });
+    }
+  });
+
+  app.post('/api/ai/tts', async (req, res) => {
+    try {
+      const { text = '', language = 'hinglish' } = (req.body || {}) as {
+        text?: string;
+        language?: 'hinglish' | 'hindi' | 'english';
+      };
+      const cleaned = String(text)
+        .replace(/```[\s\S]*?```/g, ' Code snippet omitted. ')
+        .replace(/\|[^\n]+\|/g, ' ')
+        .replace(/[#*_`>]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 1400);
+
+      if (!cleaned) {
+        return res.status(400).json({ success: false, message: 'Nothing to read aloud.' });
+      }
+
+      const ai = getGeminiClient();
+      const style =
+        language === 'hindi'
+          ? 'Clear, friendly Indian teacher explaining a concept in Hindi'
+          : 'Clear, encouraging Indian academic mentor explaining concepts step-by-step';
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-3.8-flash-lite-tts',
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: cleaned,
+                speechMetadata: { style },
+              },
+            ],
+          },
+        ],
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: 'Kore' },
+            },
+          },
+        },
+      });
+
+      const audioBase64 = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+      if (!audioBase64) {
+        return res.status(502).json({ success: false, message: 'Audio synthesis returned empty audio.' });
+      }
+
+      return res.json({
+        success: true,
+        audioBase64,
+        mimeType: 'audio/wav',
+      });
+    } catch (err: any) {
+      const formatted = formatGeminiError(err);
+      return res.status(formatted.status).json({ success: false, message: formatted.message });
     }
   });
 

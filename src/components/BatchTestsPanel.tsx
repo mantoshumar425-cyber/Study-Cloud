@@ -285,9 +285,9 @@ export const BatchTestsPanel: React.FC<BatchTestsPanelProps> = ({
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           {[
             { label: 'Total Score', value: `${summary.score} / ${summary.maxScore}`, accent: 'text-[var(--primary-color)]' },
-            { label: 'Accuracy', value: `${summary.accuracy}%`, accent: 'text-emerald-400' },
-            { label: 'Correct', value: `${summary.correct}`, accent: 'text-emerald-400' },
-            { label: 'Wrong / Skipped', value: `${summary.incorrect} / ${summary.skipped}`, accent: 'text-amber-400' },
+            { label: 'Accuracy', value: `${summary.accuracy}%`, accent: 'text-emerald-600 dark:text-emerald-400' },
+            { label: 'Correct', value: `${summary.correct}`, accent: 'text-emerald-600 dark:text-emerald-400' },
+            { label: 'Wrong / Skipped', value: `${summary.incorrect} / ${summary.skipped}`, accent: 'text-amber-600 dark:text-amber-400' },
           ].map((stat) => (
             <div
               key={stat.label}
@@ -317,7 +317,7 @@ export const BatchTestsPanel: React.FC<BatchTestsPanelProps> = ({
                   </span>
                   <span
                     className={`flex items-center gap-1 font-bold ${
-                      isSkipped ? 'text-slate-400' : isCorrect ? 'text-emerald-400' : 'text-red-400'
+                      isSkipped ? 'text-slate-600 dark:text-slate-400' : isCorrect ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
                     }`}
                   >
                     {isSkipped ? (
@@ -347,9 +347,9 @@ export const BatchTestsPanel: React.FC<BatchTestsPanelProps> = ({
                         key={oIdx}
                         className={`rounded-xl border px-3 py-2 text-xs ${
                           isAnswerKey
-                            ? 'border-emerald-500/60 bg-emerald-500/10 text-emerald-300 font-semibold'
+                            ? 'border-emerald-500/60 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-semibold'
                             : isUserPick
-                            ? 'border-red-500/60 bg-red-500/10 text-red-300'
+                            ? 'border-red-500/60 bg-red-500/10 text-red-700 dark:text-red-300'
                             : 'border-[var(--card-border)] bg-[var(--card-bg)] text-[var(--text-secondary)]'
                         }`}
                       >
@@ -389,7 +389,7 @@ export const BatchTestsPanel: React.FC<BatchTestsPanelProps> = ({
             </h3>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <div className="flex items-center gap-1.5 rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] px-3 py-1.5 font-mono tabular-nums text-xs sm:text-sm font-extrabold text-amber-400">
+            <div className="flex items-center gap-1.5 rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] px-3 py-1.5 font-mono tabular-nums text-xs sm:text-sm font-extrabold text-amber-600 dark:text-amber-400">
               <Clock className="h-4 w-4" />
               <span>{formatClock(secondsLeft)}</span>
             </div>
@@ -462,7 +462,7 @@ export const BatchTestsPanel: React.FC<BatchTestsPanelProps> = ({
                   onClick={() => setMarked((prev) => ({ ...prev, [currentIdx]: !prev[currentIdx] }))}
                   className={`flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
                     marked[currentIdx]
-                      ? 'border-amber-500 bg-amber-500/15 text-amber-400'
+                      ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-400'
                       : 'border-[var(--card-border)] bg-[var(--card-bg)] text-[var(--text-secondary)]'
                   }`}
                 >
@@ -524,7 +524,7 @@ export const BatchTestsPanel: React.FC<BatchTestsPanelProps> = ({
                         : 'border-[var(--card-border)]'
                     } ${
                       isMarked
-                        ? 'bg-amber-500/20 text-amber-300'
+                        ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300'
                         : isAns
                         ? 'bg-emerald-600 text-white'
                         : 'bg-[var(--card-bg)] text-[var(--text-secondary)]'
@@ -642,7 +642,7 @@ export const BatchTestsPanel: React.FC<BatchTestsPanelProps> = ({
       </div>
 
       {error && (
-        <div className="flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-300">
+        <div className="flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-700 dark:text-red-300">
           <AlertCircle className="h-4 w-4 shrink-0" />
           <span>{error}</span>
         </div>
@@ -669,7 +669,7 @@ export const BatchTestsPanel: React.FC<BatchTestsPanelProps> = ({
                 >
                   <div className="space-y-1.5">
                     <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] font-bold">
-                      <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 text-emerald-400">
+                      <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 text-emerald-700 dark:text-emerald-400">
                         {t.category}
                       </span>
                       <span className="font-mono text-[var(--text-secondary)]">
@@ -697,7 +697,7 @@ export const BatchTestsPanel: React.FC<BatchTestsPanelProps> = ({
                           onClick={() => openPdfViewer(t.pdfUrl!, t.pdfName || 'Test Syllabus.pdf')}
                           className="flex items-center gap-1 rounded-lg border border-[var(--card-border)] bg-[var(--card-bg)] px-2.5 py-1.5 text-[11px] font-bold text-[var(--text-primary)] hover:border-[var(--primary-color)] transition"
                         >
-                          <Eye className="h-3.5 w-3.5 text-indigo-400" />
+                          <Eye className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
                           <span>Syllabus</span>
                         </button>
                         <button
@@ -706,12 +706,12 @@ export const BatchTestsPanel: React.FC<BatchTestsPanelProps> = ({
                           className="flex items-center gap-1 rounded-lg border border-[var(--card-border)] bg-[var(--card-bg)] px-2 py-1.5 text-[11px] font-bold text-[var(--text-primary)]"
                           title="Download Syllabus PDF"
                         >
-                          <Download className="h-3.5 w-3.5 text-pink-400" />
+                          <Download className="h-3.5 w-3.5 text-pink-600 dark:text-pink-400" />
                         </button>
                       </div>
                     ) : (
                       <span className="text-[11px] text-[var(--text-secondary)] flex items-center gap-1">
-                        <Trophy className="h-3.5 w-3.5 text-amber-400" />
+                        <Trophy className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
                         Official Pattern CBT
                       </span>
                     )}
@@ -750,7 +750,7 @@ export const BatchTestsPanel: React.FC<BatchTestsPanelProps> = ({
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-[var(--text-secondary)]">
                     <span className="font-bold text-[var(--primary-color)]">{quiz.subjectName}</span>
                     {quiz.isDha && (
-                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-400">
+                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-400">
                         DHA
                       </span>
                     )}
@@ -771,7 +771,7 @@ export const BatchTestsPanel: React.FC<BatchTestsPanelProps> = ({
 
                 <div className="flex items-center justify-between border-t border-[var(--card-border)] pt-2.5">
                   <span className="text-[11px] text-[var(--text-secondary)] flex items-center gap-1">
-                    <Trophy className="h-3.5 w-3.5 text-amber-400" />
+                    <Trophy className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
                     +4 / -1 CBT
                   </span>
                   <button

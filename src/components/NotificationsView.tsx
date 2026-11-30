@@ -18,24 +18,32 @@ export const NotificationsView: React.FC = () => {
       })
       .catch(() => {});
 
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${proto}//${window.location.host}/ws/classroom`);
-    ws.onopen = () => {
-      ws.send(JSON.stringify({ type: 'join', classId: 'global' }));
-    };
-    ws.onmessage = (evt) => {
-      try {
-        const pkt = JSON.parse(evt.data);
-        if (pkt.type === 'notification' && pkt.data) {
-          setNotifications((prev) => [pkt.data, ...prev]);
+    let ws: WebSocket | null = null;
+    try {
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(`${proto}//${window.location.host}/ws/classroom`);
+      ws.onopen = () => {
+        ws?.send(JSON.stringify({ type: 'join', classId: 'global' }));
+      };
+      ws.onmessage = (evt) => {
+        try {
+          const pkt = JSON.parse(evt.data);
+          if (pkt.type === 'notification' && pkt.data) {
+            setNotifications((prev) => [pkt.data, ...prev]);
+          }
+        } catch {
+          // ignore
         }
-      } catch {
-        // ignore
-      }
-    };
+      };
+      ws.onerror = () => {
+        // serverless fallback uses HTTP fetch
+      };
+    } catch {
+      // ignore unavailable WebSocket
+    }
     return () => {
       try {
-        ws.close();
+        ws?.close();
       } catch {
         // ignore
       }
@@ -54,10 +62,10 @@ export const NotificationsView: React.FC = () => {
   };
 
   const iconFor = (type: string) => {
-    if (type === 'live') return <Radio className="h-4 w-4 text-rose-400" />;
-    if (type === 'notes') return <FileText className="h-4 w-4 text-emerald-400" />;
-    if (type === 'test') return <ClipboardCheck className="h-4 w-4 text-amber-400" />;
-    if (type === 'lecture') return <BookOpen className="h-4 w-4 text-sky-400" />;
+    if (type === 'live') return <Radio className="h-4 w-4 text-rose-600 dark:text-rose-400" />;
+    if (type === 'notes') return <FileText className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />;
+    if (type === 'test') return <ClipboardCheck className="h-4 w-4 text-amber-600 dark:text-amber-400" />;
+    if (type === 'lecture') return <BookOpen className="h-4 w-4 text-sky-600 dark:text-sky-400" />;
     return <Sparkles className="h-4 w-4 text-[var(--primary-color)]" />;
   };
 
@@ -66,7 +74,7 @@ export const NotificationsView: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-['Sora'] text-xl sm:text-2xl font-extrabold flex items-center gap-2">
-            <Bell className="h-5 w-5 text-[#22C55E]" />
+            <Bell className="h-5 w-5 text-[#16A34A] dark:text-[#22C55E]" />
             <span>Notifications &amp; Live Alerts</span>
           </h1>
           <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
@@ -80,7 +88,7 @@ export const NotificationsView: React.FC = () => {
             onClick={() => void enableBrowserPush()}
             className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition ${
               pushPerm === 'granted'
-                ? 'border border-emerald-500/30 bg-emerald-500/15 text-emerald-400'
+                ? 'border border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
                 : 'bg-[#16A34A] hover:bg-[#22C55E] text-white'
             }`}
           >

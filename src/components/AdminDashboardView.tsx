@@ -119,8 +119,8 @@ export const AdminDashboardView: React.FC = () => {
         </p>
       </div>
 
-      {msg && <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-300">{msg}</div>}
-      {err && <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-300">{err}</div>}
+      {msg && <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-700 dark:text-emerald-300 font-medium">{msg}</div>}
+      {err && <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-700 dark:text-red-300 font-medium">{err}</div>}
 
       {/* Setup Health & Environment Variables Checklist */}
       {setupStatus && (
@@ -128,27 +128,27 @@ export const AdminDashboardView: React.FC = () => {
           <h2 className="font-['Sora'] text-sm font-extrabold">Integration &amp; Environment Health</h2>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
             <div className="rounded-xl bg-[var(--bg-secondary)] p-3 flex items-center gap-2">
-              <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+              <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
               <span>Firebase: {setupStatus.firebaseProjectId}</span>
             </div>
             <div className="rounded-xl bg-[var(--bg-secondary)] p-3 flex items-center gap-2">
               {setupStatus.geminiConfigured ? (
-                <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+                <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
               ) : (
-                <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0" />
+                <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
               )}
               <span>GEMINI_API_KEY: {setupStatus.geminiConfigured ? 'Ready' : 'Missing'}</span>
             </div>
             <div className="rounded-xl bg-[var(--bg-secondary)] p-3 flex items-center gap-2">
               {setupStatus.stripeConfigured ? (
-                <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+                <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
               ) : (
-                <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0" />
+                <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
               )}
               <span>STRIPE_SECRET_KEY: {setupStatus.stripeConfigured ? 'Active' : 'Add for Paid'}</span>
             </div>
             <div className="rounded-xl bg-[var(--bg-secondary)] p-3 flex items-center gap-2">
-              <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+              <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
               <span>WebSocket Live Hub: Active</span>
             </div>
           </div>
@@ -433,7 +433,7 @@ export const AdminDashboardView: React.FC = () => {
               doubts.map((d) => (
                 <div key={d.doubtId} className="rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-3 text-xs space-y-2">
                   <div className="flex justify-between font-bold">
-                    <span className="text-emerald-400">{d.subject} · {d.studentName}</span>
+                    <span className="text-emerald-600 dark:text-emerald-400">{d.subject} · {d.studentName}</span>
                     <span>{d.status.toUpperCase()}</span>
                   </div>
                   <p>{d.questionText}</p>

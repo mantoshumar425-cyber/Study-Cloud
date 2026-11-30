@@ -61,6 +61,15 @@ import { DownloadsView } from './components/DownloadsView';
 import { ShareWebsiteModal } from './components/ShareWebsiteModal';
 import { PdfViewerModal } from './components/PdfViewerModal';
 import { FloatingStudyAi } from './components/FloatingStudyAi';
+import { DashboardView } from './components/DashboardView';
+import { LiveClassView } from './components/LiveClassView';
+import { DppView } from './components/DppView';
+import { DoubtSolvingView } from './components/DoubtSolvingView';
+import { NotificationsView } from './components/NotificationsView';
+import { ProfileView } from './components/ProfileView';
+import { StoreCartView } from './components/StoreCartView';
+import { AdminDashboardView } from './components/AdminDashboardView';
+import { AuthModal } from './components/AuthModal';
 import { registerDownloadActionHandlers } from './services/lectureDownloadManager';
 import {
   listOfflineLectureMeta,
@@ -70,12 +79,20 @@ import {
 import { syncLeaderboardScore } from './services/adventureService';
 
 const VALID_NAV_TABS: NavTab[] = [
+  'dashboard',
   'batches',
+  'live',
   'khazana',
   'pi',
+  'dpp',
   'community',
   'test',
+  'doubts',
   'leaderboard',
+  'notifications',
+  'profile',
+  'cart',
+  'admin',
   'downloads',
   'favorites',
   'history',
@@ -126,6 +143,7 @@ export default function App() {
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isDesktopSidebarCollapsed, setIsDesktopSidebarCollapsed] = useState(false);
   const [isGoalPickerOpen, setIsGoalPickerOpen] = useState(false);
+  const [unreadNotifications, setUnreadNotifications] = useState<number>(0);
 
   // Pagination for large 18k batch catalog
   const [displayCount, setDisplayCount] = useState(36);
@@ -145,6 +163,14 @@ export default function App() {
     });
   };
 
+  const navigateToTab = (tab: NavTab) => {
+    setCurrentTab(tab);
+    if (tab === 'notifications') {
+      setUnreadNotifications(0);
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   // Initialize theme, favorites, history, offline vault count, and controls
   useEffect(() => {
     const savedTheme = getStoredTheme();
@@ -162,8 +188,7 @@ export default function App() {
 
     registerDownloadActionHandlers({
       onOpenDownloadsTab: () => {
-        setCurrentTab('downloads');
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        navigateToTab('downloads');
       },
       onPlayOffline: (meta) => playOfflineItem(meta),
     });
@@ -171,6 +196,15 @@ export default function App() {
     fetchAppControls().then((ctrl) => {
       setAppControls(ctrl);
     });
+
+    void fetch('/api/notifications')
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.success && Array.isArray(d.notifications)) {
+          setUnreadNotifications(d.notifications.length);
+        }
+      })
+      .catch(() => {});
 
     loadBatches();
 
@@ -225,6 +259,29 @@ export default function App() {
 
   const handleRefreshHistory = () => {
     setWatchHistory(getWatchHistory());
+  };
+
+  const handleResumeHistoryItem = (item: WatchHistoryItem) => {
+    if (item.batchId && item.subjectId && item.topicId && item.videoId) {
+      setActiveLecture({
+        batchId: item.batchId,
+        batchName: item.batchName,
+        programId: item.programId,
+        subjectId: item.subjectId,
+        topicId: item.topicId,
+        videoId: item.videoId,
+        videoType: item.videoType || 'new',
+        playType: item.playType || 'Lecture',
+        title: item.title,
+        rawVideoUrl: item.videoUrl,
+        resumeSeconds: item.progressSeconds,
+      });
+    } else {
+      const found = [...allBatches, ...vidyapeethBatches].find(
+        (b) => b.batch_id === item.batchId
+      );
+      if (found) setSelectedBatch(found);
+    }
   };
 
   const adventureMetrics = useMemo(() => getAdventureMetrics(adventureState), [adventureState]);
@@ -383,16 +440,14 @@ export default function App() {
       {/* Persistent Collapsible Desktop Slidebar & Mobile Slide-Over Drawer */}
       <Sidebar
         currentTab={currentTab}
-        onSelectTab={(tab) => {
-          setCurrentTab(tab);
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
+        onSelectTab={navigateToTab}
         onOpenThemes={() => setIsThemeModalOpen(true)}
         onOpenAbout={() => setIsAboutModalOpen(true)}
         onOpenShare={() => setIsShareModalOpen(true)}
         currentTheme={currentTheme}
         favoritesCount={favorites.length}
         downloadsCount={downloadsCount}
+        unreadNotifications={unreadNotifications}
         adventureStats={{
           xp: adventureMetrics.xp,
           level: adventureMetrics.level,
@@ -408,10 +463,7 @@ export default function App() {
         {/* App Header */}
         <Header
           currentTab={currentTab}
-          onTabChange={(tab) => {
-            setCurrentTab(tab);
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
+          onTabChange={navigateToTab}
           onOpenThemes={() => setIsThemeModalOpen(true)}
           onOpenAbout={() => setIsAboutModalOpen(true)}
           onOpenShare={() => setIsShareModalOpen(true)}
@@ -424,6 +476,7 @@ export default function App() {
           onToggleDesktopSidebar={() => setIsDesktopSidebarCollapsed((prev) => !prev)}
           isRefreshing={isLoadingBatches}
           downloadsCount={downloadsCount}
+          unreadNotifications={unreadNotifications}
         />
 
         {/* PWA Install Banner */}
@@ -439,7 +492,52 @@ export default function App() {
 
         {/* Main Content Area */}
         <main className="flex-1 pb-6">
-          {currentTab === 'pi' ? (
+          {currentTab === 'dashboard' ? (
+            /* VIEW 0: STUDENT DASHBOARD */
+            <div className="w-full px-3 sm:px-5 lg:px-6 py-4 sm:py-5">
+              <DashboardView
+                adventureState={adventureState}
+                watchHistory={watchHistory}
+                onNavigateTab={navigateToTab}
+                onResumeHistory={handleResumeHistoryItem}
+              />
+            </div>
+          ) : currentTab === 'live' ? (
+            /* VIEW 0B: LIVE CLASSROOM */
+            <div className="w-full px-3 sm:px-5 lg:px-6 py-4 sm:py-5">
+              <LiveClassView />
+            </div>
+          ) : currentTab === 'dpp' ? (
+            /* VIEW 0C: DAILY PRACTICE PROBLEMS (DPP) */
+            <div className="w-full px-3 sm:px-5 lg:px-6 py-4 sm:py-5">
+              <DppView />
+            </div>
+          ) : currentTab === 'doubts' ? (
+            /* VIEW 0D: DOUBT SOLVING CENTER */
+            <div className="w-full px-3 sm:px-5 lg:px-6 py-4 sm:py-5">
+              <DoubtSolvingView />
+            </div>
+          ) : currentTab === 'notifications' ? (
+            /* VIEW 0E: NOTIFICATIONS & ALERTS */
+            <div className="w-full px-3 sm:px-5 lg:px-6 py-4 sm:py-5">
+              <NotificationsView />
+            </div>
+          ) : currentTab === 'profile' ? (
+            /* VIEW 0F: STUDENT PROFILE & CERTIFICATES */
+            <div className="w-full px-3 sm:px-5 lg:px-6 py-4 sm:py-5">
+              <ProfileView adventureState={adventureState} />
+            </div>
+          ) : currentTab === 'cart' ? (
+            /* VIEW 0G: COURSE STORE & CHECKOUT */
+            <div className="w-full px-3 sm:px-5 lg:px-6 py-4 sm:py-5">
+              <StoreCartView />
+            </div>
+          ) : currentTab === 'admin' ? (
+            /* VIEW 0H: ADMIN CONTROL CONSOLE */
+            <div className="w-full px-3 sm:px-5 lg:px-6 py-4 sm:py-5">
+              <AdminDashboardView />
+            </div>
+          ) : currentTab === 'pi' ? (
             /* VIEW 1A: PW PI PRO (OTT) WORKSPACE */
             <div className="w-full px-3 sm:px-5 lg:px-6 py-4 sm:py-5">
               <PiView
@@ -492,10 +590,8 @@ export default function App() {
             <div className="w-full px-3 sm:px-5 lg:px-6 py-4 sm:py-5">
               <LeaderboardView
                 adventureState={adventureState}
-                onBrowseBatches={() => {
-                  setCurrentTab('batches');
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
+                onBrowseBatches={() => navigateToTab('batches')}
+                onAttemptTests={() => navigateToTab('test')}
               />
             </div>
           ) : currentTab === 'khazana' ? (
@@ -532,7 +628,7 @@ export default function App() {
           <div className="mx-auto max-w-6xl px-3 sm:px-5 py-4 sm:py-5">
             <DownloadsView
               onPlayOffline={(item) => playOfflineItem(item)}
-              onBrowseBatches={() => setCurrentTab('batches')}
+              onBrowseBatches={() => navigateToTab('batches')}
             />
           </div>
           ) : currentTab === 'favorites' ? (
@@ -542,7 +638,7 @@ export default function App() {
               favoriteBatches={favoriteBatchItems}
               onToggleFavorite={handleToggleFavorite}
               onSelectBatch={(batch) => setSelectedBatch(batch)}
-              onBrowseBatches={() => setCurrentTab('batches')}
+              onBrowseBatches={() => navigateToTab('batches')}
             />
           </div>
         ) : currentTab === 'history' ? (
@@ -550,31 +646,10 @@ export default function App() {
           <div className="mx-auto max-w-6xl px-3 sm:px-5 py-4 sm:py-5">
             <WatchHistoryView
               history={watchHistory}
-              onPlayItem={(item) => {
-                if (item.batchId && item.subjectId && item.topicId && item.videoId) {
-                  setActiveLecture({
-                    batchId: item.batchId,
-                    batchName: item.batchName,
-                    programId: item.programId,
-                    subjectId: item.subjectId,
-                    topicId: item.topicId,
-                    videoId: item.videoId,
-                    videoType: item.videoType || 'new',
-                    playType: item.playType || 'Lecture',
-                    title: item.title,
-                    rawVideoUrl: item.videoUrl,
-                    resumeSeconds: item.progressSeconds,
-                  });
-                } else {
-                  const found = [...allBatches, ...vidyapeethBatches].find(
-                    (b) => b.batch_id === item.batchId
-                  );
-                  if (found) setSelectedBatch(found);
-                }
-              }}
+              onPlayItem={handleResumeHistoryItem}
               onDeleteItem={handleDeleteHistoryItem}
               onClearHistory={handleClearHistory}
-              onBrowseBatches={() => setCurrentTab('batches')}
+              onBrowseBatches={() => navigateToTab('batches')}
             />
           </div>
         ) : currentTab === 'settings' ? (
@@ -798,7 +873,7 @@ export default function App() {
                       <rect x="71" y="24" width="78" height="82" rx="5" fill="#fffbeb" />
                       <rect x="92" y="8" width="36" height="12" rx="4" fill="#334155" />
                       <circle cx="110" cy="48" r="14" fill="#0f172a" />
-                      <text x="110" y="53" textAnchor="middle" fill="#ffffff" fontSize="12" fontWeight="900" fontFamily="Outfit, sans-serif">
+                      <text x="110" y="53" textAnchor="middle" fill="#ffffff" fontSize="12" fontWeight="900" fontFamily="'Arial Rounded MT Bold', 'Arial Rounded', 'Nunito', sans-serif">
                         SC
                       </text>
 
@@ -812,7 +887,7 @@ export default function App() {
                       {/* Dark Notebook center-front */}
                       <rect x="86" y="64" width="44" height="50" rx="5" fill="#0f172a" stroke="#334155" strokeWidth="2" />
                       <circle cx="108" cy="84" r="9" fill="#2563eb" />
-                      <text x="108" y="87" textAnchor="middle" fill="#ffffff" fontSize="7.5" fontWeight="800" fontFamily="Sora, sans-serif">
+                      <text x="108" y="87" textAnchor="middle" fill="#ffffff" fontSize="7.5" fontWeight="800" fontFamily="'Arial Rounded MT Bold', 'Arial Rounded', 'Nunito', sans-serif">
                         NOTES
                       </text>
 
@@ -1153,6 +1228,9 @@ export default function App() {
 
       {/* Global In-App PDF Reader Modal */}
       <PdfViewerModal />
+
+      {/* Global Student Authentication Modal */}
+      <AuthModal />
 
       {/* Draggable Floating AI Icon on Home Screen */}
       {!activeLecture && <FloatingStudyAi />}

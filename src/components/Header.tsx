@@ -100,11 +100,11 @@ export const Header: React.FC<HeaderProps> = ({
             className="flex items-center gap-2 rounded-xl p-0.5 text-left transition hover:opacity-90 focus:outline-none whitespace-nowrap shrink-0 lg:hidden"
             title="Study Cloud Dashboard"
           >
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl shadow-sm ring-1 ring-white/15">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl shadow-sm ring-1 ring-slate-200 dark:ring-white/15">
               <img
                 src={STUDY_CLOUD_LOGO}
                 alt="Study Cloud Logo"
-                className="h-full w-full object-cover scale-[1.04]"
+                className="h-full w-full object-cover"
               />
             </div>
             <span className="font-['Sora'] text-base font-extrabold tracking-[-0.02em] text-[var(--text-primary)] whitespace-nowrap">

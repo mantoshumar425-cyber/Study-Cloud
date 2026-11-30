@@ -110,7 +110,7 @@ export const AuthModal: React.FC = () => {
             <img
               src={STUDY_CLOUD_LOGO}
               alt="Study Cloud"
-              className="h-9 w-9 rounded-xl object-cover ring-1 ring-white/15"
+              className="h-9 w-9 rounded-xl object-cover ring-1 ring-slate-200 dark:ring-white/15"
             />
             <div>
               <h3 className="font-['Sora'] text-base font-extrabold">Study Cloud Student Portal</h3>
@@ -131,7 +131,7 @@ export const AuthModal: React.FC = () => {
         <div className="p-5 space-y-4 max-h-[85dvh] overflow-y-auto">
           {user && !user.emailVerified && (
             <div className="rounded-2xl border border-amber-500/35 bg-amber-500/10 p-3.5 space-y-2.5 text-xs">
-              <div className="flex items-start gap-2 text-amber-300 font-bold">
+              <div className="flex items-start gap-2 text-amber-700 dark:text-amber-300 font-bold">
                 <ShieldCheck className="h-4 w-4 shrink-0 mt-0.5" />
                 <span>Verify your email ({user.email}) to unlock cloud saving, live chat &amp; tests.</span>
               </div>
@@ -222,14 +222,14 @@ export const AuthModal: React.FC = () => {
           </div>
 
           {error && (
-            <div className="flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-300">
+            <div className="flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-700 dark:text-red-300 font-medium">
               <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
               <span>{error}</span>
             </div>
           )}
 
           {notice && (
-            <div className="flex items-start gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-300">
+            <div className="flex items-start gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-700 dark:text-emerald-300 font-medium">
               <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
               <span>{notice}</span>
             </div>

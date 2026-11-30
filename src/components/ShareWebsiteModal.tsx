@@ -185,7 +185,7 @@ export const ShareWebsiteModal: React.FC<ShareWebsiteModalProps> = ({ onClose })
             </div>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5">
               <div className="min-w-0">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
                   Live Social Link Preview Active
                 </div>
                 <div className="font-mono text-xs text-[var(--text-secondary)] truncate mt-0.5">
@@ -222,7 +222,7 @@ export const ShareWebsiteModal: React.FC<ShareWebsiteModalProps> = ({ onClose })
                 href={whatsappHref}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center justify-center gap-2 rounded-2xl border border-emerald-500/30 bg-emerald-500/15 px-3 py-3 text-xs font-extrabold text-emerald-400 hover:bg-emerald-600 hover:text-white transition"
+                className="flex items-center justify-center gap-2 rounded-2xl border border-emerald-500/30 bg-emerald-500/15 px-3 py-3 text-xs font-extrabold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-600 hover:text-white transition"
               >
                 <MessageCircle className="h-4 w-4" />
                 <span>WhatsApp</span>
@@ -232,7 +232,7 @@ export const ShareWebsiteModal: React.FC<ShareWebsiteModalProps> = ({ onClose })
                 href={telegramHref}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center justify-center gap-2 rounded-2xl border border-sky-500/30 bg-sky-500/15 px-3 py-3 text-xs font-extrabold text-sky-400 hover:bg-sky-600 hover:text-white transition"
+                className="flex items-center justify-center gap-2 rounded-2xl border border-sky-500/30 bg-sky-500/15 px-3 py-3 text-xs font-extrabold text-sky-700 dark:text-sky-400 hover:bg-sky-600 hover:text-white transition"
               >
                 <Send className="h-4 w-4" />
                 <span>Telegram</span>
@@ -244,7 +244,7 @@ export const ShareWebsiteModal: React.FC<ShareWebsiteModalProps> = ({ onClose })
                 rel="noopener noreferrer"
                 className="flex items-center justify-center gap-2 rounded-2xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-3 py-3 text-xs font-extrabold text-[var(--text-primary)] hover:border-[var(--primary-color)] transition"
               >
-                <Share2 className="h-4 w-4 text-indigo-400" />
+                <Share2 className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
                 <span>X / Twitter</span>
               </a>
 
@@ -273,7 +273,7 @@ export const ShareWebsiteModal: React.FC<ShareWebsiteModalProps> = ({ onClose })
               <button
                 type="button"
                 onClick={handleDownloadQrPoster}
-                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-400 hover:bg-emerald-600 hover:text-white transition"
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-600 hover:text-white transition"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>Save QR Poster</span>
@@ -323,7 +323,7 @@ export const ShareWebsiteModal: React.FC<ShareWebsiteModalProps> = ({ onClose })
               >
                 {copiedType === 'promo' ? (
                   <>
-                    <Check className="h-3.5 w-3.5 text-emerald-400" />
+                    <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                     <span>Promo Message Copied!</span>
                   </>
                 ) : (
@@ -339,7 +339,7 @@ export const ShareWebsiteModal: React.FC<ShareWebsiteModalProps> = ({ onClose })
           {/* Google Search & Public Discovery Status */}
           <div className="rounded-2xl border border-indigo-500/30 bg-indigo-500/10 p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-indigo-300">
+              <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
                 <Globe className="h-4 w-4" />
                 <span>Google Search & SEO Active</span>
               </div>
@@ -348,7 +348,7 @@ export const ShareWebsiteModal: React.FC<ShareWebsiteModalProps> = ({ onClose })
                   href="/sitemap.xml"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-white/20 transition"
+                  className="inline-flex items-center gap-1 rounded-lg bg-white dark:bg-white/10 text-indigo-700 dark:text-white border border-indigo-200 dark:border-transparent px-2.5 py-1 text-[11px] font-bold hover:bg-indigo-50 dark:hover:bg-white/20 transition"
                 >
                   <span>Sitemap XML</span>
                   <ExternalLink className="h-3 w-3" />
@@ -364,21 +364,21 @@ export const ShareWebsiteModal: React.FC<ShareWebsiteModalProps> = ({ onClose })
                 </a>
               </div>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-200">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-[var(--text-primary)]">
               <div className="flex items-center gap-1.5">
-                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 <span>Google Site Verification & Meta Tags Active</span>
               </div>
               <div className="flex items-center gap-1.5">
-                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 <span>Robots.txt & Dynamic Sitemap.xml Live</span>
               </div>
               <div className="flex items-center gap-1.5">
-                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 <span>WhatsApp / Telegram Rich Banner Card Ready</span>
               </div>
               <div className="flex items-center gap-1.5">
-                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 <span>Schema.org JSON-LD Rich Search Snippet</span>
               </div>
             </div>

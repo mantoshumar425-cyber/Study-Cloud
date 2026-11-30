@@ -44,74 +44,122 @@ export const LiveClassView: React.FC = () => {
       .catch(() => {});
   }, []);
 
-  // Load initial message & attendance state + connect WebSocket room
+  // Load initial message & attendance state + connect WebSocket room (with HTTP fallback)
   useEffect(() => {
     if (!activeClass) return;
     let closed = false;
 
-    void fetch(`/api/live-classes/${encodeURIComponent(activeClass.classId)}/state`)
-      .then((r) => r.json())
-      .then((d) => {
-        if (!closed && d?.success) {
-          setMessages(Array.isArray(d.messages) ? d.messages : []);
-          if (Array.isArray(d.attendance) && d.attendance.length > 0) {
-            setAttendees(
-              d.attendance.map((a: any) => ({
-                uid: a.userId,
-                name: a.studentName,
-                joinedAt: a.joinedAt,
-              }))
-            );
+    const loadState = () => {
+      void fetch(`/api/live-classes/${encodeURIComponent(activeClass.classId)}/state`)
+        .then((r) => r.json())
+        .then((d) => {
+          if (!closed && d?.success) {
+            setMessages(Array.isArray(d.messages) ? d.messages : []);
+            if (Array.isArray(d.attendance) && d.attendance.length > 0) {
+              setAttendees(
+                d.attendance.map((a: any) => ({
+                  uid: a.userId,
+                  name: a.studentName,
+                  joinedAt: a.joinedAt,
+                }))
+              );
+            }
           }
-        }
-      })
-      .catch(() => {});
+        })
+        .catch(() => {});
+    };
+
+    loadState();
+
+    // Mark attendance via HTTP as well so serverless deployments also persist attendance
+    void (async () => {
+      const token = await getIdToken();
+      const res = await fetch(`/api/live-classes/${encodeURIComponent(activeClass.classId)}/join`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          uid: user?.uid || undefined,
+          name: profile?.displayName || user?.displayName || 'Student',
+        }),
+      }).catch(() => null);
+      const data = await res?.json().catch(() => null);
+      if (!closed && data?.success && Array.isArray(data.attendance)) {
+        setAttendees(
+          data.attendance.map((a: any) => ({
+            uid: a.userId,
+            name: a.studentName,
+            joinedAt: a.joinedAt,
+          }))
+        );
+      }
+    })();
 
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${proto}//${window.location.host}/ws/classroom`);
-    wsRef.current = ws;
+    let ws: WebSocket | null = null;
+    try {
+      ws = new WebSocket(`${proto}//${window.location.host}/ws/classroom`);
+      wsRef.current = ws;
 
-    ws.onopen = async () => {
-      if (closed) return;
-      setWsConnected(true);
-      const token = await getIdToken();
-      ws.send(
-        JSON.stringify({
-          type: 'join',
-          classId: activeClass.classId,
-          uid: user?.uid || '',
-          name: profile?.displayName || user?.displayName || 'Student',
-          token: token || undefined,
-        })
-      );
-    };
+      ws.onopen = async () => {
+        if (closed || !ws) return;
+        setWsConnected(true);
+        const token = await getIdToken();
+        ws.send(
+          JSON.stringify({
+            type: 'join',
+            classId: activeClass.classId,
+            uid: user?.uid || '',
+            name: profile?.displayName || user?.displayName || 'Student',
+            token: token || undefined,
+          })
+        );
+      };
 
-    ws.onmessage = (evt) => {
-      try {
-        const pkt = JSON.parse(evt.data);
-        if (pkt.type === 'message' && pkt.data) {
-          setMessages((prev) => [...prev, pkt.data].slice(-250));
-        } else if (pkt.type === 'message_updated' && pkt.data) {
-          setMessages((prev) =>
-            prev.map((m) => (m.messageId === pkt.data.messageId ? pkt.data : m))
-          );
-        } else if (pkt.type === 'presence' && Array.isArray(pkt.attendees)) {
-          setAttendees(pkt.attendees);
+      ws.onmessage = (evt) => {
+        try {
+          const pkt = JSON.parse(evt.data);
+          if (pkt.type === 'message' && pkt.data) {
+            setMessages((prev) => {
+              if (prev.some((m) => m.messageId === pkt.data.messageId)) return prev;
+              return [...prev, pkt.data].slice(-250);
+            });
+          } else if (pkt.type === 'message_updated' && pkt.data) {
+            setMessages((prev) =>
+              prev.map((m) => (m.messageId === pkt.data.messageId ? pkt.data : m))
+            );
+          } else if (pkt.type === 'presence' && Array.isArray(pkt.attendees)) {
+            setAttendees(pkt.attendees);
+          }
+        } catch {
+          // ignore malformed frame
         }
-      } catch {
-        // ignore malformed frame
-      }
-    };
+      };
 
-    ws.onclose = () => {
-      if (!closed) setWsConnected(false);
-    };
+      ws.onclose = () => {
+        if (!closed) setWsConnected(false);
+      };
+      ws.onerror = () => {
+        if (!closed) setWsConnected(false);
+      };
+    } catch {
+      setWsConnected(false);
+    }
+
+    const pollTimer = window.setInterval(() => {
+      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+        loadState();
+      }
+    }, 6000);
 
     return () => {
       closed = true;
       setWsConnected(false);
+      window.clearInterval(pollTimer);
       try {
-        ws.close();
+        ws?.close();
       } catch {
         // ignore
       }
@@ -136,36 +184,73 @@ export const LiveClassView: React.FC = () => {
     };
   }, [activeClass?.streamUrl]);
 
-  const sendMessage = (e: React.FormEvent) => {
+  const sendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) {
       openAuthModal();
       return;
     }
     const text = inputMsg.trim();
-    if (!text || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
-    wsRef.current.send(
-      JSON.stringify({
-        type: activeSideTab === 'qa' ? 'qa' : 'chat',
+    if (!text || !activeClass) return;
+    const kind = activeSideTab === 'qa' ? 'qa' : 'chat';
+
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: kind, text }));
+      setInputMsg('');
+      return;
+    }
+
+    // HTTP fallback when WebSocket is unavailable
+    const token = await getIdToken();
+    const res = await fetch(`/api/live-classes/${encodeURIComponent(activeClass.classId)}/messages`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({
+        kind,
         text,
-      })
-    );
-    setInputMsg('');
+        senderName: profile?.displayName || user.displayName || 'Student',
+      }),
+    }).catch(() => null);
+    const data = await res?.json().catch(() => null);
+    if (data?.success && data.message) {
+      setMessages((prev) => [...prev, data.message].slice(-250));
+      setInputMsg('');
+    }
   };
 
   const handleTeacherReply = async (messageId: string) => {
     const token = await getIdToken();
-    if (!token || !wsRef.current || !replyText.trim()) return;
-    wsRef.current.send(
-      JSON.stringify({
-        type: 'qa_reply',
-        messageId,
-        reply: replyText.trim(),
-        token,
-      })
-    );
-    setReplyTargetId(null);
-    setReplyText('');
+    if (!token || !replyText.trim() || !activeClass) return;
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(
+        JSON.stringify({
+          type: 'qa_reply',
+          messageId,
+          reply: replyText.trim(),
+          token,
+        })
+      );
+      setReplyTargetId(null);
+      setReplyText('');
+      return;
+    }
+    const res = await fetch(`/api/live-classes/${encodeURIComponent(activeClass.classId)}/reply`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ messageId, reply: replyText.trim() }),
+    }).catch(() => null);
+    const data = await res?.json().catch(() => null);
+    if (data?.success && data.message) {
+      setMessages((prev) => prev.map((m) => (m.messageId === messageId ? data.message : m)));
+      setReplyTargetId(null);
+      setReplyText('');
+    }
   };
 
   const toggleClassReminder = async (cls: LiveClassSession) => {
@@ -194,19 +279,19 @@ export const LiveClassView: React.FC = () => {
             <span>Online Live Classes</span>
           </h1>
           <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
-            Interactive live classroom with real-time WebSocket chat, Q&amp;A, and automatic student attendance.
+            Interactive live classroom with real-time chat, Q&amp;A, and automatic student attendance.
           </p>
         </div>
         <div className="flex items-center gap-2 text-xs font-bold">
           <span
             className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 ${
               wsConnected
-                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400'
-                : 'border-amber-500/30 bg-amber-500/10 text-amber-400'
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600'
+                : 'border-blue-500/30 bg-blue-500/10 text-blue-600'
             }`}
           >
-            <span className={`h-2 w-2 rounded-full ${wsConnected ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
-            {wsConnected ? 'Live Classroom Connected' : 'Connecting Room...'}
+            <span className={`h-2 w-2 rounded-full ${wsConnected ? 'bg-emerald-500 animate-pulse' : 'bg-blue-500'}`} />
+            {wsConnected ? 'Live Classroom Connected' : 'Live Sync Active'}
           </span>
         </div>
       </div>

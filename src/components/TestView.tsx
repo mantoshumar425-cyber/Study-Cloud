@@ -566,13 +566,13 @@ export const TestView: React.FC<TestViewProps> = ({
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           {[
             { label: 'Total Score', value: `${summary.score} / ${summary.maxScore}`, accent: 'text-[var(--primary-color)]' },
-            { label: 'Accuracy', value: `${summary.accuracy}%`, accent: 'text-emerald-400' },
+            { label: 'Accuracy', value: `${summary.accuracy}%`, accent: 'text-emerald-600 dark:text-emerald-400' },
             {
               label: submittedPercentile ? 'Live Percentile' : 'Correct',
               value: submittedPercentile ? `${submittedPercentile.percentile}%ile (${submittedPercentile.totalAttempts} ranked)` : `${summary.correct}`,
-              accent: 'text-emerald-400',
+              accent: 'text-emerald-600 dark:text-emerald-400',
             },
-            { label: 'Incorrect / Skipped', value: `${summary.incorrect} / ${summary.skipped}`, accent: 'text-amber-400' },
+            { label: 'Incorrect / Skipped', value: `${summary.incorrect} / ${summary.skipped}`, accent: 'text-amber-600 dark:text-amber-400' },
           ].map((stat) => (
             <div
               key={stat.label}
@@ -587,7 +587,7 @@ export const TestView: React.FC<TestViewProps> = ({
         </div>
 
         {activePack.platformTestId && !user && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-800 dark:text-amber-200">
             <span>Sign in to submit Official Test attempts to your All-India Rank &amp; Percentile history.</span>
             <button
               type="button"
@@ -616,7 +616,7 @@ export const TestView: React.FC<TestViewProps> = ({
                   </span>
                   <span
                     className={`flex items-center gap-1 font-bold ${
-                      isSkipped ? 'text-slate-400' : isCorrect ? 'text-emerald-400' : 'text-red-400'
+                      isSkipped ? 'text-slate-600 dark:text-slate-400' : isCorrect ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
                     }`}
                   >
                     {isSkipped ? (
@@ -648,9 +648,9 @@ export const TestView: React.FC<TestViewProps> = ({
                         key={oIdx}
                         className={`rounded-xl border px-3 py-2 text-xs ${
                           isAnswerKey
-                            ? 'border-emerald-500/60 bg-emerald-500/10 text-emerald-300 font-semibold'
+                            ? 'border-emerald-500/60 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-semibold'
                             : isUserPick
-                            ? 'border-red-500/60 bg-red-500/10 text-red-300'
+                            ? 'border-red-500/60 bg-red-500/10 text-red-700 dark:text-red-300'
                             : 'border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)]'
                         }`}
                       >
@@ -694,7 +694,7 @@ export const TestView: React.FC<TestViewProps> = ({
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
-            <div className="flex items-center gap-1.5 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-3 py-1.5 font-mono tabular-nums text-sm sm:text-base font-extrabold text-amber-400">
+            <div className="flex items-center gap-1.5 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-3 py-1.5 font-mono tabular-nums text-sm sm:text-base font-extrabold text-amber-600 dark:text-amber-400">
               <Clock className="h-4 w-4" />
               <span>{formatClock(secondsLeft)}</span>
             </div>
@@ -775,9 +775,9 @@ export const TestView: React.FC<TestViewProps> = ({
                     setMarked((prev) => ({ ...prev, [currentIdx]: !prev[currentIdx] }))
                   }
                   className={`flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
-                    marked[currentIdx]
-                      ? 'border-amber-500 bg-amber-500/15 text-amber-400'
-                      : 'border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)]'
+                      marked[currentIdx]
+                        ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-400'
+                        : 'border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)]'
                   }`}
                 >
                   <Flag className="h-3.5 w-3.5" />
@@ -831,7 +831,7 @@ export const TestView: React.FC<TestViewProps> = ({
                         : 'border-[var(--card-border)]'
                     } ${
                       isMarked
-                        ? 'bg-amber-500/20 text-amber-300'
+                        ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300'
                         : isAns
                         ? 'bg-emerald-600 text-white'
                         : 'bg-[var(--bg-secondary)] text-[var(--text-secondary)]'
@@ -921,7 +921,7 @@ export const TestView: React.FC<TestViewProps> = ({
             >
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-[11px] font-bold">
-                  <span className="rounded bg-[#16A34A]/20 px-2 py-0.5 uppercase text-emerald-400">
+                  <span className="rounded bg-[#16A34A]/15 dark:bg-[#16A34A]/20 px-2 py-0.5 uppercase text-emerald-700 dark:text-emerald-400">
                     {t.seriesType}
                   </span>
                   <span className="font-mono text-[var(--text-secondary)]">

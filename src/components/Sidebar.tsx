@@ -27,9 +27,9 @@ import {
 } from 'lucide-react';
 import { NavTab, ThemeId } from '../types';
 import { useAuth } from '../contexts/AuthContext';
+import studyCloudLogoImg from '../assets/images/study_cloud_logo_1796016886832.jpg';
 
-export const STUDY_CLOUD_LOGO =
-  '/assets/aistudio/file_0000000032b08211ac7bbc1f00111c6e_0ba6160d.png';
+export const STUDY_CLOUD_LOGO = studyCloudLogoImg;
 
 interface SidebarProps {
   currentTab: NavTab;
@@ -121,11 +121,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           className="flex items-center gap-2.5 min-w-0 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-color)] rounded-xl"
           title="About Study Cloud"
         >
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl shadow-sm ring-1 ring-white/15">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl shadow-sm ring-1 ring-slate-200 dark:ring-white/15">
             <img
               src={STUDY_CLOUD_LOGO}
               alt="Study Cloud Logo"
-              className="h-full w-full object-cover scale-[1.04]"
+              className="h-full w-full object-cover"
             />
           </div>
           {!compact && (
@@ -246,15 +246,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 onCloseMobile();
               }}
               title={compact ? 'Share Website' : undefined}
-              className={`group flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-indigo-300 hover:bg-indigo-500/15 hover:text-white transition ${
+              className={`group flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--primary-color)]/10 hover:text-[var(--primary-color)] transition ${
                 compact ? 'justify-center px-2' : ''
               }`}
             >
-              <Share2 className="h-4 w-4 shrink-0 text-indigo-400" />
+              <Share2 className="h-4 w-4 shrink-0 text-[var(--primary-color)]" />
               {!compact && (
                 <div className="min-w-0 flex-1 flex items-center justify-between gap-2">
                   <span className="text-[13px] font-semibold whitespace-nowrap">Share Website</span>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-600">
                     QR & Link
                   </span>
                 </div>
@@ -293,7 +293,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button
             type="button"
             onClick={() => handleNav('leaderboard')}
-            className="w-full text-left rounded-xl border border-[var(--card-border)] bg-[var(--bg-primary)]/70 hover:border-emerald-500/50 p-2.5 space-y-1.5 transition"
+            className="w-full text-left rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] hover:border-[var(--primary-color)]/50 p-2.5 space-y-1.5 transition"
             title="Open Total XP Leaderboard"
           >
             <div className="flex items-center justify-between text-[11px]">
@@ -301,14 +301,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <Compass className="h-3.5 w-3.5 text-[var(--primary-color)]" />
                 <span>Lv.{adventureStats.level} {adventureStats.rank}</span>
               </span>
-              <ChevronRight className="h-3.5 w-3.5 text-emerald-400" />
+              <ChevronRight className="h-3.5 w-3.5 text-emerald-600" />
             </div>
             <div className="flex items-center justify-between font-mono tabular-nums text-[11px] text-[var(--text-secondary)]">
-              <span className="flex items-center gap-1 text-emerald-400 font-bold">
+              <span className="flex items-center gap-1 text-emerald-600 font-bold">
                 <Trophy className="h-3 w-3" />
                 {adventureStats.xp} XP
               </span>
-              <span className="flex items-center gap-1 text-amber-400 font-bold">
+              <span className="flex items-center gap-1 text-amber-600 font-bold">
                 <Flame className="h-3 w-3" />
                 {adventureStats.currentStreak}d Streak
               </span>
@@ -319,7 +319,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <button
           type="button"
           onClick={() => handleNav('leaderboard')}
-          className="w-full shrink-0 border-t border-[var(--card-border)] py-2.5 flex flex-col items-center gap-0.5 font-mono tabular-nums text-[10px] font-bold text-amber-400 hover:bg-[var(--bg-tertiary)] transition"
+          className="w-full shrink-0 border-t border-[var(--card-border)] py-2.5 flex flex-col items-center gap-0.5 font-mono tabular-nums text-[10px] font-bold text-amber-600 hover:bg-[var(--bg-tertiary)] transition"
           title="Open Total XP Leaderboard"
         >
           <Flame className="h-3.5 w-3.5" />

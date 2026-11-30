@@ -196,8 +196,8 @@ export const StoreCartView: React.FC = () => {
       </div>
 
       {!stripeConfigured && (
-        <div className="flex items-start gap-2.5 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-xs text-amber-200">
-          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
+        <div className="flex items-start gap-2.5 rounded-2xl border border-amber-500/35 bg-amber-500/10 p-3.5 text-xs text-[var(--text-primary)]">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
           <span>
             Paid course checkout requires <code className="font-mono">STRIPE_SECRET_KEY</code> in{' '}
             <code className="font-mono">.env</code> / Secrets. Free courses can be enrolled immediately.
@@ -206,12 +206,12 @@ export const StoreCartView: React.FC = () => {
       )}
 
       {statusMsg && (
-        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs font-semibold text-emerald-300">
+        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs font-semibold text-emerald-700">
           {statusMsg}
         </div>
       )}
       {errorMsg && (
-        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs font-semibold text-red-300">
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs font-semibold text-red-700">
           {errorMsg}
         </div>
       )}
@@ -228,11 +228,11 @@ export const StoreCartView: React.FC = () => {
             >
               <div>
                 <div className="aspect-video bg-[var(--bg-tertiary)] overflow-hidden">
-                  <img src={course.thumbnail} alt={course.title} className="h-full w-full object-cover" />
+                  <img src={course.thumbnail} alt={course.title} referrerPolicy="no-referrer" className="h-full w-full object-cover" />
                 </div>
                 <div className="p-4 space-y-2">
                   <div className="flex items-center justify-between text-[11px] font-bold">
-                    <span className="text-emerald-400">{course.classLevel}</span>
+                    <span className="text-emerald-600">{course.classLevel}</span>
                     <span className="text-[var(--text-secondary)]">{course.category}</span>
                   </div>
                   <h3 className="font-['Sora'] text-base font-extrabold text-[var(--text-primary)]">
@@ -240,7 +240,7 @@ export const StoreCartView: React.FC = () => {
                   </h3>
                   <p className="text-xs text-[var(--text-secondary)]">{course.facultyName}</p>
                   <p className="text-[11px] text-[var(--text-secondary)] line-clamp-2">{course.syllabus}</p>
-                  <div className="text-[11px] font-mono text-emerald-300/90">{course.timetable}</div>
+                  <div className="text-[11px] font-mono text-emerald-600 font-semibold">{course.timetable}</div>
                 </div>
               </div>
 

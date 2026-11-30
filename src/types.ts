@@ -519,7 +519,15 @@ export interface CouponCodeItem {
 }
 
 export type AiStudyLanguage = 'hinglish' | 'hindi' | 'english';
-export type AiStudyMode = 'doubt' | 'formula' | 'quiz' | 'summary';
+export type AiStudyMode =
+  | 'doubt'
+  | 'formula'
+  | 'quiz'
+  | 'flashcards'
+  | 'summary'
+  | 'planner'
+  | 'pyq';
+export type AiThinkingDepth = 'fast' | 'balanced' | 'deep';
 
 export interface AiStudyContext {
   batchName?: string;
@@ -534,6 +542,25 @@ export interface AiChatImage {
   previewUrl?: string;
 }
 
+export interface AiGroundingSource {
+  title: string;
+  uri: string;
+}
+
+export interface AiInteractiveMcq {
+  question: string;
+  options: string[];
+  correctIndex: number;
+  explanation: string;
+  topic?: string;
+}
+
+export interface AiFlashcardItem {
+  front: string;
+  back: string;
+  formula?: string;
+}
+
 export interface AiChatMessage {
   id: string;
   role: 'user' | 'model';
@@ -541,6 +568,18 @@ export interface AiChatMessage {
   createdAt: number;
   image?: AiChatImage;
   mode?: AiStudyMode;
+  thinkingDepth?: AiThinkingDepth;
+  sources?: AiGroundingSource[];
+  interactiveQuiz?: AiInteractiveMcq[];
+  flashcards?: AiFlashcardItem[];
+  followUps?: string[];
+}
+
+export interface AiSavedThread {
+  id: string;
+  title: string;
+  updatedAt: number;
+  messages: AiChatMessage[];
 }
 
 export interface CompletedLectureRecord {

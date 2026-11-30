@@ -19,11 +19,11 @@ export const AboutModal: React.FC<AboutModalProps> = ({ onClose }) => {
           <X className="h-5 w-5" />
         </button>
 
-        <div className="mx-auto mb-3.5 flex h-24 w-24 items-center justify-center overflow-hidden rounded-3xl shadow-xl ring-1 ring-white/15">
+        <div className="mx-auto mb-3.5 flex h-24 w-24 items-center justify-center overflow-hidden rounded-3xl shadow-xl ring-1 ring-slate-200 dark:ring-white/15">
           <img
             src={STUDY_CLOUD_LOGO}
             alt="Study Cloud Logo"
-            className="h-full w-full object-cover scale-[1.04]"
+            className="h-full w-full object-cover"
           />
         </div>
 
@@ -41,19 +41,19 @@ export const AboutModal: React.FC<AboutModalProps> = ({ onClose }) => {
 
         <div className="mt-5 space-y-2 text-left text-xs">
           <div className="flex items-center gap-3 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-3">
-            <PlayCircle className="h-4 w-4 shrink-0 text-indigo-400" />
+            <PlayCircle className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
             <span className="text-[var(--text-primary)] font-medium">
               Direct HD lecture & audio-only playback
             </span>
           </div>
           <div className="flex items-center gap-3 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-3">
-            <Compass className="h-4 w-4 shrink-0 text-emerald-400" />
+            <Compass className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
             <span className="text-[var(--text-primary)] font-medium">
               Stage-by-stage Batch Adventure paths
             </span>
           </div>
           <div className="flex items-center gap-3 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-3">
-            <Flame className="h-4 w-4 shrink-0 text-amber-400" />
+            <Flame className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
             <span className="text-[var(--text-primary)] font-medium">
               Daily study streak & XP rank progression
             </span>

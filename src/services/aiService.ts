@@ -1,13 +1,20 @@
 import {
   AiChatImage,
   AiChatMessage,
+  AiFlashcardItem,
+  AiGroundingSource,
+  AiInteractiveMcq,
+  AiSavedThread,
   AiStudyContext,
   AiStudyLanguage,
   AiStudyMode,
+  AiThinkingDepth,
 } from '../types';
 
 const AI_HISTORY_KEY = 'vidcloud_study_ai_history_v1';
+const AI_THREADS_KEY = 'studycloud_ai_threads_v2';
 const AI_LANG_KEY = 'vidcloud_study_ai_lang_v1';
+const AI_DEPTH_KEY = 'studycloud_ai_depth_v1';
 
 export function getStoredAiLanguage(): AiStudyLanguage {
   try {
@@ -23,8 +30,41 @@ export function setStoredAiLanguage(lang: AiStudyLanguage): void {
   try {
     localStorage.setItem(AI_LANG_KEY, lang);
   } catch {
-    // ignore storage errors
+    // ignore
   }
+}
+
+export function getStoredAiDepth(): AiThinkingDepth {
+  try {
+    const val = localStorage.getItem(AI_DEPTH_KEY);
+    if (val === 'fast' || val === 'balanced' || val === 'deep') return val;
+    return 'balanced';
+  } catch {
+    return 'balanced';
+  }
+}
+
+export function setStoredAiDepth(depth: AiThinkingDepth): void {
+  try {
+    localStorage.setItem(AI_DEPTH_KEY, depth);
+  } catch {
+    // ignore
+  }
+}
+
+function sanitizeMessagesForStorage(messages: AiChatMessage[]): AiChatMessage[] {
+  return messages.slice(-24).map((m) => ({
+    id: m.id,
+    role: m.role,
+    text: m.text,
+    createdAt: m.createdAt,
+    mode: m.mode,
+    thinkingDepth: m.thinkingDepth,
+    sources: m.sources,
+    interactiveQuiz: m.interactiveQuiz,
+    flashcards: m.flashcards,
+    followUps: m.followUps,
+  }));
 }
 
 export function getStoredAiHistory(scopeKey = 'global'): AiChatMessage[] {
@@ -40,14 +80,7 @@ export function getStoredAiHistory(scopeKey = 'global'): AiChatMessage[] {
 
 export function saveStoredAiHistory(messages: AiChatMessage[], scopeKey = 'global'): void {
   try {
-    // Persist recent 24 messages without heavy raw base64 payloads so localStorage stays lean
-    const lean = messages.slice(-24).map((m) => ({
-      id: m.id,
-      role: m.role,
-      text: m.text,
-      createdAt: m.createdAt,
-      mode: m.mode,
-    }));
+    const lean = sanitizeMessagesForStorage(messages);
     localStorage.setItem(`${AI_HISTORY_KEY}:${scopeKey}`, JSON.stringify(lean));
   } catch {
     // ignore quota errors
@@ -60,6 +93,47 @@ export function clearStoredAiHistory(scopeKey = 'global'): void {
   } catch {
     // ignore
   }
+}
+
+export function getSavedAiThreads(scopeKey = 'global'): AiSavedThread[] {
+  try {
+    const raw = localStorage.getItem(`${AI_THREADS_KEY}:${scopeKey}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveThreadToArchive(messages: AiChatMessage[], scopeKey = 'global'): AiSavedThread[] {
+  if (!messages || messages.length === 0) return getSavedAiThreads(scopeKey);
+  const firstUser = messages.find((m) => m.role === 'user');
+  const title = (firstUser?.text || 'Study Session').slice(0, 56);
+  const thread: AiSavedThread = {
+    id: `thr-${firstUser?.createdAt || Date.now()}`,
+    title,
+    updatedAt: Date.now(),
+    messages: sanitizeMessagesForStorage(messages),
+  };
+  const existing = getSavedAiThreads(scopeKey).filter((t) => t.id !== thread.id);
+  const next = [thread, ...existing].slice(0, 12);
+  try {
+    localStorage.setItem(`${AI_THREADS_KEY}:${scopeKey}`, JSON.stringify(next));
+  } catch {
+    // ignore quota errors
+  }
+  return next;
+}
+
+export function deleteSavedAiThread(threadId: string, scopeKey = 'global'): AiSavedThread[] {
+  const next = getSavedAiThreads(scopeKey).filter((t) => t.id !== threadId);
+  try {
+    localStorage.setItem(`${AI_THREADS_KEY}:${scopeKey}`, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+  return next;
 }
 
 export async function fileToOptimizedAiImage(file: File): Promise<AiChatImage> {
@@ -114,28 +188,38 @@ export async function fileToOptimizedAiImage(file: File): Promise<AiChatImage> {
   });
 }
 
+function serializeMessagesForApi(messages: AiChatMessage[]) {
+  return messages.map((m) => ({
+    role: m.role,
+    text: m.text,
+    ...(m.image?.mimeType && m.image?.data
+      ? { image: { mimeType: m.image.mimeType, data: m.image.data } }
+      : {}),
+  }));
+}
+
 export async function askStudyAi(params: {
   messages: AiChatMessage[];
   context?: AiStudyContext;
   mode?: AiStudyMode;
   language?: AiStudyLanguage;
-}): Promise<string> {
+  thinkingDepth?: AiThinkingDepth;
+  useWebSearch?: boolean;
+  signal?: AbortSignal;
+}): Promise<{ reply: string; sources: AiGroundingSource[] }> {
   const res = await fetch('/api/ai/chat', {
     method: 'POST',
+    signal: params.signal,
     headers: {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      messages: params.messages.map((m) => ({
-        role: m.role,
-        text: m.text,
-        ...(m.image?.mimeType && m.image?.data
-          ? { image: { mimeType: m.image.mimeType, data: m.image.data } }
-          : {}),
-      })),
+      messages: serializeMessagesForApi(params.messages),
       context: params.context || {},
       mode: params.mode || 'doubt',
       language: params.language || 'hinglish',
+      thinkingDepth: params.thinkingDepth || 'balanced',
+      useWebSearch: Boolean(params.useWebSearch),
     }),
   });
 
@@ -143,5 +227,181 @@ export async function askStudyAi(params: {
   if (!res.ok || !data?.success || !data?.reply) {
     throw new Error(data?.message || `Study Cloud AI returned error (${res.status}).`);
   }
-  return String(data.reply);
+  return {
+    reply: String(data.reply),
+    sources: Array.isArray(data.sources) ? data.sources : [],
+  };
 }
+
+export async function streamStudyAi(params: {
+  messages: AiChatMessage[];
+  context?: AiStudyContext;
+  mode?: AiStudyMode;
+  language?: AiStudyLanguage;
+  thinkingDepth?: AiThinkingDepth;
+  useWebSearch?: boolean;
+  signal?: AbortSignal;
+  onDelta: (accumulatedText: string) => void;
+}): Promise<{ reply: string; sources: AiGroundingSource[] }> {
+  const res = await fetch('/api/ai/stream', {
+    method: 'POST',
+    signal: params.signal,
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      messages: serializeMessagesForApi(params.messages),
+      context: params.context || {},
+      mode: params.mode || 'doubt',
+      language: params.language || 'hinglish',
+      thinkingDepth: params.thinkingDepth || 'balanced',
+      useWebSearch: Boolean(params.useWebSearch),
+    }),
+  });
+
+  const contentType = res.headers.get('content-type') || '';
+  if (!res.ok || !res.body || !contentType.includes('text/event-stream')) {
+    if (!contentType.includes('text/event-stream') && res.ok) {
+      return askStudyAi(params);
+    }
+    const errJson = await res.json().catch(() => ({}));
+    throw new Error(errJson?.message || `Study Cloud AI returned error (${res.status}).`);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let fullText = '';
+  let sources: AiGroundingSource[] = [];
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    const lines = buffer.split('\n');
+    buffer = lines.pop() || '';
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line.startsWith('data:')) continue;
+      const payloadStr = line.slice(5).trim();
+      if (!payloadStr) continue;
+      try {
+        const evt = JSON.parse(payloadStr);
+        if (evt.type === 'delta' && typeof evt.text === 'string') {
+          fullText += evt.text;
+          params.onDelta(fullText);
+        } else if (evt.type === 'done') {
+          sources = Array.isArray(evt.sources) ? evt.sources : [];
+        } else if (evt.type === 'error') {
+          throw new Error(evt.message || 'Study Cloud AI stream failed.');
+        }
+      } catch (e: any) {
+        if (e?.message && !e.message.includes('JSON')) {
+          throw e;
+        }
+      }
+    }
+  }
+
+  if (!fullText.trim()) {
+    throw new Error('Study Cloud AI returned an empty answer. Please try again.');
+  }
+
+  return { reply: fullText.trim(), sources };
+}
+
+export async function generateInteractivePractice(params: {
+  topic: string;
+  kind: 'quiz' | 'flashcards';
+  language: AiStudyLanguage;
+  context?: AiStudyContext;
+  image?: AiChatImage | null;
+  signal?: AbortSignal;
+}): Promise<{
+  questions?: AiInteractiveMcq[];
+  flashcards?: AiFlashcardItem[];
+}> {
+  const res = await fetch('/api/ai/structured-practice', {
+    method: 'POST',
+    signal: params.signal,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      topic: params.topic,
+      kind: params.kind,
+      language: params.language,
+      context: params.context || {},
+      ...(params.image?.mimeType && params.image?.data
+        ? { image: { mimeType: params.image.mimeType, data: params.image.data } }
+        : {}),
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data?.success) {
+    throw new Error(data?.message || 'Could not generate interactive practice.');
+  }
+  return {
+    questions: Array.isArray(data.questions) ? data.questions : undefined,
+    flashcards: Array.isArray(data.flashcards) ? data.flashcards : undefined,
+  };
+}
+
+export async function transcribeVoiceDoubt(blob: Blob): Promise<string> {
+  const base64 = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read audio recording.'));
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      resolve(dataUrl.split(',')[1] || '');
+    };
+    reader.readAsDataURL(blob);
+  });
+
+  const mimeType = (blob.type || 'audio/webm').split(';')[0];
+  const res = await fetch('/api/ai/transcribe', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mimeType, data: base64 }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data?.success || !data?.text) {
+    throw new Error(data?.message || 'Voice transcription failed.');
+  }
+  return String(data.text);
+}
+
+export async function synthesizeAiSpeech(text: string, language: AiStudyLanguage): Promise<string> {
+  const res = await fetch('/api/ai/tts', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, language }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data?.success || !data?.audioBase64) {
+    throw new Error(data?.message || 'Audio playback failed.');
+  }
+  return `data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`;
+}
+
+export function exportAiConversationMarkdown(messages: AiChatMessage[], title = 'Study Cloud AI Notes') {
+  const lines = [
+    `# ${title}`,
+    `Generated on ${new Date().toLocaleString()}`,
+    '',
+    ...messages.map((m) => {
+      const who = m.role === 'user' ? 'Student' : 'Study Cloud AI';
+      return `## ${who}\n\n${m.text}\n`;
+    }),
+  ];
+  const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `study-cloud-ai-notes-${Date.now()}.md`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+

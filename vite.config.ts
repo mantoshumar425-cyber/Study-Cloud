@@ -17,8 +17,8 @@ export default defineConfig(() => {
           name: 'Study Cloud',
           short_name: 'Study Cloud',
           description: 'Study Cloud — Learn • Practice • Grow. Courses, Khazana lectures, practice tests, and distraction-free study.',
-          theme_color: '#0b0b14',
-          background_color: '#0b0b14',
+          theme_color: '#2563EB',
+          background_color: '#FFFFFF',
           display: 'standalone',
           orientation: 'any',
           start_url: '/',
@@ -45,8 +45,8 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
+          globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,woff,woff2}'],
           navigateFallbackDenylist: [/^\/api\//, /^\/robots\.txt$/, /^\/sitemap\.xml$/],
           runtimeCaching: [
             {
@@ -87,7 +87,7 @@ export default defineConfig(() => {
     ],
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     server: {

@@ -159,7 +159,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
         <div className="pointer-events-none absolute -right-12 -top-12 h-44 w-44 rounded-full bg-emerald-500/15 blur-3xl" />
         <div className="relative flex flex-col lg:flex-row lg:items-center justify-between gap-5">
           <div className="space-y-2">
-            <div className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-emerald-400">
+            <div className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
               <Trophy className="h-4 w-4" />
               <span>Study Cloud · AIR, Percentile &amp; XP Rankings</span>
             </div>
@@ -174,7 +174,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
 
           <div className="grid grid-cols-3 gap-2.5 sm:gap-3 rounded-2xl border border-emerald-500/25 bg-[var(--bg-secondary)] p-3.5 text-center shrink-0">
             <div>
-              <div className="font-mono text-lg sm:text-xl font-extrabold text-emerald-400">
+              <div className="font-mono text-lg sm:text-xl font-extrabold text-emerald-600 dark:text-emerald-400">
                 {myRankPosition ? `#${myRankPosition}` : '--'}
               </div>
               <div className="text-[11px] font-semibold text-[var(--text-secondary)]">
@@ -194,7 +194,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
               </div>
             </div>
             <div>
-              <div className="flex items-center justify-center gap-1 font-mono text-lg sm:text-xl font-extrabold text-amber-400">
+              <div className="flex items-center justify-center gap-1 font-mono text-lg sm:text-xl font-extrabold text-amber-600 dark:text-amber-400">
                 <Flame className="h-4 w-4" />
                 <span>{myMetrics.currentStreak}d</span>
               </div>
@@ -204,7 +204,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
         </div>
 
         {/* Ranking Mode Tabs: All-India Rank | Total XP | Weekly | Monthly */}
-        <div className="relative mt-4 flex flex-wrap items-center gap-2 border-t border-white/10 pt-4">
+        <div className="relative mt-4 flex flex-wrap items-center gap-2 border-t border-slate-200 dark:border-white/10 pt-4">
           {[
             { id: 'air', label: 'All-India Test Rank (AIR)' },
             { id: 'total', label: 'Total XP' },
@@ -233,7 +233,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
             className="relative mt-4 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5"
           >
             <div className="relative flex-1">
-              <User className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-emerald-400" />
+              <User className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-emerald-600 dark:text-emerald-400" />
               <input
                 type="text"
                 maxLength={32}
@@ -278,17 +278,17 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
               type="button"
               onClick={() => void loadAndSync(examFilter)}
               disabled={loading}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:border-[#22C55E] hover:text-emerald-400 transition self-end sm:self-auto"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:border-[#22C55E] hover:text-emerald-600 dark:hover:text-emerald-400 transition self-end sm:self-auto"
               title="Refresh Leaderboard"
             >
-              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin text-emerald-400' : ''}`} />
+              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin text-emerald-600 dark:text-emerald-400' : ''}`} />
             </button>
           </form>
         )}
       </div>
 
       {errorMsg && (
-        <div className="rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs sm:text-sm text-red-300">
+        <div className="rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs sm:text-sm text-red-700 dark:text-red-300">
           {errorMsg}
         </div>
       )}
@@ -298,7 +298,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
         <div className="space-y-4">
           <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
             <span className="flex items-center gap-1.5 font-bold text-[var(--text-primary)]">
-              <BarChart3 className="h-4 w-4 text-emerald-400" />
+              <BarChart3 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
               <span>Real Submitted Test Rankings</span>
             </span>
             <span className="font-mono font-semibold">
@@ -313,7 +313,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
               </div>
             ) : airEntries.length === 0 ? (
               <div className="p-8 text-center space-y-3">
-                <Trophy className="h-10 w-10 text-emerald-400 mx-auto" />
+                <Trophy className="h-10 w-10 text-emerald-600 dark:text-emerald-400 mx-auto" />
                 <h3 className="font-['Sora'] text-base font-bold text-[var(--text-primary)]">
                   No Official Test Attempts Recorded Yet
                 </h3>
@@ -347,11 +347,11 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                         <div
                           className={`flex h-9 w-12 shrink-0 items-center justify-center rounded-xl font-mono text-xs font-extrabold ${
                             item.airRank === 1
-                              ? 'bg-amber-500/20 text-amber-400'
+                              ? 'bg-amber-500/15 text-amber-700 dark:bg-amber-500/20 dark:text-amber-400'
                               : item.airRank === 2
-                              ? 'bg-slate-400/20 text-slate-300'
+                              ? 'bg-slate-400/20 text-slate-700 dark:text-slate-300'
                               : item.airRank === 3
-                              ? 'bg-orange-500/20 text-orange-400'
+                              ? 'bg-orange-500/15 text-orange-700 dark:bg-orange-500/20 dark:text-orange-400'
                               : 'bg-[var(--bg-tertiary)] text-[var(--text-secondary)]'
                           }`}
                         >
@@ -367,7 +367,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                         </div>
                       </div>
                       <div className="flex items-center gap-3 shrink-0 font-mono">
-                        <span className="rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-1 text-xs font-extrabold text-emerald-400">
+                        <span className="rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-1 text-xs font-extrabold text-emerald-700 dark:text-emerald-400">
                           {item.percentile}%ile
                         </span>
                         <span className="text-xs sm:text-sm font-extrabold text-[var(--text-primary)]">
@@ -421,7 +421,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                     ? 'border-slate-300/35 bg-gradient-to-br from-slate-400/15 via-[var(--card-bg)] to-[var(--card-bg)]'
                     : 'border-orange-400/35 bg-gradient-to-br from-orange-500/15 via-[var(--card-bg)] to-[var(--card-bg)]';
                 const iconColor =
-                  idx === 0 ? 'text-amber-400' : idx === 1 ? 'text-slate-300' : 'text-orange-400';
+                  idx === 0 ? 'text-amber-600 dark:text-amber-400' : idx === 1 ? 'text-slate-600 dark:text-slate-300' : 'text-orange-600 dark:text-orange-400';
 
                 return (
                   <div
@@ -432,7 +432,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        <div className={`flex h-9 w-9 items-center justify-center rounded-xl bg-black/30 ${iconColor}`}>
+                        <div className={`flex h-9 w-9 items-center justify-center rounded-xl bg-slate-900/10 dark:bg-black/30 ${iconColor}`}>
                           {idx === 0 ? <Crown className="h-5 w-5" /> : <Medal className="h-5 w-5" />}
                         </div>
                         <div>
@@ -444,18 +444,18 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                           </div>
                         </div>
                       </div>
-                      <span className="rounded-lg bg-[#16A34A]/20 border border-[#22C55E]/30 px-2 py-0.5 font-mono text-[11px] font-bold text-[#4ade80]">
+                      <span className="rounded-lg bg-[#16A34A]/15 border border-[#16A34A]/30 dark:bg-[#16A34A]/20 dark:border-[#22C55E]/30 px-2 py-0.5 font-mono text-[11px] font-bold text-emerald-700 dark:text-[#4ade80]">
                         {entry.exam}
                       </span>
                     </div>
 
-                    <div className="mt-3 flex items-center justify-between border-t border-white/10 pt-2.5 text-xs">
-                      <span className="font-mono text-base font-extrabold text-emerald-400">
+                    <div className="mt-3 flex items-center justify-between border-t border-slate-200 dark:border-white/10 pt-2.5 text-xs">
+                      <span className="font-mono text-base font-extrabold text-emerald-700 dark:text-emerald-400">
                         {entry.displayXp.toLocaleString()} XP
                       </span>
                       <div className="flex items-center gap-3 font-mono text-[11px] text-[var(--text-secondary)]">
                         <span>Lv.{entry.level}</span>
-                        <span className="text-amber-400 font-bold">{entry.currentStreak}d</span>
+                        <span className="text-amber-600 dark:text-amber-400 font-bold">{entry.currentStreak}d</span>
                       </div>
                     </div>
                   </div>
@@ -471,7 +471,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
               </div>
             ) : visibleXpEntries.length === 0 ? (
               <div className="p-8 text-center space-y-3">
-                <Trophy className="h-10 w-10 text-emerald-400 mx-auto" />
+                <Trophy className="h-10 w-10 text-emerald-600 dark:text-emerald-400 mx-auto" />
                 <h3 className="font-['Sora'] text-base font-bold text-[var(--text-primary)]">
                   No Scholars in This Window Yet
                 </h3>
@@ -502,11 +502,11 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                         <div
                           className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl font-mono text-xs font-extrabold ${
                             idx === 0
-                              ? 'bg-amber-500/20 text-amber-400'
+                              ? 'bg-amber-500/15 text-amber-700 dark:bg-amber-500/20 dark:text-amber-400'
                               : idx === 1
-                              ? 'bg-slate-400/20 text-slate-300'
+                              ? 'bg-slate-400/20 text-slate-700 dark:text-slate-300'
                               : idx === 2
-                              ? 'bg-orange-500/20 text-orange-400'
+                              ? 'bg-orange-500/15 text-orange-700 dark:bg-orange-500/20 dark:text-orange-400'
                               : 'bg-[var(--bg-tertiary)] text-[var(--text-secondary)]'
                           }`}
                         >
@@ -531,14 +531,14 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
 
                       <div className="flex items-center gap-4 shrink-0">
                         <div className="hidden sm:flex items-center gap-1 font-mono text-xs text-[var(--text-secondary)]">
-                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                           <span>{entry.completedCount} lec</span>
                         </div>
-                        <div className="hidden xs:flex items-center gap-1 font-mono text-xs text-amber-400 font-bold">
+                        <div className="hidden xs:flex items-center gap-1 font-mono text-xs text-amber-600 dark:text-amber-400 font-bold">
                           <Flame className="h-3.5 w-3.5" />
                           <span>{entry.currentStreak}d</span>
                         </div>
-                        <div className="rounded-xl bg-[#16A34A]/20 border border-[#22C55E]/30 px-2.5 py-1 font-mono text-xs sm:text-sm font-extrabold text-[#4ade80] tabular-nums">
+                        <div className="rounded-xl bg-[#16A34A]/15 border border-[#16A34A]/30 dark:bg-[#16A34A]/20 dark:border-[#22C55E]/30 px-2.5 py-1 font-mono text-xs sm:text-sm font-extrabold text-emerald-700 dark:text-[#4ade80] tabular-nums">
                           {entry.displayXp.toLocaleString()} XP
                         </div>
                       </div>

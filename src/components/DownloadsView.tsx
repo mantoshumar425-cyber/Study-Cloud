@@ -229,21 +229,21 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
     switch (item.status) {
       case 'downloaded':
         return (
-          <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-extrabold text-emerald-400">
+          <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-extrabold text-emerald-700 dark:text-emerald-400">
             <CheckCircle2 className="h-3 w-3" />
             <span>Downloaded</span>
           </span>
         );
       case 'deleted':
         return (
-          <span className="inline-flex items-center gap-1 rounded-lg border border-red-500/30 bg-red-500/15 px-2 py-0.5 text-[10px] font-extrabold text-red-400">
+          <span className="inline-flex items-center gap-1 rounded-lg border border-red-500/30 bg-red-500/15 px-2 py-0.5 text-[10px] font-extrabold text-red-700 dark:text-red-400">
             <Trash2 className="h-3 w-3" />
             <span>Deleted</span>
           </span>
         );
       case 'cancelled':
         return (
-          <span className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 text-[10px] font-extrabold text-amber-400">
+          <span className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 text-[10px] font-extrabold text-amber-700 dark:text-amber-400">
             <XCircle className="h-3 w-3" />
             <span>Cancelled</span>
           </span>
@@ -251,7 +251,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
       case 'failed':
       default:
         return (
-          <span className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/15 px-2 py-0.5 text-[10px] font-extrabold text-rose-400">
+          <span className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/15 px-2 py-0.5 text-[10px] font-extrabold text-rose-700 dark:text-rose-400">
             <AlertCircle className="h-3 w-3" />
             <span>Failed</span>
           </span>
@@ -265,7 +265,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
       <div className="rounded-3xl border border-[var(--card-border)] bg-[var(--card-bg)] p-5 sm:p-6 shadow-sm">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
-            <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-emerald-400">
+            <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
               <FolderDown className="h-4 w-4" />
               <span>App Offline Vault · Download & Delete History</span>
             </div>
@@ -310,7 +310,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setConfirmClearAll(true)}
-                  className="flex items-center gap-1.5 rounded-2xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-3.5 py-2.5 text-xs font-bold text-red-400 hover:border-red-500/40 hover:bg-red-500/10 transition"
+                  className="flex items-center gap-1.5 rounded-2xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-3.5 py-2.5 text-xs font-bold text-red-600 dark:text-red-400 hover:border-red-500/40 hover:bg-red-500/10 transition"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   <span>{clearButtonLabel}</span>
@@ -335,7 +335,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
             <span>Saved Offline</span>
             <span
               className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] ${
-                activeView === 'saved' ? 'bg-white/20 text-white' : 'bg-white/10 text-[var(--text-primary)]'
+                activeView === 'saved' ? 'bg-white/20 text-white' : 'bg-slate-200 dark:bg-white/10 text-[var(--text-primary)]'
               }`}
             >
               {savedItems.length}
@@ -355,7 +355,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
             <span>Download History</span>
             <span
               className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] ${
-                activeView === 'history' ? 'bg-white/20 text-white' : 'bg-white/10 text-[var(--text-primary)]'
+                activeView === 'history' ? 'bg-white/20 text-white' : 'bg-slate-200 dark:bg-white/10 text-[var(--text-primary)]'
               }`}
             >
               {historyItems.length}
@@ -368,14 +368,14 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
             className={`flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-extrabold transition ${
               activeView === 'deleted'
                 ? 'bg-red-600 text-white shadow-sm'
-                : 'border border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:text-red-400'
+                : 'border border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:text-red-600 dark:hover:text-red-400'
             }`}
           >
             <Trash2 className="h-3.5 w-3.5" />
             <span>Deleted History</span>
             <span
               className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] ${
-                activeView === 'deleted' ? 'bg-white/20 text-white' : 'bg-red-500/15 text-red-400'
+                activeView === 'deleted' ? 'bg-white/20 text-white' : 'bg-red-500/15 text-red-700 dark:text-red-400'
               }`}
             >
               {deletedHistoryItems.length}
@@ -454,7 +454,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
       {/* Live Active Downloads Section */}
       {activeJobs.length > 0 && (
         <div className="rounded-3xl border border-indigo-500/30 bg-[var(--card-bg)] p-4 sm:p-5 space-y-3">
-          <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-indigo-400">
+          <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
             <Loader2 className="h-4 w-4 animate-spin" />
             <span>Downloading Right Now ({activeJobs.length})</span>
           </div>
@@ -467,7 +467,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 text-[11px]">
-                      <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 font-extrabold text-indigo-400">
+                      <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 font-extrabold text-indigo-700 dark:text-indigo-400">
                         {job.qualityLabel}
                       </span>
                       <span className="font-mono text-[var(--text-secondary)]">
@@ -481,14 +481,14 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => cancelLectureDownload(job.id)}
-                    className="rounded-lg p-1.5 text-[var(--text-secondary)] hover:bg-red-500/15 hover:text-red-400 transition"
+                    className="rounded-lg p-1.5 text-[var(--text-secondary)] hover:bg-red-500/15 hover:text-red-600 dark:hover:text-red-400 transition"
                     title="Cancel download"
                   >
                     <X className="h-4 w-4" />
                   </button>
                 </div>
                 <div className="space-y-1">
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-white/10">
                     <div
                       className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-emerald-400 transition-all duration-300"
                       style={{ width: `${Math.max(4, job.percent)}%` }}
@@ -587,6 +587,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                         src={item.thumbnail}
                         alt={item.title}
                         loading="lazy"
+                        referrerPolicy="no-referrer"
                         className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
                       />
                     ) : (
@@ -664,7 +665,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                         className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition ${
                           justExported
                             ? 'border-emerald-500/40 bg-emerald-600 text-white'
-                            : 'border-emerald-500/30 bg-emerald-500/15 text-emerald-400 hover:bg-emerald-600 hover:text-white'
+                            : 'border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-600 hover:text-white'
                         }`}
                         title="Save MP4 directly to Phone Gallery / Downloads"
                       >
@@ -710,7 +711,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
         <div className="flex flex-col items-center justify-center rounded-3xl border border-dashed border-[var(--card-border)] bg-[var(--bg-secondary)]/50 p-10 text-center">
           <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--primary-color)]/15 text-[var(--primary-color)] mb-3">
             {activeView === 'deleted' ? (
-              <Trash2 className="h-7 w-7 text-red-400" />
+              <Trash2 className="h-7 w-7 text-red-600 dark:text-red-400" />
             ) : (
               <Clock className="h-7 w-7" />
             )}
@@ -767,6 +768,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                         src={item.thumbnail}
                         alt={item.title}
                         loading="lazy"
+                        referrerPolicy="no-referrer"
                         className="h-full w-full object-cover"
                       />
                     ) : (
@@ -818,7 +820,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                     </div>
 
                     {item.error && item.status === 'failed' && (
-                      <div className="text-[11px] font-medium text-rose-400 line-clamp-1">
+                      <div className="text-[11px] font-medium text-rose-700 dark:text-rose-400 line-clamp-1">
                         {item.error}
                       </div>
                     )}
@@ -849,7 +851,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                           resolvedStream: null,
                         })
                       }
-                      className="flex items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-400 hover:bg-emerald-600 hover:text-white transition"
+                      className="flex items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-600 hover:text-white transition"
                       title="Re-download this lecture"
                     >
                       <RotateCcw className="h-3.5 w-3.5" />

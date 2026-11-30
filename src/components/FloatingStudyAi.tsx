@@ -125,8 +125,8 @@ export const FloatingStudyAi: React.FC = () => {
           width: `${BUBBLE_SIZE}px`,
           height: `${BUBBLE_SIZE}px`,
         }}
-        className={`fixed z-40 touch-none select-none overflow-hidden rounded-full ring-2 ring-[#22C55E] shadow-[0_8px_28px_rgba(34,197,94,0.45)] transition-transform ${
-          isDragging ? 'scale-110 cursor-grabbing shadow-[0_12px_36px_rgba(34,197,94,0.75)]' : 'cursor-grab hover:scale-105 active:scale-95'
+        className={`fixed z-40 touch-none select-none overflow-hidden rounded-full ring-2 ring-[var(--primary-color)] shadow-[0_8px_28px_rgba(var(--primary-color-rgb),0.38)] transition-transform ${
+          isDragging ? 'scale-110 cursor-grabbing shadow-[0_12px_36px_rgba(var(--primary-color-rgb),0.6)]' : 'cursor-grab hover:scale-105 active:scale-95'
         }`}
         aria-label="Study Cloud AI Doubt Solver"
         title="Drag anywhere or tap to open Study Cloud AI"

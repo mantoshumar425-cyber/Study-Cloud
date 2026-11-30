@@ -254,7 +254,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
         <div className="xl:col-span-7 rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4 sm:p-5 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <h2 className="font-['Sora'] text-base sm:text-lg font-extrabold text-[var(--text-primary)] flex items-center gap-2">
-              <Bell className="h-5 w-5 text-amber-400" />
+              <Bell className="h-5 w-5 text-amber-600 dark:text-amber-400" />
               <span>PW Community Live Feed</span>
             </h2>
 
@@ -309,7 +309,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
               <span>Syncing PW Community notices via proxy...</span>
             </div>
           ) : feedError ? (
-            <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-xs sm:text-sm text-red-300">
+            <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-xs sm:text-sm text-red-700 dark:text-red-300">
               {feedError}
             </div>
           ) : filteredPwFeed.length === 0 ? (
@@ -357,7 +357,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                         <button
                           type="button"
                           onClick={() => openPdfViewer(item.attachmentUrl!, item.attachmentName || 'Notice.pdf')}
-                          className="flex items-center gap-1 text-xs font-bold text-emerald-400 hover:underline"
+                          className="flex items-center gap-1 text-xs font-bold text-emerald-700 dark:text-emerald-400 hover:underline"
                         >
                           <FileText className="h-3.5 w-3.5" />
                           <span>View Notice PDF</span>

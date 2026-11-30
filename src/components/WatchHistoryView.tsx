@@ -43,7 +43,7 @@ export const WatchHistoryView: React.FC<WatchHistoryViewProps> = ({
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-purple-500/10 text-purple-400">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-purple-500/10 text-purple-600 dark:text-purple-400">
             <History className="h-5 w-5" />
           </div>
           <div>
@@ -59,7 +59,7 @@ export const WatchHistoryView: React.FC<WatchHistoryViewProps> = ({
         {history.length > 0 && (
           <button
             onClick={() => setShowConfirmClear(true)}
-            className="flex items-center gap-1.5 rounded-xl border border-red-500/20 bg-red-500/10 px-3 py-1.5 text-xs font-semibold text-red-400 hover:bg-red-500/20 transition"
+            className="flex items-center gap-1.5 rounded-xl border border-red-500/20 bg-red-500/10 px-3 py-1.5 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/20 transition"
           >
             <Trash2 className="h-3.5 w-3.5" />
             <span>Clear All</span>
@@ -70,7 +70,7 @@ export const WatchHistoryView: React.FC<WatchHistoryViewProps> = ({
       {/* History List */}
       {history.length === 0 ? (
         <div className="flex flex-col items-center justify-center rounded-3xl border border-dashed border-[var(--card-border)] bg-[var(--bg-secondary)]/50 p-12 text-center">
-          <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-indigo-500/10 text-indigo-400 mb-3">
+          <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 mb-3">
             <Clock className="h-8 w-8" />
           </div>
           <h3 className="font-['Sora'] text-base font-bold text-[var(--text-primary)]">
@@ -108,7 +108,7 @@ export const WatchHistoryView: React.FC<WatchHistoryViewProps> = ({
                   <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-secondary)]">
                     {item.batchName && (
                       <span className="flex items-center gap-1">
-                        <BookOpen className="h-3 w-3 text-indigo-400" />
+                        <BookOpen className="h-3 w-3 text-indigo-600 dark:text-indigo-400" />
                         <span className="truncate max-w-[150px]">{item.batchName}</span>
                       </span>
                     )}
@@ -117,7 +117,7 @@ export const WatchHistoryView: React.FC<WatchHistoryViewProps> = ({
                     {item.progressSeconds !== undefined && (
                       <>
                         <span>•</span>
-                        <span className="font-mono text-indigo-400">
+                        <span className="font-mono text-indigo-600 dark:text-indigo-400">
                           {formatTime(item.progressSeconds)} / {formatTime(item.duration)}
                         </span>
                       </>
@@ -150,7 +150,7 @@ export const WatchHistoryView: React.FC<WatchHistoryViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onDeleteItem(item.id)}
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:border-red-500/40 hover:bg-red-500/15 hover:text-red-400 transition"
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:border-red-500/40 hover:bg-red-500/15 hover:text-red-600 dark:hover:text-red-400 transition"
                     title="Delete from watch history"
                   >
                     <Trash2 className="h-4 w-4" />

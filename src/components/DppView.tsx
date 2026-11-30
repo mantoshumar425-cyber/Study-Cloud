@@ -141,13 +141,13 @@ export const DppView: React.FC = () => {
                           className={`rounded-xl border p-3 text-left text-xs font-semibold transition ${
                             showSolution
                               ? isCorrect
-                                ? 'border-emerald-500 bg-emerald-500/20 text-emerald-300'
+                                ? 'border-emerald-500 bg-emerald-500/15 text-emerald-700'
                                 : selected
-                                ? 'border-red-500 bg-red-500/15 text-red-300'
-                                : 'border-[var(--card-border)] opacity-70'
+                                ? 'border-red-500 bg-red-500/15 text-red-700'
+                                : 'border-[var(--card-border)] opacity-75'
                               : selected
-                              ? 'border-[#22C55E] bg-[#16A34A]/20 text-emerald-300'
-                              : 'border-[var(--card-border)] bg-[var(--bg-secondary)] hover:border-[#22C55E]/60'
+                              ? 'border-[var(--primary-color)] bg-[var(--primary-color)]/15 text-[var(--primary-color)]'
+                              : 'border-[var(--card-border)] bg-[var(--bg-secondary)] hover:border-[var(--primary-color)]/60'
                           }`}
                         >
                           {String.fromCharCode(65 + optIdx)}. {opt}
@@ -162,17 +162,17 @@ export const DppView: React.FC = () => {
                     value={subjectiveAnswer}
                     onChange={(e) => setSubjectiveAnswer(e.target.value)}
                     placeholder="Write your step-by-step derivation or subjective solution here..."
-                    className="w-full rounded-xl border border-[var(--card-border)] bg-[var(--bg-primary)] p-3 text-xs sm:text-sm focus:border-[#22C55E] focus:outline-none"
+                    className="w-full rounded-xl border border-[var(--card-border)] bg-[var(--bg-primary)] p-3 text-xs sm:text-sm focus:border-[var(--primary-color)] focus:outline-none"
                   />
                 )}
 
                 {result && (
-                  <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-200">
-                    <div className="font-bold flex items-center gap-1 mb-1">
-                      <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
+                  <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-[var(--text-primary)]">
+                    <div className="font-bold flex items-center gap-1 mb-1 text-emerald-600">
+                      <Sparkles className="h-3.5 w-3.5" />
                       <span>Solution Explanation</span>
                     </div>
-                    <p>{q.explanation}</p>
+                    <p className="text-[var(--text-secondary)]">{q.explanation}</p>
                   </div>
                 )}
               </div>
@@ -181,12 +181,12 @@ export const DppView: React.FC = () => {
             {result ? (
               <div className="rounded-2xl border border-emerald-500/40 bg-emerald-500/15 p-5 flex items-center justify-between">
                 <div>
-                  <div className="text-xs font-bold text-emerald-300">DPP Submitted &amp; Recorded</div>
-                  <div className="font-['Sora'] text-xl font-extrabold text-white">
+                  <div className="text-xs font-bold text-emerald-600">DPP Submitted &amp; Recorded</div>
+                  <div className="font-['Sora'] text-xl font-extrabold text-[var(--text-primary)] tabular-nums">
                     MCQ Score: {result.score} / {result.total}
                   </div>
                 </div>
-                <CheckCircle2 className="h-8 w-8 text-emerald-400" />
+                <CheckCircle2 className="h-8 w-8 text-emerald-600" />
               </div>
             ) : (
               <button

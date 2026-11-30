@@ -464,7 +464,7 @@ export const PiView: React.FC<PiViewProps> = ({
         </div>
       ) : homeError ? (
         <div className="rounded-2xl border border-red-500/30 bg-red-500/10 p-6 text-center space-y-2">
-          <p className="text-xs sm:text-sm text-red-300">{homeError}</p>
+          <p className="text-xs sm:text-sm text-red-700 dark:text-red-300">{homeError}</p>
           <button
             type="button"
             onClick={() => handleChooseGoal(selectedGoalId || categories[0]?.id || '')}
@@ -1192,7 +1192,7 @@ export const PiView: React.FC<PiViewProps> = ({
                   <span>Loading Concept Episodes &amp; PDFs...</span>
                 </div>
               ) : seriesError ? (
-                <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-center text-xs text-red-300">
+                <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-center text-xs text-red-700 dark:text-red-300">
                   {seriesError}
                 </div>
               ) : (
@@ -1470,12 +1470,12 @@ export const PiView: React.FC<PiViewProps> = ({
                         >
                           <div className="flex items-center justify-between text-xs font-bold">
                             <span>Q{i + 1}</span>
-                            <span className={picked === undefined ? 'text-slate-400' : ok ? 'text-emerald-400' : 'text-red-400'}>
+                            <span className={picked === undefined ? 'text-slate-600 dark:text-slate-400' : ok ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'}>
                               {picked === undefined ? 'Skipped' : ok ? 'Correct (+4)' : 'Wrong (-1)'}
                             </span>
                           </div>
                           <p className="text-xs sm:text-sm font-semibold text-[var(--text-primary)]">{q.question}</p>
-                          <div className="text-xs text-emerald-300">
+                          <div className="text-xs text-emerald-700 dark:text-emerald-300 font-semibold">
                             Answer: {String.fromCharCode(65 + q.correctIndex)}. {q.options[q.correctIndex]}
                           </div>
                           <div className="text-xs text-[var(--text-secondary)]">{q.explanation}</div>

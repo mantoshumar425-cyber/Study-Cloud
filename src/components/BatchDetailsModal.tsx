@@ -680,8 +680,8 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
             </div>
           ) : detailsError && subjects.length === 0 && mahapackBatches.length === 0 ? (
             <div className="flex flex-col items-center justify-center rounded-2xl border border-red-500/30 bg-red-500/10 p-8 text-center">
-              <AlertCircle className="h-8 w-8 text-red-400 mb-2" />
-              <p className="text-xs sm:text-sm text-red-300 max-w-md">{detailsError}</p>
+              <AlertCircle className="h-8 w-8 text-red-600 dark:text-red-400 mb-2" />
+              <p className="text-xs sm:text-sm text-red-700 dark:text-red-300 max-w-md">{detailsError}</p>
             </div>
           ) : showNoticesView ? (
             /* NOTICES & ANNOUNCEMENTS SCREEN */

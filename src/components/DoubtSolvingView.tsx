@@ -227,14 +227,16 @@ export const DoubtSolvingView: React.FC = () => {
               >
                 <div className="flex items-center justify-between text-xs">
                   <div className="flex items-center gap-2">
-                    <span className="rounded-lg bg-[#16A34A]/15 px-2.5 py-0.5 font-bold text-emerald-400">
+                    <span className="rounded-lg bg-emerald-500/15 px-2.5 py-0.5 font-bold text-emerald-700 dark:text-emerald-400">
                       {d.subject}
                     </span>
                     <span className="font-semibold text-[var(--text-secondary)]">{d.studentName}</span>
                   </div>
                   <span
                     className={`inline-flex items-center gap-1 font-bold ${
-                      d.status === 'resolved' ? 'text-emerald-400' : 'text-amber-400'
+                      d.status === 'resolved'
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-amber-600 dark:text-amber-400'
                     }`}
                   >
                     {d.status === 'resolved' ? <CheckCircle2 className="h-3.5 w-3.5" /> : <Clock className="h-3.5 w-3.5" />}
@@ -250,8 +252,8 @@ export const DoubtSolvingView: React.FC = () => {
                   />
                 )}
                 {d.teacherReply && (
-                  <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs sm:text-sm text-emerald-200">
-                    <div className="font-bold text-emerald-400 mb-1">
+                  <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs sm:text-sm text-emerald-900 dark:text-emerald-200">
+                    <div className="font-bold text-emerald-700 dark:text-emerald-400 mb-1">
                       Reply from {d.repliedBy || 'Faculty'}:
                     </div>
                     <p>{d.teacherReply}</p>

@@ -828,8 +828,8 @@ export const KhazanaExplorer: React.FC<KhazanaExplorerProps> = ({
           </div>
         ) : programsError ? (
           <div className="flex flex-col items-center justify-center rounded-3xl border border-red-500/30 bg-red-500/10 p-10 text-center gap-3">
-            <AlertCircle className="h-8 w-8 text-red-400" />
-            <p className="text-sm text-red-300">{programsError}</p>
+            <AlertCircle className="h-8 w-8 text-red-600 dark:text-red-400" />
+            <p className="text-sm text-red-700 dark:text-red-300">{programsError}</p>
           </div>
         ) : filteredPrograms.length === 0 ? (
           <div className="rounded-3xl border border-dashed border-[var(--card-border)] bg-[var(--bg-secondary)]/50 p-12 text-center">
@@ -1027,8 +1027,8 @@ export const KhazanaExplorer: React.FC<KhazanaExplorerProps> = ({
             </div>
           ) : overviewError ? (
             <div className="flex flex-col items-center justify-center rounded-2xl border border-red-500/30 bg-red-500/10 p-8 text-center gap-2">
-              <AlertCircle className="h-7 w-7 text-red-400" />
-              <p className="text-sm text-red-300">{overviewError}</p>
+              <AlertCircle className="h-7 w-7 text-red-600 dark:text-red-400" />
+              <p className="text-sm text-red-700 dark:text-red-300">{overviewError}</p>
             </div>
           ) : (
             <div className="space-y-8">
@@ -1281,7 +1281,7 @@ export const KhazanaExplorer: React.FC<KhazanaExplorerProps> = ({
               <span>Loading Khazana playlists...</span>
             </div>
           ) : chaptersError ? (
-            <div className="rounded-2xl border border-red-500/30 bg-red-500/10 p-6 text-center text-sm text-red-300">
+            <div className="rounded-2xl border border-red-500/30 bg-red-500/10 p-6 text-center text-sm text-red-700 dark:text-red-300">
               {chaptersError}
             </div>
           ) : chapters.length === 0 ? (
@@ -1418,7 +1418,7 @@ export const KhazanaExplorer: React.FC<KhazanaExplorerProps> = ({
               <span>Loading chapters...</span>
             </div>
           ) : topicsError ? (
-            <div className="rounded-2xl border border-red-500/30 bg-red-500/10 p-6 text-center text-sm text-red-300">
+            <div className="rounded-2xl border border-red-500/30 bg-red-500/10 p-6 text-center text-sm text-red-700 dark:text-red-300">
               {topicsError}
             </div>
           ) : topics.length === 0 ? (
@@ -1530,7 +1530,7 @@ export const KhazanaExplorer: React.FC<KhazanaExplorerProps> = ({
           ) : null}
 
           {pdfDownloadError && (
-            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs sm:text-sm text-amber-300">
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs sm:text-sm text-amber-800 dark:text-amber-300">
               {pdfDownloadError}
             </div>
           )}
@@ -1541,7 +1541,7 @@ export const KhazanaExplorer: React.FC<KhazanaExplorerProps> = ({
               <span>Loading Khazana {activeSubTopic?.name || 'materials'}...</span>
             </div>
           ) : contentsError ? (
-            <div className="rounded-2xl border border-red-500/30 bg-red-500/10 p-6 text-center text-sm text-red-300">
+            <div className="rounded-2xl border border-red-500/30 bg-red-500/10 p-6 text-center text-sm text-red-700 dark:text-red-300">
               {contentsError}
             </div>
           ) : contents.length === 0 ? (
