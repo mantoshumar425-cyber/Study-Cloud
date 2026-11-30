@@ -210,7 +210,7 @@ export default function App() {
 
     const idlePiTimer = window.setTimeout(() => {
       void fetchPiOttCategories().catch(() => {});
-      prefetchPiHome('660fa5f8a224340018a9aa02');
+      prefetchPiHome('iit-jee');
     }, 1000);
 
     return () => {

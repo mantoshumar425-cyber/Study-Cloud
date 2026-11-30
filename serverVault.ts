@@ -114,8 +114,8 @@ interface BreakerState {
 }
 
 const breakers = new Map<string, BreakerState>();
-const BREAKER_THRESHOLD = 3;
-const BREAKER_COOLDOWN_MS = 90 * 1000;
+const BREAKER_THRESHOLD = 5;
+const BREAKER_COOLDOWN_MS = 25 * 1000;
 
 export function isCircuitOpen(name: string): boolean {
   const st = breakers.get(name);

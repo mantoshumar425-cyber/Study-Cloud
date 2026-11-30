@@ -84,12 +84,13 @@ export async function resolveStudyParchamVideoStream(params: {
   videoId: string;
   findKey?: string;
   videoDetailsId?: string;
+  extraIds?: string[];
 }): Promise<StudyParchamVideoStreamResult> {
   const batchId = String(params.batchId || '').trim();
   const rawSubjectId = String(params.subjectId || '').trim();
   const candidateIds = Array.from(
     new Set(
-      [params.videoId, params.findKey, params.videoDetailsId]
+      [params.videoId, params.findKey, params.videoDetailsId, ...(params.extraIds || [])]
         .map((id) => String(id || '').trim())
         .filter(Boolean)
     )
@@ -119,18 +120,18 @@ export async function resolveStudyParchamVideoStream(params: {
     subjectId = (await resolveStudyParchamSubjectId(batchId, rawSubjectId)) || rawSubjectId;
   }
 
-  let sawTransportOrBlockedError = false;
+  let sawHardUpstreamError = false;
 
   for (let pass = 0; pass < 2; pass++) {
     if (pass > 0) {
       if (isCircuitOpen('studyparcham_video')) break;
-      await new Promise((r) => setTimeout(r, 300));
+      await new Promise((r) => setTimeout(r, 350));
     }
 
     const idsForPass = pass === 0 ? candidateIds : candidateIds.slice(0, 1);
     for (const cid of idsForPass) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 7000);
+      const timer = setTimeout(() => controller.abort(), 16000);
       try {
         const ts = Math.floor(Date.now() / 1000).toString();
         const sig = crypto
@@ -171,8 +172,8 @@ export async function resolveStudyParchamVideoStream(params: {
           json = null;
         }
         if (!res.ok || !json) {
-          if (res.status >= 500 || res.status === 404) {
-            sawTransportOrBlockedError = res.status >= 502;
+          if (res.status >= 502) {
+            sawHardUpstreamError = true;
           }
           continue;
         }
@@ -224,15 +225,17 @@ export async function resolveStudyParchamVideoStream(params: {
         recordUpstreamSuccess('studyparcham_video');
         writeVaultJson(cacheKey, result);
         return result;
-      } catch {
-        sawTransportOrBlockedError = true;
+      } catch (err: any) {
+        if (err?.name !== 'AbortError') {
+          sawHardUpstreamError = true;
+        }
       } finally {
         clearTimeout(timer);
       }
     }
   }
 
-  if (sawTransportOrBlockedError) {
+  if (sawHardUpstreamError) {
     recordUpstreamFailure('studyparcham_video', 'StudyParcham video upstream unavailable');
   }
   return { ok: false, url: '', signedQuery: '' };
@@ -297,7 +300,7 @@ export async function callStudyParchamPw<T = any>(
   params: Record<string, any> = {},
   method: 'GET' | 'POST' = 'GET',
   payload: any = null,
-  timeoutMs = 12000
+  timeoutMs = 16000
 ): Promise<StudyParchamResult<T>> {
   const vaultKey = method === 'GET' ? makePwVaultKey(action, params) : '';
 
@@ -429,7 +432,7 @@ export async function callStudyParchamPi<T = any>(
   params: Record<string, any> = {},
   method: 'GET' | 'POST' = 'GET',
   payload: any = null,
-  timeoutMs = 10000
+  timeoutMs = 15000
 ): Promise<StudyParchamResult<T>> {
   const vaultKey = method === 'GET' ? `sp_pi:${makePwVaultKey(action, params)}` : '';
   if (isCircuitOpen('studyparcham_pi')) {

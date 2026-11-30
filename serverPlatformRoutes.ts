@@ -625,15 +625,24 @@ export function attachPlatformWebSocketServer(httpServer: http.Server): Platform
   const clientMeta = new WeakMap<WebSocket, { classId?: string; uid?: string; name?: string }>();
 
   httpServer.on('upgrade', (request, socket, head) => {
+    socket.on('error', () => {
+      // ignore abrupt client socket resets
+    });
     try {
       const reqUrl = new URL(request.url || '/', 'http://localhost');
       if (reqUrl.pathname === '/ws/classroom') {
         wss.handleUpgrade(request, socket, head, (ws) => {
           wss.emit('connection', ws, request);
         });
+      } else {
+        socket.destroy();
       }
     } catch {
-      // ignore invalid URL
+      try {
+        socket.destroy();
+      } catch {
+        // ignore
+      }
     }
   });
 

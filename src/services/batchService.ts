@@ -670,8 +670,7 @@ export function prefetchVideoStream(params: ResolveVideoStreamParams): void {
 
 export async function fetchAppControls(): Promise<AppControls> {
   try {
-    const res = await fetch('https://vidcloud.eu.org/app-controls.php?_t=' + Date.now(), {
-      headers: { 'X-Requested-With': 'SPA-Client' },
+    const res = await fetch('/api/app-controls', {
       cache: 'no-store',
     });
     if (res.ok) {

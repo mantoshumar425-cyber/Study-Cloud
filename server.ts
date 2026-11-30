@@ -764,6 +764,44 @@ export function createApiApp(): express.Express {
     }
   });
 
+  // 1a. App controls proxy (avoids browser CORS/Cloudflare errors on vidcloud.eu.org)
+  app.get('/api/app-controls', async (_req, res) => {
+    const fallbackControls = {
+      maintenance_mode: false,
+      community_tab: true,
+      tests_tab: true,
+      dpp_quiz_tab: true,
+      action_buttons: [],
+    };
+    if (Date.now() < vidcloudBlockedUntil) {
+      return res.json({ success: true, data: fallbackControls });
+    }
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      const upstream = await fetch(`https://vidcloud.eu.org/app-controls.php?_t=${Date.now()}`, {
+        signal: controller.signal,
+        headers: {
+          'User-Agent': USER_AGENT,
+          Referer: 'https://vidcloud.eu.org/',
+          Accept: 'application/json, text/plain, */*',
+        },
+      }).finally(() => clearTimeout(timer));
+      const rawText = await upstream.text().catch(() => '');
+      if (isCloudflareBlockHtml(upstream.status, rawText)) {
+        vidcloudBlockedUntil = Date.now() + VIDCLOUD_BLOCK_COOLDOWN_MS;
+        return res.json({ success: true, data: fallbackControls });
+      }
+      const parsed = JSON.parse(rawText);
+      if (parsed?.success && parsed?.data) {
+        return res.json({ success: true, data: parsed.data });
+      }
+    } catch {
+      // fall through to clean fallback
+    }
+    return res.json({ success: true, data: fallbackControls });
+  });
+
   // 1b. Physics Wallah Student OTP Login routes (direct api.penpencil.co)
   app.post('/api/pw-auth/send-otp', async (req, res) => {
     try {
@@ -1497,38 +1535,7 @@ export function createApiApp(): express.Express {
         }
       }
 
-      // 5a. Resolve signed stream directly via StudyParcham /api/video/ (no user login required)
-      if (!resolvedUrl && effectiveParentBatch && candidateIds.length > 0) {
-        const spStream = await resolveStudyParchamVideoStream({
-          batchId: effectiveParentBatch,
-          subjectId,
-          videoId: candidateIds[0] || videoId,
-          findKey: candidateIds[1] || findKey,
-          videoDetailsId: candidateIds[2] || videoDetailsId,
-        });
-        if (spStream.ok && spStream.url) {
-          resolvedUrl = spStream.url;
-          drmType = spStream.drmType || drmType;
-          keyIdB64 = spStream.keyIdB64 || keyIdB64;
-          keyValB64 = spStream.keyValB64 || keyValB64;
-        } else if (programId && programId !== effectiveParentBatch) {
-          const spProgramStream = await resolveStudyParchamVideoStream({
-            batchId: programId,
-            subjectId,
-            videoId: candidateIds[0] || videoId,
-            findKey: candidateIds[1] || findKey,
-            videoDetailsId: candidateIds[2] || videoDetailsId,
-          });
-          if (spProgramStream.ok && spProgramStream.url) {
-            resolvedUrl = spProgramStream.url;
-            drmType = spProgramStream.drmType || drmType;
-            keyIdB64 = spProgramStream.keyIdB64 || keyIdB64;
-            keyValB64 = spProgramStream.keyValB64 || keyValB64;
-          }
-        }
-      }
-
-      // 5b. Try direct PenPencil video-url-details if still unresolved
+      // Helper for direct official PenPencil /v1/videos/video-url-details
       const tryPenPencilVideoDetails = async (activeToken: string) => {
         if (!activeToken) return '';
         const reqTypes = programId ? ['KHAZANA', 'PROGRAMS', 'BATCHES'] : ['BATCHES'];
@@ -1552,6 +1559,10 @@ export function createApiApp(): express.Express {
                 const urlPart = r.data?.data?.url || '';
                 const signedPart = r.data?.data?.signedUrl || '';
                 if (r.ok && urlPart) {
+                  const drm = r.data?.data?.drmDetails || {};
+                  if (r.data?.data?.drmType || drm?.type) drmType = String(r.data?.data?.drmType || drm?.type || '');
+                  if (r.data?.data?.keyId || drm?.kid || drm?.keyId) keyIdB64 = String(r.data?.data?.keyId || drm?.kid || drm?.keyId || '');
+                  if (r.data?.data?.key || drm?.key || drm?.keyValue) keyValB64 = String(r.data?.data?.key || drm?.key || drm?.keyValue || '');
                   return `${urlPart}${signedPart}`;
                 }
               }
@@ -1561,7 +1572,46 @@ export function createApiApp(): express.Express {
         return '';
       };
 
-      if (!resolvedUrl) {
+      // 5.0 If user is signed in with their own official PW token, try official PenPencil API first
+      if (!resolvedUrl && userToken) {
+        resolvedUrl = await tryPenPencilVideoDetails(userToken);
+      }
+
+      // 5a. Resolve signed stream directly via StudyParcham /api/video/ (no user login required)
+      if (!resolvedUrl && effectiveParentBatch && candidateIds.length > 0) {
+        const spStream = await resolveStudyParchamVideoStream({
+          batchId: effectiveParentBatch,
+          subjectId,
+          videoId: candidateIds[0] || videoId,
+          findKey: candidateIds[1] || findKey,
+          videoDetailsId: candidateIds[2] || videoDetailsId,
+          extraIds: candidateIds,
+        });
+        if (spStream.ok && spStream.url) {
+          resolvedUrl = spStream.url;
+          drmType = spStream.drmType || drmType;
+          keyIdB64 = spStream.keyIdB64 || keyIdB64;
+          keyValB64 = spStream.keyValB64 || keyValB64;
+        } else if (programId && programId !== effectiveParentBatch) {
+          const spProgramStream = await resolveStudyParchamVideoStream({
+            batchId: programId,
+            subjectId,
+            videoId: candidateIds[0] || videoId,
+            findKey: candidateIds[1] || findKey,
+            videoDetailsId: candidateIds[2] || videoDetailsId,
+            extraIds: candidateIds,
+          });
+          if (spProgramStream.ok && spProgramStream.url) {
+            resolvedUrl = spProgramStream.url;
+            drmType = spProgramStream.drmType || drmType;
+            keyIdB64 = spProgramStream.keyIdB64 || keyIdB64;
+            keyValB64 = spProgramStream.keyValB64 || keyValB64;
+          }
+        }
+      }
+
+      // 5b. Try direct PenPencil video-url-details with shared token if still unresolved
+      if (!resolvedUrl && !userToken) {
         if (!token) {
           try {
             token = await getBearerToken(false);
@@ -2653,9 +2703,36 @@ async function startServer() {
       server: {
         middlewareMode: true,
         hmr: false,
+        ws: false,
         allowedHosts: true,
       },
       appType: 'spa',
+    });
+    // HMR is intentionally disabled in AI Studio; skip @vite/client's WebSocket connect and make HMR send/invoke safe no-ops
+    app.get('/@vite/client', async (_req, res, next) => {
+      try {
+        const result = await vite.transformRequest('/@vite/client');
+        if (result?.code) {
+          const safeCode = result.code
+            .replace(
+              'transport.connect(createHMRHandler(handleMessage));',
+              '/* HMR disabled: WebSocket connect skipped */'
+            )
+            .replace(
+              'else throw new SendBeforeConnectError("send was called before connect");',
+              'else return;'
+            )
+            .replace(
+              'else throw new SendBeforeConnectError("invoke was called before connect");',
+              'else return;'
+            );
+          res.type('application/javascript').send(safeCode);
+          return;
+        }
+      } catch {
+        // fallback to default middleware
+      }
+      next();
     });
     app.use(vite.middlewares);
   } else {
