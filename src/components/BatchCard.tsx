@@ -6,6 +6,7 @@ import { prefetchBatch } from '../services/batchService';
 interface BatchCardProps {
   batch: BatchItem;
   isFavorite: boolean;
+  isEnrolled?: boolean;
   onToggleFavorite: (batchId: string) => void;
   onSelect: (batch: BatchItem) => void;
   onQuickPlay?: (batch: BatchItem) => void;
@@ -14,6 +15,7 @@ interface BatchCardProps {
 export const BatchCard: React.FC<BatchCardProps> = ({
   batch,
   isFavorite,
+  isEnrolled = false,
   onToggleFavorite,
   onSelect,
   onQuickPlay,
@@ -138,16 +140,18 @@ export const BatchCard: React.FC<BatchCardProps> = ({
         )}
 
         <div className="mt-auto pt-2.5 space-y-2.5">
-          <div className="flex items-baseline gap-2">
-            <span className="font-['Sora'] text-sm sm:text-base font-extrabold text-[var(--text-primary)] tabular-nums">
-              FREE
-            </span>
-            {batch.amount !== undefined && batch.amount > 0 && (
-              <span className="font-mono text-xs font-semibold text-[var(--text-tertiary)] line-through tabular-nums">
-                ₹{batch.amount}
+          {!isEnrolled && (
+            <div className="flex items-baseline gap-2">
+              <span className="font-['Sora'] text-sm sm:text-base font-extrabold text-[var(--text-primary)] tabular-nums">
+                FREE
               </span>
-            )}
-          </div>
+              {batch.amount !== undefined && batch.amount > 0 && (
+                <span className="font-mono text-xs font-semibold text-[var(--text-tertiary)] line-through tabular-nums">
+                  ₹{batch.amount}
+                </span>
+              )}
+            </div>
+          )}
 
           <button
             type="button"
@@ -157,7 +161,7 @@ export const BatchCard: React.FC<BatchCardProps> = ({
             }}
             className="sc-card-cta w-full rounded-xl py-2 px-3 text-center text-xs font-extrabold shadow-sm transition active:scale-[0.98] whitespace-nowrap"
           >
-            {batch.isVidyapeeth ? 'Explore Center' : 'Enroll Now'}
+            {isEnrolled ? 'Open Classes' : batch.isVidyapeeth ? 'Explore Center' : 'Enroll Now'}
           </button>
         </div>
       </div>

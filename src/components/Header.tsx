@@ -216,8 +216,17 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={onOpenThemes}
+            className="hidden sm:flex h-9 items-center justify-center rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-2.5 text-xs font-extrabold text-[var(--text-primary)] transition hover:border-[var(--primary-color)] hover:text-[var(--primary-color)] shrink-0"
+            title="Text Size & Font Style"
+          >
+            Aa
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenThemes}
             className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] transition hover:border-[var(--primary-color)] hover:text-[var(--text-primary)] shrink-0"
-            title="Change App Theme"
+            title="Theme, Font Style & Text Size"
           >
             <Palette className="h-3.5 w-3.5 text-[var(--primary-color)]" />
           </button>

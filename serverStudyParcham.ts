@@ -78,6 +78,8 @@ export interface StudyParchamVideoStreamResult {
   expiresAt?: number;
 }
 
+const spStreamInFlight = new Map<string, Promise<StudyParchamVideoStreamResult>>();
+
 export async function resolveStudyParchamVideoStream(params: {
   batchId: string;
   subjectId?: string;
@@ -94,44 +96,54 @@ export async function resolveStudyParchamVideoStream(params: {
         .map((id) => String(id || '').trim())
         .filter(Boolean)
     )
-  );
+  ).slice(0, 4);
   if (!batchId || candidateIds.length === 0) {
     return { ok: false, url: '', signedQuery: '' };
   }
 
   // Return unexpired cached signed URL immediately if available
-  const cacheKey = `sp_stream:${batchId}:${candidateIds[0]}`;
-  const cachedStream = readVaultJson<StudyParchamVideoStreamResult>(cacheKey);
-  if (
-    cachedStream?.data?.ok &&
-    cachedStream.data.url &&
-    cachedStream.data.expiresAt &&
-    Date.now() < cachedStream.data.expiresAt - 15000
-  ) {
-    return cachedStream.data;
+  const cacheKey = `sp_stream:${batchId}:${candidateIds.join('|')}`;
+  for (const cid of candidateIds) {
+    const cachedStream = readVaultJson<StudyParchamVideoStreamResult>(`sp_stream:${batchId}:${cid}`);
+    if (
+      cachedStream?.data?.ok &&
+      cachedStream.data.url &&
+      cachedStream.data.expiresAt &&
+      Date.now() < cachedStream.data.expiresAt - 15000
+    ) {
+      return cachedStream.data;
+    }
+  }
+
+  const existingInFlight = spStreamInFlight.get(cacheKey);
+  if (existingInFlight) {
+    return existingInFlight;
   }
 
   if (isCircuitOpen('studyparcham_video')) {
     return { ok: false, url: '', signedQuery: '' };
   }
 
-  let subjectId = 'ABC';
-  if (rawSubjectId) {
-    subjectId = (await resolveStudyParchamSubjectId(batchId, rawSubjectId)) || rawSubjectId;
-  }
-
-  let sawHardUpstreamError = false;
-
-  for (let pass = 0; pass < 2; pass++) {
-    if (pass > 0) {
-      if (isCircuitOpen('studyparcham_video')) break;
-      await new Promise((r) => setTimeout(r, 350));
+  const workPromise = (async (): Promise<StudyParchamVideoStreamResult> => {
+    let subjectId = 'ABC';
+    if (rawSubjectId) {
+      if (/^[a-f0-9]{24}$/i.test(rawSubjectId)) {
+        subjectId = rawSubjectId;
+      } else {
+        // Check memory/vault cache synchronously (0ms) — never stall playback waiting for batch details
+        subjectId = resolveStudyParchamSubjectIdSync(batchId, rawSubjectId) || rawSubjectId;
+      }
     }
 
-    const idsForPass = pass === 0 ? candidateIds : candidateIds.slice(0, 1);
-    for (const cid of idsForPass) {
+    let sawHardUpstreamError = false;
+    let sawCloudflareBlock = false;
+
+    const tryCandidate = async (
+      cid: string,
+      timeoutMs = 8500
+    ): Promise<StudyParchamVideoStreamResult> => {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 16000);
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
         const ts = Math.floor(Date.now() / 1000).toString();
         const sig = crypto
@@ -162,8 +174,9 @@ export async function resolveStudyParchamVideoStream(params: {
 
         const rawText = await res.text().catch(() => '');
         if (res.status === 403 && /cloudflare|attention required|just a moment/i.test(rawText)) {
+          sawCloudflareBlock = true;
           recordUpstreamFailure('studyparcham_video', 'Cloudflare 403', true);
-          return { ok: false, url: '', signedQuery: '' };
+          throw new Error('Cloudflare 403');
         }
         let json: any = null;
         try {
@@ -172,25 +185,22 @@ export async function resolveStudyParchamVideoStream(params: {
           json = null;
         }
         if (!res.ok || !json) {
-          if (res.status >= 502) {
-            sawHardUpstreamError = true;
-          }
-          continue;
+          const err = new Error(`HTTP ${res.status}`);
+          (err as any).httpStatus = res.status;
+          throw err;
         }
 
         let payload = json;
         if (json.encryptedData) {
-          try {
-            payload = decryptStudyParchamVideoPayload(String(json.encryptedData));
-          } catch {
-            continue;
-          }
+          payload = decryptStudyParchamVideoPayload(String(json.encryptedData));
         }
 
         const d = payload?.data || payload;
         const baseUrl = String(d?.url || '').trim();
         const signedQueryRaw = String(d?.signedUrl || '').trim();
-        if (!baseUrl) continue;
+        if (!baseUrl) {
+          throw new Error('Empty stream url');
+        }
 
         const signedQuery = signedQueryRaw.startsWith('?')
           ? signedQueryRaw.slice(1)
@@ -223,22 +233,49 @@ export async function resolveStudyParchamVideoStream(params: {
           expiresAt,
         };
         recordUpstreamSuccess('studyparcham_video');
-        writeVaultJson(cacheKey, result);
+        writeVaultJson(`sp_stream:${batchId}:${candidateIds[0]}`, result);
+        if (cid !== candidateIds[0]) {
+          writeVaultJson(`sp_stream:${batchId}:${cid}`, result);
+        }
         return result;
       } catch (err: any) {
-        if (err?.name !== 'AbortError') {
+        const st = Number(err?.httpStatus || 0);
+        const isClientNotFound = st >= 400 && st < 500 && st !== 429 && st !== 403;
+        if (err?.name !== 'AbortError' && err?.message !== 'Empty stream url' && !isClientNotFound) {
           sawHardUpstreamError = true;
         }
+        throw err;
       } finally {
         clearTimeout(timer);
       }
-    }
-  }
+    };
 
-  if (sawHardUpstreamError) {
-    recordUpstreamFailure('studyparcham_video', 'StudyParcham video upstream unavailable');
-  }
-  return { ok: false, url: '', signedQuery: '' };
+    // Pass 1: race all distinct candidateIds concurrently so the first valid ID wins immediately
+    try {
+      return await Promise.any(candidateIds.map((cid) => tryCandidate(cid, 8500)));
+    } catch {
+      // All candidates in pass 1 failed
+    }
+
+    // Pass 2: only retry primary ID if there was a transient upstream/abort issue (not Cloudflare block)
+    if (!sawCloudflareBlock && sawHardUpstreamError && !isCircuitOpen('studyparcham_video')) {
+      try {
+        return await tryCandidate(candidateIds[0], 8500);
+      } catch {
+        // exhausted
+      }
+    }
+
+    if (sawHardUpstreamError && !sawCloudflareBlock) {
+      recordUpstreamFailure('studyparcham_video', 'StudyParcham video upstream unavailable');
+    }
+    return { ok: false, url: '', signedQuery: '' };
+  })().finally(() => {
+    spStreamInFlight.delete(cacheKey);
+  });
+
+  spStreamInFlight.set(cacheKey, workPromise);
+  return workPromise;
 }
 
 function attachSigQueryToUrl(rawUrl: string, sigQuery: string): string {
@@ -517,19 +554,54 @@ export async function callStudyParchamPi<T = any>(
   }
 }
 
+const batchDetailsInFlight = new Map<string, Promise<any | null>>();
+
 export async function getStudyParchamBatchDetails(batchId: string): Promise<any | null> {
   const cached = batchDetailsCache.get(batchId);
   if (cached && Date.now() - cached.savedAt < BATCH_DETAILS_CACHE_MS) {
     return cached.details;
   }
-  const res = await callStudyParchamPw('pw_btch_dtl', { batchId });
-  if (res.ok && res.data) {
-    batchDetailsCache.set(batchId, { details: res.data, savedAt: Date.now() });
-    writeVaultJson(`batch_details:${batchId}`, res.data);
-    return res.data;
+  const existing = batchDetailsInFlight.get(batchId);
+  if (existing) {
+    return existing;
   }
-  const vault = readVaultJson<any>(`batch_details:${batchId}`);
-  return vault?.data || cached?.details || null;
+  const promise = (async () => {
+    const res = await callStudyParchamPw('pw_btch_dtl', { batchId });
+    if (res.ok && res.data) {
+      batchDetailsCache.set(batchId, { details: res.data, savedAt: Date.now() });
+      writeVaultJson(`batch_details:${batchId}`, res.data);
+      return res.data;
+    }
+    const vault = readVaultJson<any>(`batch_details:${batchId}`);
+    return vault?.data || cached?.details || null;
+  })().finally(() => {
+    batchDetailsInFlight.delete(batchId);
+  });
+  batchDetailsInFlight.set(batchId, promise);
+  return promise;
+}
+
+export function resolveStudyParchamSubjectIdSync(
+  batchId: string,
+  subjectSlugOrId: string
+): string {
+  if (!subjectSlugOrId) return '';
+  if (/^[a-f0-9]{24}$/i.test(subjectSlugOrId)) {
+    return subjectSlugOrId;
+  }
+  const details =
+    batchDetailsCache.get(batchId)?.details ||
+    readVaultJson<any>(`batch_details:${batchId}`)?.data ||
+    null;
+  const subjects: any[] = Array.isArray(details?.subjects) ? details.subjects : [];
+  const lower = subjectSlugOrId.toLowerCase();
+  const matched = subjects.find(
+    (s) =>
+      String(s?._id || '') === subjectSlugOrId ||
+      String(s?.slug || '').toLowerCase() === lower ||
+      String(s?.subject || '').toLowerCase() === lower
+  );
+  return matched?._id ? String(matched._id) : subjectSlugOrId;
 }
 
 export async function resolveStudyParchamSubjectId(

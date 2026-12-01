@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   BookOpen,
@@ -33,6 +33,7 @@ import {
 } from '../../types';
 import {
   openPdfViewer,
+  prefetchVideoStream,
   resolveAttachmentUrl,
 } from '../../services/batchService';
 import { getAdventureMetrics, isLectureCompleted } from '../../services/adventureService';
@@ -44,6 +45,7 @@ import {
   getSubjectCompletedCount,
   getSubjectSlugOrId,
   getTeacherNamesLine,
+  resolveScheduledTeacherVisual,
 } from './batchHelpers';
 
 interface BatchCourseFolderExplorerProps {
@@ -154,6 +156,46 @@ export const BatchCourseFolderExplorer: React.FC<BatchCourseFolderExplorerProps>
   const [expandedTreeSubjects, setExpandedTreeSubjects] = useState<Record<string, boolean>>({});
 
   const batchMetrics = getAdventureMetrics(adventureState, batch.batch_id);
+
+  const warmLecture = useCallback(
+    (vid: BatchVideoItem, isDpp = false) => {
+      if (!selectedSubject || !selectedTopic || !vid?._id) return;
+      const urlType = (vid.urlType || '').toLowerCase();
+      if (urlType === 'youtube') return;
+      const rawUrl = vid.videoDetails?.embedCode || vid.videoDetails?.videoUrl || vid.url || '';
+      const title = vid.topic || vid.videoDetails?.name || 'Lecture Video';
+      prefetchVideoStream({
+        batchId: batch.batch_id,
+        subjectId: getSubjectSlugOrId(selectedSubject),
+        topicId: selectedTopic._id,
+        videoId: vid._id,
+        findKey: vid.videoDetails?.findKey,
+        videoDetailsId: vid.videoDetails?.id || vid.videoDetails?._id,
+        typeId: vid.typeId,
+        videoName: title,
+        videoImg: vid.videoDetails?.image || '',
+        videoType: 'new',
+        playType: isDpp ? 'solutions' : 'Lecture',
+        videoUrl: rawUrl,
+      });
+    },
+    [batch.batch_id, selectedSubject, selectedTopic]
+  );
+
+  // Auto-prefetch the first pending lecture when opening a chapter folder so Play starts near-instantly
+  useEffect(() => {
+    if (!selectedSubject || !selectedTopic) return;
+    const activeList =
+      contentTab === 'videos' ? videos : contentTab === 'DppVideos' ? dppVideos : [];
+    if (activeList.length === 0) return;
+    const isDpp = contentTab === 'DppVideos';
+    const nextPending =
+      activeList.find((v) => !isLectureCompleted(batch.batch_id, v._id, adventureState)) ||
+      activeList[0];
+    if (nextPending) {
+      warmLecture(nextPending, isDpp);
+    }
+  }, [batch.batch_id, selectedSubject, selectedTopic, contentTab, videos, dppVideos, warmLecture]);
 
   // Filtered chapters in current subject
   const filteredTopics = useMemo(() => {
@@ -584,6 +626,8 @@ export const BatchCourseFolderExplorer: React.FC<BatchCourseFolderExplorerProps>
             return (
               <div
                 key={`${vid._id}-${idx}`}
+                onMouseEnter={() => warmLecture(vid, isDpp)}
+                onTouchStart={() => warmLecture(vid, isDpp)}
                 onClick={() => onPlayLecture(vid, isDpp)}
                 className="group flex flex-col md:flex-row md:items-center justify-between gap-4 rounded-2xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-4 sm:p-5 cursor-pointer transition hover:border-[var(--primary-color)]/60 hover:bg-[var(--bg-tertiary)]"
               >
@@ -1240,26 +1284,81 @@ export const BatchCourseFolderExplorer: React.FC<BatchCourseFolderExplorerProps>
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            {todayClasses.slice(0, 4).map((cls, idx) => (
-              <button
-                key={`${cls._id}-${idx}`}
-                type="button"
-                onClick={() => onPlayScheduledClass(cls)}
-                className="flex items-center justify-between gap-3 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-3 text-left hover:border-[var(--primary-color)] transition"
-              >
-                <div className="min-w-0">
-                  <div className="text-[11px] font-bold text-[var(--primary-color)] truncate">
-                    {cls.subjectName || 'Class'} · {formatTimeRangeIst(cls.startTime, cls.endTime)}
+            {todayClasses.slice(0, 4).map((cls, idx) => {
+              const { teacherName, teacherImage } = resolveScheduledTeacherVisual(cls, subjects);
+              const timeStr = formatTimeRangeIst(cls.startTime, cls.endTime);
+              const subjLabel = cls.subjectName || 'Class';
+              const initials = (teacherName || subjLabel)
+                .split(/\s+/)
+                .filter(Boolean)
+                .slice(0, 2)
+                .map((w) => w[0]?.toUpperCase() || '')
+                .join('');
+
+              return (
+                <button
+                  key={`${cls._id}-${idx}`}
+                  type="button"
+                  onMouseEnter={() => {
+                    if (cls.liveStatus === 'UPCOMING' || (cls.urlType || '').toLowerCase() === 'youtube') return;
+                    prefetchVideoStream({
+                      batchId: batch.batch_id,
+                      subjectId: cls.subjectSlug || cls.batchSubjectId || 'subject',
+                      topicId: cls.topicId || cls.tags?.[0]?._id || cls._id,
+                      videoId: cls._id,
+                      findKey: cls.videoDetails?.findKey,
+                      videoDetailsId: cls.videoDetails?.id || cls.videoDetails?._id,
+                      typeId: cls.typeId,
+                      videoName: cls.topic || cls.videoDetails?.name || 'Scheduled Lecture',
+                      videoImg: cls.videoDetails?.image || '',
+                      videoType: 'new',
+                      playType: cls.isDPPVideos ? 'solutions' : 'Lecture',
+                      videoUrl: cls.videoDetails?.embedCode || cls.videoDetails?.videoUrl || cls.url || '',
+                    });
+                  }}
+                  onClick={() => onPlayScheduledClass(cls)}
+                  className="flex items-center justify-between gap-3 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-3 text-left hover:border-[var(--primary-color)] transition"
+                >
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    {teacherImage ? (
+                      <img
+                        src={teacherImage}
+                        alt={teacherName || subjLabel}
+                        referrerPolicy="no-referrer"
+                        className="h-12 w-12 shrink-0 rounded-full object-cover border-2 border-[var(--primary-color)]/35 bg-[var(--bg-tertiary)] shadow-sm"
+                      />
+                    ) : (
+                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--primary-color)]/15 border border-[var(--primary-color)]/30 font-['Sora'] text-xs font-extrabold text-[var(--primary-color)]">
+                        {initials || 'CL'}
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--primary-color)] truncate">
+                        <span className="truncate">{subjLabel}</span>
+                        {teacherName && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="truncate text-[var(--text-secondary)] font-semibold">
+                              {teacherName}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                      <div className="text-xs font-bold text-[var(--text-primary)] truncate mt-0.5">
+                        {cls.topic}
+                      </div>
+                      <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-[var(--text-secondary)] tabular-nums">
+                        <Clock className="h-3 w-3 text-[var(--primary-color)] shrink-0" />
+                        <span className="truncate">{timeStr}</span>
+                      </div>
+                    </div>
                   </div>
-                  <div className="text-xs font-bold text-[var(--text-primary)] truncate mt-0.5">
-                    {cls.topic}
-                  </div>
-                </div>
-                <span className="sc-play-orb h-8 w-8 shrink-0">
-                  <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
-                </span>
-              </button>
-            ))}
+                  <span className="sc-play-orb h-8 w-8 shrink-0">
+                    <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
+                  </span>
+                </button>
+              );
+            })}
           </div>
         )}
       </div>

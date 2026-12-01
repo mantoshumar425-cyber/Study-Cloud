@@ -6,6 +6,10 @@ import {
   ChevronLeft,
   ChevronRight,
   Crown,
+  Download,
+  ExternalLink,
+  Eye,
+  FileText,
   Gem,
   Heart,
   Loader2,
@@ -13,6 +17,7 @@ import {
   Share2,
   Tag,
   X,
+  ZoomIn,
 } from 'lucide-react';
 import {
   AdventureState,
@@ -28,18 +33,22 @@ import {
   fetchBatchDetails,
   fetchTodaySchedule,
   fetchWeeklySchedule,
+  openPdfViewer,
+  prefetchVideoStream,
   resolveAttachmentUrl,
 } from '../services/batchService';
 import { getAdventureMetrics } from '../services/adventureService';
 import { BatchTestsPanel } from './BatchTestsPanel';
 import {
   BatchTopTab,
+  extractNoticeAttachments,
   formatDisplayDate,
   formatTimeRangeIst,
   getIstTodayStr,
   getSubjectSlugOrId,
   getWeekBoundsMonToSun,
   InfinitySubView,
+  splitTextWithUrls,
   stripHtmlTags,
 } from './batch/batchHelpers';
 import { useBatchFolderNavigation } from './batch/useBatchFolderNavigation';
@@ -132,10 +141,12 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
   const [scheduleSubjectFilter, setScheduleSubjectFilter] = useState<string>('all');
   const [scheduleNoticeMsg, setScheduleNoticeMsg] = useState<string | null>(null);
 
-  // PDF Download Status
+  // PDF Download Status & Notice Image Lightbox
   const [downloadingPdfKey, setDownloadingPdfKey] = useState<string | null>(null);
   const [downloadedPdfKey, setDownloadedPdfKey] = useState<string | null>(null);
   const [pdfDownloadError, setPdfDownloadError] = useState<string | null>(null);
+  const [noticeLightbox, setNoticeLightbox] = useState<{ url: string; name: string } | null>(null);
+  const [brokenNoticeImgs, setBrokenNoticeImgs] = useState<Record<string, boolean>>({});
 
   const [copied, setCopied] = useState(false);
 
@@ -149,7 +160,9 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
     document.body.style.overflow = 'hidden';
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (showCompareModal) {
+        if (noticeLightbox) {
+          setNoticeLightbox(null);
+        } else if (showCompareModal) {
           setShowCompareModal(false);
         } else {
           onClose();
@@ -161,7 +174,7 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [batch, onClose, showCompareModal]);
+  }, [batch, onClose, showCompareModal, noticeLightbox]);
 
   // Load batch details & Today's Schedule when batch changes
   useEffect(() => {
@@ -463,6 +476,28 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
     });
   };
 
+  const handlePrefetchScheduledClass = (cls: ScheduledClassItem) => {
+    if (cls.liveStatus === 'UPCOMING') return;
+    if ((cls.urlType || '').toLowerCase() === 'youtube') return;
+    const rawUrl = cls.videoDetails?.embedCode || cls.videoDetails?.videoUrl || cls.url || '';
+    const subjSlug = cls.subjectSlug || cls.batchSubjectId || 'subject';
+    const topicId = cls.topicId || cls.tags?.[0]?._id || cls._id;
+    prefetchVideoStream({
+      batchId: batch.batch_id,
+      subjectId: subjSlug,
+      topicId,
+      videoId: cls._id,
+      findKey: cls.videoDetails?.findKey,
+      videoDetailsId: cls.videoDetails?.id || cls.videoDetails?._id,
+      typeId: cls.typeId,
+      videoName: cls.topic || cls.videoDetails?.name || 'Scheduled Lecture',
+      videoImg: cls.videoDetails?.image || '',
+      videoType: 'new',
+      playType: cls.isDPPVideos ? 'solutions' : 'Lecture',
+      videoUrl: rawUrl,
+    });
+  };
+
   const atRootLevel = !folderNav.selectedSubject && !showNoticesView;
   const contentTabLabel =
     folderNav.contentTab === 'videos'
@@ -500,6 +535,18 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {isEnrolled && (
+              <button
+                type="button"
+                onClick={() => onToggleEnroll(batch.batch_id)}
+                className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 text-[11px] font-extrabold text-emerald-500 hover:bg-emerald-500/25 transition whitespace-nowrap"
+                title="Enrolled in this batch (tap to unenroll)"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                <span className="hidden xs:inline sm:inline">Enrolled</span>
+              </button>
+            )}
+
             <div className="flex items-center gap-1.5 px-2 py-1 text-xs font-extrabold text-[var(--text-primary)] tabular-nums">
               <Gem className="h-3.5 w-3.5 text-indigo-400" />
               <span className="font-mono">
@@ -684,34 +731,175 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
               <p className="text-xs sm:text-sm text-red-700 dark:text-red-300 max-w-md">{detailsError}</p>
             </div>
           ) : showNoticesView ? (
-            /* NOTICES & ANNOUNCEMENTS SCREEN */
-            <div className="space-y-3.5">
+            /* NOTICES & ANNOUNCEMENTS SCREEN (with inline Images, Links & PDFs) */
+            <div className="space-y-4">
               {announcements.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-[var(--card-border)] bg-[var(--card-bg)] p-12 text-center text-sm text-[var(--text-secondary)]">
                   No announcements posted for this batch yet.
                 </div>
               ) : (
-                announcements.map((ann, idx) => (
-                  <div
-                    key={`${ann._id || 'ann'}-${idx}`}
-                    className="rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4 sm:p-5 space-y-2 shadow-sm"
-                  >
-                    <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
-                      <span className="inline-flex items-center gap-1.5 font-extrabold text-[var(--primary-color)]">
-                        <Bell className="h-3.5 w-3.5" />
-                        Batch Notice
-                      </span>
-                      {ann.createdAt && (
-                        <span className="tabular-nums">
-                          {new Date(ann.createdAt).toLocaleDateString('en-IN')}
+                announcements.map((ann, idx) => {
+                  const attachments = extractNoticeAttachments(ann);
+                  const imageAttachments = attachments.filter((a) => a.isImage);
+                  const docAttachments = attachments.filter((a) => !a.isImage);
+                  const bodyText = String(ann?.announcement || ann?.title || 'Notice update').trim();
+                  const headingText =
+                    ann?.heading && ann.heading !== bodyText
+                      ? String(ann.heading).trim()
+                      : ann?.title && ann.title !== bodyText
+                        ? String(ann.title).trim()
+                        : '';
+                  const noticeType = String(ann?.type || 'Batch Notice').trim();
+
+                  return (
+                    <article
+                      key={`${ann._id || 'ann'}-${idx}`}
+                      className="rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4 sm:p-5 space-y-3 shadow-sm"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
+                        <span className="inline-flex items-center gap-1.5 font-extrabold text-[var(--primary-color)]">
+                          <Bell className="h-3.5 w-3.5" />
+                          <span>{noticeType}</span>
                         </span>
+                        {ann.createdAt && (
+                          <span className="font-mono tabular-nums">
+                            {new Date(ann.createdAt).toLocaleString('en-IN', {
+                              timeZone: 'Asia/Kolkata',
+                              day: '2-digit',
+                              month: 'short',
+                              year: 'numeric',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                        )}
+                      </div>
+
+                      {headingText && (
+                        <h3 className="font-['Sora'] text-sm sm:text-base font-extrabold text-[var(--text-primary)]">
+                          {headingText}
+                        </h3>
                       )}
-                    </div>
-                    <p className="text-xs sm:text-sm text-[var(--text-primary)] whitespace-pre-wrap leading-relaxed">
-                      {ann.announcement || ann.title || 'Notice update'}
-                    </p>
-                  </div>
-                ))
+
+                      <p className="text-xs sm:text-sm text-[var(--text-primary)] whitespace-pre-wrap leading-relaxed break-words">
+                        {splitTextWithUrls(bodyText).map((part, pIdx) =>
+                          part.type === 'url' ? (
+                            <a
+                              key={pIdx}
+                              href={part.value}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-0.5 font-semibold text-[var(--primary-color)] underline underline-offset-2 hover:opacity-80"
+                            >
+                              {part.value}
+                              <ExternalLink className="inline h-3 w-3 shrink-0" />
+                            </a>
+                          ) : (
+                            <React.Fragment key={pIdx}>{part.value}</React.Fragment>
+                          )
+                        )}
+                      </p>
+
+                      {/* Inline Image Attachments */}
+                      {imageAttachments.length > 0 && (
+                        <div
+                          className={`grid gap-3 pt-1 ${
+                            imageAttachments.length > 1 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
+                          }`}
+                        >
+                          {imageAttachments.map((imgAtt, aIdx) => {
+                            const imgKey = `${ann._id || idx}-img-${aIdx}`;
+                            if (brokenNoticeImgs[imgKey]) {
+                              return (
+                                <a
+                                  key={imgKey}
+                                  href={imgAtt.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="flex items-center justify-between gap-2 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-3.5 py-2.5 text-xs font-bold text-[var(--primary-color)]"
+                                >
+                                  <span className="truncate">{imgAtt.name}</span>
+                                  <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                                </a>
+                              );
+                            }
+                            return (
+                              <button
+                                key={imgKey}
+                                type="button"
+                                onClick={() => setNoticeLightbox({ url: imgAtt.url, name: imgAtt.name })}
+                                className="group relative overflow-hidden rounded-2xl border border-[var(--card-border)] bg-[var(--bg-secondary)] text-left transition hover:border-[var(--primary-color)]"
+                              >
+                                <img
+                                  src={imgAtt.url}
+                                  alt={imgAtt.name || 'Notice attachment'}
+                                  loading="lazy"
+                                  decoding="async"
+                                  referrerPolicy="no-referrer"
+                                  onError={() =>
+                                    setBrokenNoticeImgs((prev) => ({ ...prev, [imgKey]: true }))
+                                  }
+                                  className="max-h-[420px] w-full object-contain bg-black/5 dark:bg-black/25 transition-transform duration-300 group-hover:scale-[1.01]"
+                                />
+                                <span className="absolute bottom-2.5 right-2.5 flex items-center gap-1 rounded-xl bg-black/75 px-2.5 py-1 text-[11px] font-bold text-white backdrop-blur">
+                                  <ZoomIn className="h-3.5 w-3.5" />
+                                  <span>Zoom</span>
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {/* PDF / Document Attachments */}
+                      {docAttachments.length > 0 && (
+                        <div className="space-y-2 border-t border-[var(--card-border)] pt-3">
+                          {docAttachments.map((docAtt, dIdx) => {
+                            const dlKey = `notice-${ann._id || idx}-${dIdx}`;
+                            const isBusy = downloadingPdfKey === dlKey;
+                            const isDone = downloadedPdfKey === dlKey;
+                            return (
+                              <div
+                                key={dlKey}
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-3 py-2"
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <FileText className="h-4 w-4 shrink-0 text-pink-400" />
+                                  <span className="text-xs font-bold text-[var(--text-primary)] truncate">
+                                    {docAtt.name}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => openPdfViewer(docAtt.url, docAtt.name)}
+                                    className="flex items-center gap-1 rounded-lg border border-[var(--card-border)] bg-[var(--card-bg)] px-2.5 py-1 text-xs font-bold text-[var(--text-primary)] hover:border-[var(--primary-color)] transition"
+                                  >
+                                    <Eye className="h-3.5 w-3.5 text-indigo-400" />
+                                    <span>View PDF</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => void handlePdfDownload(dlKey, docAtt.url, docAtt.name)}
+                                    className="flex items-center gap-1 rounded-lg bg-[var(--primary-color)] px-2.5 py-1 text-xs font-bold text-white hover:opacity-90 disabled:opacity-60 transition"
+                                  >
+                                    {isBusy ? (
+                                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                    ) : (
+                                      <Download className="h-3.5 w-3.5" />
+                                    )}
+                                    <span>{isDone ? 'Saved' : 'Download'}</span>
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </article>
+                  );
+                })
               )}
             </div>
           ) : folderNav.selectedSubject || activeTopTab === 'classes' ? (
@@ -820,6 +1008,7 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
               onClearNoticeMsg={() => setScheduleNoticeMsg(null)}
               subjects={subjects}
               onPlayScheduledClass={handlePlayScheduledClass}
+              onPrefetchScheduledClass={handlePrefetchScheduledClass}
               onDownloadPdf={(itemKey, rawUrl, fileName) =>
                 void handlePdfDownload(itemKey, rawUrl, fileName)
               }
@@ -829,60 +1018,43 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
         </div>
       </div>
 
-      {/* 4. Sticky Bottom Action Bar */}
-      <div className="shrink-0 border-t border-[var(--card-border)] bg-[var(--card-bg)]/95 px-4 sm:px-6 py-3 backdrop-blur-md">
-        <div className="mx-auto flex max-w-4xl items-center justify-between gap-4">
-          <div className="space-y-0.5">
-            <div className="flex items-baseline gap-2">
-              <span className="font-['Sora'] text-lg sm:text-xl font-extrabold text-[var(--primary-color)]">
-                FREE
-              </span>
-              {originalFee > 0 && (
-                <span className="text-xs sm:text-sm text-[var(--text-secondary)] line-through tabular-nums">
-                  ₹{originalFee}
+      {/* 4. Sticky Bottom Action Bar (hidden once enrolled so FREE ₹price bar disappears) */}
+      {!isEnrolled && (
+        <div className="shrink-0 border-t border-[var(--card-border)] bg-[var(--card-bg)]/95 px-4 sm:px-6 py-3 backdrop-blur-md">
+          <div className="mx-auto flex max-w-4xl items-center justify-between gap-4">
+            <div className="space-y-0.5">
+              <div className="flex items-baseline gap-2">
+                <span className="font-['Sora'] text-lg sm:text-xl font-extrabold text-[var(--primary-color)]">
+                  FREE
                 </span>
-              )}
+                {originalFee > 0 && (
+                  <span className="text-xs sm:text-sm text-[var(--text-secondary)] line-through tabular-nums">
+                    ₹{originalFee}
+                  </span>
+                )}
+              </div>
+              <div className="inline-flex items-center gap-1 text-[11px] font-extrabold text-emerald-400">
+                <Tag className="h-3 w-3" />
+                <span>100% FREE ACCESS</span>
+              </div>
             </div>
-            <div className="inline-flex items-center gap-1 text-[11px] font-extrabold text-emerald-400">
-              <Tag className="h-3 w-3" />
-              <span>100% FREE ACCESS</span>
-            </div>
-          </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              if (!isEnrolled) {
+            <button
+              type="button"
+              onClick={() => {
                 onToggleEnroll(batch.batch_id);
                 setActiveTopTab('classes');
                 folderNav.resetToSubjects();
                 setShowNoticesView(false);
-              } else if (!atRootLevel || activeTopTab !== 'classes') {
-                folderNav.resetToSubjects();
-                setShowNoticesView(false);
-                setActiveTopTab('classes');
-              } else {
-                onToggleEnroll(batch.batch_id);
-              }
-            }}
-            className="flex items-center justify-center gap-2 rounded-xl bg-[var(--primary-color)] px-7 sm:px-10 py-3 text-xs sm:text-sm font-extrabold uppercase tracking-wide text-white shadow-lg hover:opacity-95 active:scale-[0.99] transition whitespace-nowrap shrink-0"
-          >
-            {!isEnrolled ? (
-              <>
-                <Plus className="h-4 w-4" />
-                <span>Enroll Now</span>
-              </>
-            ) : !atRootLevel || activeTopTab !== 'classes' ? (
-              <span>Open Classes</span>
-            ) : (
-              <>
-                <CheckCircle2 className="h-4 w-4" />
-                <span>Enrolled</span>
-              </>
-            )}
-          </button>
+              }}
+              className="flex items-center justify-center gap-2 rounded-xl bg-[var(--primary-color)] px-7 sm:px-10 py-3 text-xs sm:text-sm font-extrabold uppercase tracking-wide text-white shadow-lg hover:opacity-95 active:scale-[0.99] transition whitespace-nowrap shrink-0"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Enroll Now</span>
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Compare Plan Modal */}
       {showCompareModal && (
@@ -933,6 +1105,49 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
 
             <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 px-3.5 py-2.5 text-xs font-semibold text-emerald-400 text-center">
               StudyCloud par dono Regular aur Infinity Learning features 100% Free unlocked hain!
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Notice Image Lightbox Modal */}
+      {noticeLightbox && (
+        <div
+          onClick={() => setNoticeLightbox(null)}
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/90 p-3 sm:p-6 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-white/15 bg-slate-950 shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3 text-white">
+              <span className="text-xs sm:text-sm font-bold truncate">{noticeLightbox.name}</span>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={noticeLightbox.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-white/20 transition"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  <span>Open</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setNoticeLightbox(null)}
+                  className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-white hover:bg-white/20 transition"
+                  aria-label="Close image preview"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-auto p-3 flex items-center justify-center">
+              <img
+                src={noticeLightbox.url}
+                alt={noticeLightbox.name}
+                referrerPolicy="no-referrer"
+                className="max-h-[80dvh] w-auto max-w-full rounded-lg object-contain"
+              />
             </div>
           </div>
         </div>

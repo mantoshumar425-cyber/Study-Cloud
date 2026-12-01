@@ -15,7 +15,7 @@ import {
   ChevronUp,
   X,
 } from 'lucide-react';
-import { AdventureState, BatchItem, WatchHistoryItem, ThemeId, NavTab, AppControls } from './types';
+import { AdventureState, BatchItem, WatchHistoryItem, ThemeId, FontStyleId, NavTab, AppControls } from './types';
 import {
   clearBatchCatalogCache,
   fetchFastBatchesAndHydrate,
@@ -29,6 +29,10 @@ import {
   getStoredTheme,
   prefetchPiHome,
   setStoredTheme,
+  getStoredFontScale,
+  setStoredFontScale,
+  getStoredFontStyle,
+  setStoredFontStyle,
 } from './services/batchService';
 import {
   addCustomBatch,
@@ -139,6 +143,8 @@ export default function App() {
   const [isAddBatchModalOpen, setIsAddBatchModalOpen] = useState(false);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [currentTheme, setCurrentTheme] = useState<ThemeId>('light');
+  const [fontScale, setFontScale] = useState<number>(() => getStoredFontScale());
+  const [fontStyle, setFontStyle] = useState<FontStyleId>(() => getStoredFontStyle());
   const [appControls, setAppControls] = useState<AppControls | null>(null);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isDesktopSidebarCollapsed, setIsDesktopSidebarCollapsed] = useState(false);
@@ -176,6 +182,14 @@ export default function App() {
     const savedTheme = getStoredTheme();
     setCurrentTheme(savedTheme);
     setStoredTheme(savedTheme);
+
+    const savedFontScale = getStoredFontScale();
+    setFontScale(savedFontScale);
+    setStoredFontScale(savedFontScale);
+
+    const savedFontStyle = getStoredFontStyle();
+    setFontStyle(savedFontStyle);
+    setStoredFontStyle(savedFontStyle);
 
     setFavorites(getFavorites());
     setWatchHistory(getWatchHistory());
@@ -239,7 +253,16 @@ export default function App() {
   const handleSelectTheme = (theme: ThemeId) => {
     setCurrentTheme(theme);
     setStoredTheme(theme);
-    setIsThemeModalOpen(false);
+  };
+
+  const handleChangeFontScale = (scale: number) => {
+    const next = setStoredFontScale(scale);
+    setFontScale(next);
+  };
+
+  const handleChangeFontStyle = (style: FontStyleId) => {
+    const next = setStoredFontStyle(style);
+    setFontStyle(next);
   };
 
   const handleToggleFavorite = (batchId: string) => {
@@ -657,6 +680,10 @@ export default function App() {
           <div className="mx-auto max-w-6xl px-3 sm:px-5 py-4 sm:py-5">
             <SettingsView
               currentTheme={currentTheme}
+              fontScale={fontScale}
+              onChangeFontScale={handleChangeFontScale}
+              fontStyle={fontStyle}
+              onChangeFontStyle={handleChangeFontStyle}
               onOpenThemes={() => setIsThemeModalOpen(true)}
               onOpenAbout={() => setIsAboutModalOpen(true)}
               onOpenAddBatch={() => setIsAddBatchModalOpen(true)}
@@ -1115,6 +1142,7 @@ export default function App() {
                         key={`${batch.batch_id}-${idx}`}
                         batch={batch}
                         isFavorite={favorites.includes(batch.batch_id)}
+                        isEnrolled={adventureState.enrolledBatchIds.includes(batch.batch_id)}
                         onToggleFavorite={handleToggleFavorite}
                         onSelect={(b) => setSelectedBatch(b)}
                         onQuickPlay={(b) => setSelectedBatch(b)}
@@ -1208,11 +1236,15 @@ export default function App() {
         />
       )}
 
-      {/* Theme Selector Modal */}
+      {/* Theme & Typography Selector Modal */}
       {isThemeModalOpen && (
         <ThemeModal
           currentTheme={currentTheme}
           onSelectTheme={handleSelectTheme}
+          fontScale={fontScale}
+          onChangeFontScale={handleChangeFontScale}
+          fontStyle={fontStyle}
+          onChangeFontStyle={handleChangeFontStyle}
           onClose={() => setIsThemeModalOpen(false)}
         />
       )}

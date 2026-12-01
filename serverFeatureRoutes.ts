@@ -6,10 +6,10 @@ import os from 'os';
 import { spawn, ChildProcess } from 'child_process';
 import { GoogleGenAI, Type } from '@google/genai';
 import {
-  callStudyParchamPi,
   callStudyParchamPw,
   getStudyParchamBatchDetails,
   resolveStudyParchamSubjectId,
+  resolveStudyParchamVideoStream,
   applyCachedStudyParchamSig,
   refreshStudyParchamSigForUrl,
 } from './serverStudyParcham.ts';
@@ -158,6 +158,19 @@ const PI_CATEGORIES = [
     ],
   },
   {
+    id: 'droppers',
+    name: 'Droppers (Prayas & Yakeen)',
+    tagline: 'High-Speed Rank Booster Concept Series for Repeaters',
+    icon: 'https://static.pw.live/5eb393ee95fab7468a79d189/ADMIN/a8e9ff48-f6f1-494e-893f-3f39fc97c100.jpg',
+    programId: '6994351acb3c3eb967dd60f5',
+    subcategories: [
+      { id: 'all', name: 'All Subjects', keyword: '' },
+      { id: 'physics', name: 'Physics', keyword: 'physics' },
+      { id: 'chemistry', name: 'Chemistry', keyword: 'chem' },
+      { id: 'maths', name: 'Maths', keyword: 'math' },
+    ],
+  },
+  {
     id: 'class-12',
     name: 'Class 12',
     tagline: 'Boards + CUET + Competitive Concept Episodes',
@@ -196,7 +209,36 @@ const PI_CATEGORIES = [
       { id: 'sst', name: 'SST', keyword: 'social' },
     ],
   },
+  {
+    id: 'class-9',
+    name: 'Class 9 Foundation',
+    tagline: 'Neev NCERT Science, Maths & Olympiad Mastery',
+    icon: 'https://static.pw.live/5eb393ee95fab7468a79d189/ADMIN/0d87949f-d1f8-4483-bcf2-80730b8f5369.png',
+    programId: '6774ebb37aa1a60276d43e7c',
+    subcategories: [
+      { id: 'all', name: 'All Subjects', keyword: '' },
+      { id: 'science', name: 'Science', keyword: 'science' },
+      { id: 'maths', name: 'Maths', keyword: 'math' },
+      { id: 'english', name: 'English', keyword: 'english' },
+    ],
+  },
+  {
+    id: 'upsc',
+    name: 'UPSC / GS',
+    tagline: 'GS Foundation, Polity, Economy & CSAT Concept Vault',
+    icon: 'https://d2bps9p1kiy4ka.cloudfront.net/5eb393ee95fab7468a79d189/d2293f37-8588-4803-8197-9d478623dd76.jpeg',
+    programId: '64d76d08873c2600194d2bf0',
+    subcategories: [
+      { id: 'all', name: 'All GS & CSAT', keyword: '' },
+      { id: 'polity', name: 'Polity & IR', keyword: 'polity' },
+      { id: 'history', name: 'History', keyword: 'history' },
+      { id: 'economy', name: 'Economy', keyword: 'econ' },
+    ],
+  },
 ];
+
+const piServerHomeCache = new Map<string, { data: any; savedAt: number }>();
+const PI_HOME_CACHE_TTL_MS = 3 * 60 * 1000;
 
 function stripHtmlAndDecode(raw: string): string {
   if (!raw) return '';
@@ -1057,10 +1099,9 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
     return res.json({ success: true, items, paginate: cRes.raw?.paginate || { totalCount: items.length } });
   });
 
-  // 5. PW Pi Pro OTT Routes (integrating pi.studyparcham.site + pw.studyparcham.in + batch catalog)
-  app.get('/api/pi/categories', async (_req, res) => {
-    // Attempt optional upstream sync from pi.studyparcham.site/api/data, enrich curated categories
-    await callStudyParchamPi('pw_subcategories', {}).catch(() => null);
+  // 5. PW Pi Pro OTT Routes (fast curated + pw.studyparcham.in + batch catalog)
+  app.get('/api/pi/categories', (_req, res) => {
+    res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=600, stale-while-revalidate=600');
     return res.json({ success: true, categories: PI_CATEGORIES });
   });
 
@@ -1068,21 +1109,36 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
     const goalId = String(req.query.goalId || 'iit-jee');
     const subId = String(req.query.subId || 'all').toLowerCase();
     const q = String(req.query.q || '').trim().toLowerCase();
+    const cacheKey = `${goalId}:${subId}:${q}`;
+
+    const cachedPi = piServerHomeCache.get(cacheKey);
+    if (cachedPi && Date.now() - cachedPi.savedAt < PI_HOME_CACHE_TTL_MS) {
+      res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=120, stale-while-revalidate=300');
+      return res.json(cachedPi.data);
+    }
 
     try {
       const cat = PI_CATEGORIES.find((c) => c.id === goalId || c.programId === goalId) || PI_CATEGORIES[0];
-      const { batches } = await getCachedBatches();
-      const details = await getStudyParchamBatchDetails(cat.programId).catch(() => null);
+      const [{ batches }, details] = await Promise.all([
+        getCachedBatches(),
+        getStudyParchamBatchDetails(cat.programId).catch(() => null),
+      ]);
 
       const examRe =
         cat.id === 'iit-jee'
           ? /jee/i
           : cat.id === 'neet'
           ? /neet|yakeen|arjuna neet|lakshya neet/i
+          : cat.id === 'droppers'
+          ? /dropper|prayas|yakeen/i
           : cat.id === 'class-12'
           ? /12|lakshya/i
           : cat.id === 'class-11'
           ? /11|arjuna/i
+          : cat.id === 'class-9'
+          ? /\b9\b|class 9|neev/i
+          : cat.id === 'upsc'
+          ? /upsc|ias|sankalp|prarambh/i
           : /10|udaan/i;
 
       let matchingBatches = batches.filter((b: any) => examRe.test(`${b.name || ''} ${b.exam || ''} ${b.class || ''}`));
@@ -1106,6 +1162,7 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
 
       for (const s of details?.subjects || []) {
         const sName = String(s.subject || 'Subject');
+        if (/notice|guidance|orientation/i.test(sName)) continue;
         if (subId !== 'all' && !sName.toLowerCase().includes(subId)) continue;
         if (q && !sName.toLowerCase().includes(q) && !String(details?.name || '').toLowerCase().includes(q)) continue;
 
@@ -1133,7 +1190,7 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
             poster,
             backdrop: poster,
             tag: 'CONCEPT SERIES',
-            year: '2025',
+            year: '2026',
           });
         }
 
@@ -1166,12 +1223,86 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
         poster: b.photo || cat.icon,
         backdrop: b.photo || cat.icon,
         tag,
-        year: b.start_date ? String(b.start_date).slice(0, 4) : '2025',
+        year: b.start_date ? String(b.start_date).slice(0, 4) : '2026',
       });
 
       const top10Series = matchingBatches.slice(0, 10).map((b: any, i: number) => toSeries(b, `#${i + 1} TRENDING`));
       const latestSeries = matchingBatches.slice(0, 12).map((b: any) => toSeries(b, 'LATEST'));
       const heroSlides = (conceptPlaylists.length > 0 ? conceptPlaylists : top10Series).slice(0, 5);
+
+      // Fetch up to 6 1-tap playable Quick Concept Shots from the first matching concept playlist (capped at 1800ms)
+      let quickShots: any[] = [];
+      const leadPlaylist = conceptPlaylists[0];
+      if (leadPlaylist?.subjectId && !q) {
+        quickShots = await Promise.race([
+          (async () => {
+            try {
+              const tRes = await callStudyParchamPw(
+                'pw_sub_topics',
+                {
+                  batchId: cat.programId,
+                  subjectId: leadPlaylist.subjectId,
+                  page: 1,
+                  tagType: 'UNITS',
+                  limit: 12,
+                },
+                'GET',
+                null,
+                1600
+              );
+              const tList: any[] = tRes.ok && Array.isArray(tRes.data) ? tRes.data : [];
+              const activeTopic = tList.find((t) => (t?.videos || 0) > 0) || tList[0];
+              if (!activeTopic?._id) return [];
+              const vRes = await callStudyParchamPw(
+                'pw_v2_list',
+                {
+                  batchId: cat.programId,
+                  subjectId: leadPlaylist.subjectId,
+                  tagId: String(activeTopic._id),
+                  contentType: 'videos',
+                  page: 1,
+                  limit: 6,
+                },
+                'GET',
+                null,
+                1600
+              );
+              const out: any[] = [];
+              for (const vid of vRes.ok && Array.isArray(vRes.data) ? vRes.data.slice(0, 6) : []) {
+                if (!vid?._id) continue;
+                out.push({
+                  id: String(vid._id),
+                  title: vid.topic || vid.videoDetails?.name || 'Concept Episode',
+                  duration: vid.videoDetails?.duration || '',
+                  thumb: vid.videoDetails?.image || leadPlaylist.poster || '',
+                  programId: cat.programId,
+                  batchId: cat.programId,
+                  subjectId: leadPlaylist.subjectId,
+                  topicId: String(activeTopic._id),
+                  topicName: `${leadPlaylist.subjectName} · ${activeTopic.name || 'Concept'}`,
+                  findKey: vid.videoDetails?.findKey,
+                  videoDetailsId: vid.videoDetails?._id || vid.videoDetails?.id,
+                  videoType: vid.urlType || 'new',
+                  rawVideoUrl: vid.url || vid.videoDetails?.videoUrl || vid.videoDetails?.embedCode || '',
+                });
+              }
+              if (out[0]) {
+                void resolveStudyParchamVideoStream({
+                  batchId: cat.programId,
+                  subjectId: leadPlaylist.subjectId,
+                  videoId: out[0].id,
+                  findKey: out[0].findKey,
+                  videoDetailsId: out[0].videoDetailsId,
+                }).catch(() => {});
+              }
+              return out;
+            } catch {
+              return [];
+            }
+          })(),
+          new Promise<any[]>((resolve) => setTimeout(() => resolve([]), 1800)),
+        ]);
+      }
 
       const quizCards = (cat.subcategories || [])
         .filter((sc) => sc.id !== 'all')
@@ -1185,7 +1316,7 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
           batchId: cat.programId,
         }));
 
-      return res.json({
+      const payload = {
         success: true,
         category: cat,
         subcategories: cat.subcategories,
@@ -1195,8 +1326,12 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
         teachers: teachers.slice(0, 14),
         latestSeries,
         conceptPlaylists,
+        quickShots,
         quizCards,
-      });
+      };
+      piServerHomeCache.set(cacheKey, { data: payload, savedAt: Date.now() });
+      res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=120, stale-while-revalidate=300');
+      return res.json(payload);
     } catch (err: any) {
       return res.status(500).json({ success: false, message: err?.message || 'Failed to load Pi OTT home' });
     }
@@ -1308,6 +1443,18 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
         }
       }
 
+      // Fire-and-forget pre-warm Episode 1 stream URL so clicking Play in Pi is instant
+      if (episodes[0] && String(episodes[0].videoType || '').toLowerCase() !== 'youtube') {
+        void resolveStudyParchamVideoStream({
+          batchId: programId,
+          subjectId: episodes[0].subjectId,
+          videoId: episodes[0].id,
+          findKey: episodes[0].findKey,
+          videoDetailsId: episodes[0].videoDetailsId,
+        }).catch(() => {});
+      }
+
+      res.setHeader('Cache-Control', 'public, max-age=45, s-maxage=90, stale-while-revalidate=180');
       return res.json({
         success: true,
         type: 'batch',
@@ -1438,6 +1585,7 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
         }
       }
 
+      res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=120, stale-while-revalidate=240');
       return res.json({
         success: true,
         teacher: { ...teacherMeta, seriesCount: series.length },

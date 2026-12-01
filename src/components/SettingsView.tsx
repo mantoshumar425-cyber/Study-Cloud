@@ -11,14 +11,26 @@ import {
   RotateCcw,
   ShieldCheck,
   LogOut,
+  Type,
+  Minus,
+  Plus as PlusIcon,
 } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
-import { ThemeId, AppControls } from '../types';
-import { getPwAccessToken, getPwUser, logoutPwUser } from '../services/batchService';
+import { ThemeId, FontStyleId, AppControls } from '../types';
+import {
+  FONT_STYLE_OPTIONS,
+  getPwAccessToken,
+  getPwUser,
+  logoutPwUser,
+} from '../services/batchService';
 import { PwLoginModal } from './PwLoginModal';
 
 interface SettingsViewProps {
   currentTheme: ThemeId;
+  fontScale: number;
+  onChangeFontScale: (scale: number) => void;
+  fontStyle: FontStyleId;
+  onChangeFontStyle: (style: FontStyleId) => void;
   onOpenThemes: () => void;
   onOpenAbout: () => void;
   onOpenAddBatch: () => void;
@@ -37,6 +49,10 @@ interface SettingsViewProps {
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   currentTheme,
+  fontScale,
+  onChangeFontScale,
+  fontStyle,
+  onChangeFontStyle,
   onOpenThemes,
   onOpenAbout,
   onOpenAddBatch,
@@ -207,6 +223,91 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </div>
 
+      {/* Font Style & Text Size Card */}
+      <div className="rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4 space-y-4 shadow-sm">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-500/10 text-[var(--primary-color)]">
+              <Type className="h-5 w-5" />
+            </div>
+            <div>
+              <h4 className="text-sm font-bold text-[var(--text-primary)]">
+                Text Size &amp; Font Style
+              </h4>
+              <p className="text-xs text-[var(--text-secondary)]">
+                Text Scale: <span className="font-mono font-bold text-[var(--primary-color)]">{fontScale}%</span> · Font:{' '}
+                <span className="font-semibold text-[var(--text-primary)]">
+                  {FONT_STYLE_OPTIONS.find((f) => f.id === fontStyle)?.name || 'Arial Rounded'}
+                </span>
+              </p>
+            </div>
+          </div>
+          {fontScale !== 100 && (
+            <button
+              type="button"
+              onClick={() => onChangeFontScale(100)}
+              className="rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-3 py-1.5 text-xs font-bold text-[var(--text-primary)] hover:border-[var(--primary-color)] transition"
+            >
+              Reset 100%
+            </button>
+          )}
+        </div>
+
+        {/* Text Size Controls */}
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onChangeFontScale(Math.max(85, fontScale - 5))}
+            disabled={fontScale <= 85}
+            className="flex h-9 w-11 shrink-0 items-center justify-center gap-0.5 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] text-xs font-extrabold text-[var(--text-primary)] disabled:opacity-40"
+          >
+            <span>A</span>
+            <Minus className="h-3 w-3" />
+          </button>
+          <input
+            type="range"
+            min={85}
+            max={130}
+            step={1}
+            value={fontScale}
+            onChange={(e) => onChangeFontScale(Number(e.target.value))}
+            aria-label="Text size scale"
+            className="flex-1 accent-[var(--primary-color)] cursor-pointer"
+          />
+          <button
+            type="button"
+            onClick={() => onChangeFontScale(Math.min(130, fontScale + 5))}
+            disabled={fontScale >= 130}
+            className="flex h-9 w-11 shrink-0 items-center justify-center gap-0.5 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] text-sm font-extrabold text-[var(--text-primary)] disabled:opacity-40"
+          >
+            <span>A</span>
+            <PlusIcon className="h-3 w-3" />
+          </button>
+        </div>
+
+        {/* Font Style Selector Grid */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+          {FONT_STYLE_OPTIONS.map((opt) => {
+            const active = fontStyle === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => onChangeFontStyle(opt.id)}
+                style={{ fontFamily: opt.stack }}
+                className={`rounded-xl border px-3 py-2 text-left text-xs transition ${
+                  active
+                    ? 'border-[var(--primary-color)] bg-[var(--primary-color)]/10 font-extrabold text-[var(--primary-color)]'
+                    : 'border-[var(--card-border)] bg-[var(--bg-secondary)] font-bold text-[var(--text-primary)] hover:border-[var(--primary-color)]/50'
+                }`}
+              >
+                {opt.name}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Theme Card */}
       <div className="rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4 shadow-sm">
         <div className="flex items-center justify-between">
@@ -215,7 +316,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <Palette className="h-5 w-5" />
             </div>
             <div>
-              <h4 className="font-['Sora'] text-sm font-bold text-[var(--text-primary)]">
+              <h4 className="text-sm font-bold text-[var(--text-primary)]">
                 Appearance & Theme
               </h4>
               <p className="text-xs text-[var(--text-secondary)]">

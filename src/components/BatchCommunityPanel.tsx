@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bell,
   Download,
+  ExternalLink,
   Eye,
   FileText,
   Loader2,
@@ -10,6 +11,8 @@ import {
   Send,
   ThumbsUp,
   Users,
+  X,
+  ZoomIn,
 } from 'lucide-react';
 import { BatchItem } from '../types';
 import {
@@ -17,8 +20,12 @@ import {
   fetchPwCommunityFeed,
   openPdfViewer,
   PwCommunityPost,
-  resolveAttachmentUrl,
 } from '../services/batchService';
+import {
+  extractNoticeAttachments,
+  NoticeAttachmentItem,
+  splitTextWithUrls,
+} from './batch/batchHelpers';
 
 interface BatchLoungePost {
   id: string;
@@ -53,6 +60,17 @@ export const BatchCommunityPanel: React.FC<BatchCommunityPanelProps> = ({
   const [postText, setPostText] = useState('');
   const [replyOpenId, setReplyOpenId] = useState<string | null>(null);
   const [replyText, setReplyText] = useState('');
+  const [noticeLightbox, setNoticeLightbox] = useState<{ url: string; name: string } | null>(null);
+  const [brokenNoticeImgs, setBrokenNoticeImgs] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (!noticeLightbox) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setNoticeLightbox(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [noticeLightbox]);
 
   useEffect(() => {
     try {
@@ -95,41 +113,49 @@ export const BatchCommunityPanel: React.FC<BatchCommunityPanelProps> = ({
       {
         id: string;
         type: string;
+        heading?: string;
         text: string;
         createdAt?: string;
-        attachmentUrl?: string;
-        attachmentName?: string;
+        attachments: NoticeAttachmentItem[];
       }
     >();
 
     for (const ann of announcements) {
       const text = String(ann?.announcement || ann?.title || '').trim();
-      if (!text) continue;
-      const attUrl = ann?.attachment ? resolveAttachmentUrl(ann.attachment) : '';
+      const attachments = extractNoticeAttachments(ann);
+      if (!text && attachments.length === 0) continue;
       const id = String(ann?._id || text.slice(0, 48));
+      const heading =
+        ann?.heading && ann.heading !== text
+          ? String(ann.heading).trim()
+          : ann?.title && ann.title !== text
+            ? String(ann.title).trim()
+            : undefined;
       map.set(id, {
         id,
         type: String(ann?.type || 'Batch Notice'),
-        text,
+        heading,
+        text: text || 'Notice Update',
         createdAt: ann?.createdAt,
-        attachmentUrl: attUrl || undefined,
-        attachmentName: ann?.attachment?.name || 'Notice Attachment.pdf',
+        attachments,
       });
     }
 
     for (const item of liveFeed) {
       const text = String(item.announcement || '').trim();
-      if (!text) continue;
+      const attachments = extractNoticeAttachments(item);
+      if (!text && attachments.length === 0) continue;
       const existing = map.get(item.id);
       if (!existing) {
         map.set(item.id, {
           id: item.id,
           type: item.type || 'Community Update',
-          text,
+          text: text || 'Notice Update',
           createdAt: item.createdAt,
-          attachmentUrl: item.attachmentUrl || undefined,
-          attachmentName: item.attachmentName || 'Attachment.pdf',
+          attachments,
         });
+      } else if (existing.attachments.length === 0 && attachments.length > 0) {
+        map.set(item.id, { ...existing, attachments });
       }
     }
 
@@ -250,53 +276,138 @@ export const BatchCommunityPanel: React.FC<BatchCommunityPanelProps> = ({
             </div>
           ) : (
             <div className="space-y-3">
-              {mergedNotices.map((notice, idx) => (
-                <div
-                  key={`${notice.id}-${idx}`}
-                  className="rounded-2xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-4 space-y-2.5"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="rounded-lg bg-amber-500/15 px-2.5 py-0.5 font-bold text-amber-400">
-                      {notice.type}
-                    </span>
-                    {notice.createdAt && (
-                      <span className="font-mono text-[var(--text-secondary)]">
-                        {new Date(notice.createdAt).toLocaleDateString()}
-                      </span>
+              {mergedNotices.map((notice, idx) => {
+                const imageAtts = notice.attachments.filter((a) => a.isImage);
+                const docAtts = notice.attachments.filter((a) => !a.isImage);
+                return (
+                  <div
+                    key={`${notice.id}-${idx}`}
+                    className="rounded-2xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-4 space-y-2.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-extrabold text-amber-400">{notice.type}</span>
+                      {notice.createdAt && (
+                        <span className="font-mono text-[var(--text-secondary)]">
+                          {new Date(notice.createdAt).toLocaleString('en-IN', {
+                            timeZone: 'Asia/Kolkata',
+                            day: '2-digit',
+                            month: 'short',
+                            year: 'numeric',
+                          })}
+                        </span>
+                      )}
+                    </div>
+                    {notice.heading && (
+                      <h4 className="font-['Sora'] text-sm font-extrabold text-[var(--text-primary)]">
+                        {notice.heading}
+                      </h4>
                     )}
-                  </div>
-                  <p className="text-xs sm:text-sm text-[var(--text-primary)] whitespace-pre-wrap leading-relaxed">
-                    {notice.text}
-                  </p>
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--card-border)] pt-2.5">
-                    {notice.attachmentUrl ? (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => openPdfViewer(notice.attachmentUrl!, notice.attachmentName)}
-                          className="flex items-center gap-1 rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] px-3 py-1.5 text-xs font-bold text-[var(--text-primary)] hover:border-[var(--primary-color)]"
-                        >
-                          <Eye className="h-3.5 w-3.5 text-indigo-400" />
-                          <span>View PDF</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => downloadPdfFile(notice.attachmentUrl!, notice.attachmentName)}
-                          className="flex items-center gap-1 rounded-xl bg-[var(--primary-color)] px-3 py-1.5 text-xs font-bold text-white hover:opacity-90"
-                        >
-                          <Download className="h-3.5 w-3.5" />
-                          <span>Download</span>
-                        </button>
+                    <p className="text-xs sm:text-sm text-[var(--text-primary)] whitespace-pre-wrap leading-relaxed break-words">
+                      {splitTextWithUrls(notice.text).map((part, pIdx) =>
+                        part.type === 'url' ? (
+                          <a
+                            key={pIdx}
+                            href={part.value}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-0.5 font-semibold text-[var(--primary-color)] underline underline-offset-2 hover:opacity-80"
+                          >
+                            {part.value}
+                            <ExternalLink className="inline h-3 w-3 shrink-0" />
+                          </a>
+                        ) : (
+                          <React.Fragment key={pIdx}>{part.value}</React.Fragment>
+                        )
+                      )}
+                    </p>
+
+                    {/* Notice Image Attachments */}
+                    {imageAtts.length > 0 && (
+                      <div
+                        className={`grid gap-2.5 pt-1 ${
+                          imageAtts.length > 1 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
+                        }`}
+                      >
+                        {imageAtts.map((imgAtt, aIdx) => {
+                          const imgKey = `${notice.id}-comm-img-${aIdx}`;
+                          if (brokenNoticeImgs[imgKey]) {
+                            return (
+                              <a
+                                key={imgKey}
+                                href={imgAtt.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="flex items-center justify-between gap-2 rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] px-3 py-2 text-xs font-bold text-[var(--primary-color)]"
+                              >
+                                <span className="truncate">{imgAtt.name}</span>
+                                <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                              </a>
+                            );
+                          }
+                          return (
+                            <button
+                              key={imgKey}
+                              type="button"
+                              onClick={() => setNoticeLightbox({ url: imgAtt.url, name: imgAtt.name })}
+                              className="group relative overflow-hidden rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] text-left transition hover:border-[var(--primary-color)]"
+                            >
+                              <img
+                                src={imgAtt.url}
+                                alt={imgAtt.name}
+                                loading="lazy"
+                                decoding="async"
+                                referrerPolicy="no-referrer"
+                                onError={() =>
+                                  setBrokenNoticeImgs((prev) => ({ ...prev, [imgKey]: true }))
+                                }
+                                className="max-h-80 w-full object-contain bg-black/5 dark:bg-black/25 transition-transform duration-300 group-hover:scale-[1.01]"
+                              />
+                              <span className="absolute bottom-2 right-2 flex items-center gap-1 rounded-lg bg-black/75 px-2 py-1 text-[11px] font-bold text-white backdrop-blur">
+                                <ZoomIn className="h-3 w-3" />
+                                <span>Zoom</span>
+                              </span>
+                            </button>
+                          );
+                        })}
                       </div>
-                    ) : (
-                      <span className="flex items-center gap-1 text-[11px] text-[var(--text-secondary)]">
-                        <FileText className="h-3.5 w-3.5" />
-                        Batch Community Update
-                      </span>
                     )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--card-border)] pt-2.5">
+                      {docAtts.length > 0 ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          {docAtts.map((docAtt, dIdx) => (
+                            <div key={dIdx} className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => openPdfViewer(docAtt.url, docAtt.name)}
+                                className="flex items-center gap-1 rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] px-3 py-1.5 text-xs font-bold text-[var(--text-primary)] hover:border-[var(--primary-color)]"
+                              >
+                                <Eye className="h-3.5 w-3.5 text-indigo-400" />
+                                <span>View PDF</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => downloadPdfFile(docAtt.url, docAtt.name)}
+                                className="flex items-center gap-1 rounded-xl bg-[var(--primary-color)] px-3 py-1.5 text-xs font-bold text-white hover:opacity-90"
+                              >
+                                <Download className="h-3.5 w-3.5" />
+                                <span>Download</span>
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="flex items-center gap-1 text-[11px] text-[var(--text-secondary)]">
+                          <FileText className="h-3.5 w-3.5" />
+                          {imageAtts.length > 0
+                            ? `${imageAtts.length} Image Attachment${imageAtts.length > 1 ? 's' : ''}`
+                            : 'Batch Community Update'}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -436,6 +547,49 @@ export const BatchCommunityPanel: React.FC<BatchCommunityPanelProps> = ({
               ))}
             </div>
           )}
+        </div>
+      )}
+      {/* Notice Image Lightbox */}
+      {noticeLightbox && (
+        <div
+          onClick={() => setNoticeLightbox(null)}
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/90 p-3 sm:p-6 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-white/15 bg-slate-950 shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3 text-white">
+              <span className="text-xs sm:text-sm font-bold truncate">{noticeLightbox.name}</span>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={noticeLightbox.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-white/20 transition"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  <span>Open</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setNoticeLightbox(null)}
+                  className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-white hover:bg-white/20 transition"
+                  aria-label="Close image preview"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-auto p-3 flex items-center justify-center">
+              <img
+                src={noticeLightbox.url}
+                alt={noticeLightbox.name}
+                referrerPolicy="no-referrer"
+                className="max-h-[80dvh] w-auto max-w-full rounded-lg object-contain"
+              />
+            </div>
+          </div>
         </div>
       )}
     </div>

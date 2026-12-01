@@ -106,3 +106,140 @@ export function getTeacherNamesLine(subj: BatchSubject): string {
     .filter(Boolean);
   return names.join(', ');
 }
+
+export function resolveScheduledTeacherVisual(
+  item: {
+    teacherImage?: string;
+    teacherImages?: string[];
+    teacherNames?: string[];
+    batchSubjectId?: string;
+    subjectSlug?: string;
+    subjectName?: string;
+    videoDetails?: { image?: string };
+  },
+  subjects: BatchSubject[]
+): { teacherName: string; teacherImage: string } {
+  const matchedSubj = subjects.find(
+    (s) =>
+      (item.batchSubjectId && s._id === item.batchSubjectId) ||
+      (item.subjectSlug && (s.slug === item.subjectSlug || s._id === item.subjectSlug)) ||
+      (item.subjectName && s.subject.toLowerCase() === item.subjectName.toLowerCase())
+  );
+
+  let subjTeacherName = '';
+  let subjTeacherImage = '';
+  if (matchedSubj?.teacherIds && matchedSubj.teacherIds.length > 0) {
+    const firstT = matchedSubj.teacherIds.find((t) => t?.imageId?.baseUrl && t?.imageId?.key) || matchedSubj.teacherIds[0];
+    if (firstT) {
+      subjTeacherName = `${firstT.firstName || ''} ${firstT.lastName || ''}`.trim();
+      if (firstT.imageId?.baseUrl && firstT.imageId?.key) {
+        const base = firstT.imageId.baseUrl;
+        const key = firstT.imageId.key.replace(/^\//, '');
+        subjTeacherImage = `${base.endsWith('/') ? base : `${base}/`}${key}`;
+      }
+    }
+  }
+
+  const teacherName =
+    (item.teacherNames && item.teacherNames.length > 0 ? item.teacherNames[0] : '') ||
+    subjTeacherName ||
+    '';
+  const teacherImage =
+    item.teacherImage ||
+    (item.teacherImages && item.teacherImages.length > 0 ? item.teacherImages[0] : '') ||
+    subjTeacherImage ||
+    item.videoDetails?.image ||
+    '';
+
+  return { teacherName, teacherImage };
+}
+
+export interface NoticeAttachmentItem {
+  _id?: string;
+  name: string;
+  url: string;
+  isImage: boolean;
+  isPdf: boolean;
+}
+
+export function isImageAttachment(url: string, name = ''): boolean {
+  const target = `${url} ${name}`;
+  return /\.(png|jpe?g|webp|gif|bmp|svg)(\?|#|\s|$)/i.test(target);
+}
+
+function normalizeUrlFast(raw?: string): string {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  return s.replace(/^https?:\/\/cors\.testfile\.eu\.org\//i, 'https://');
+}
+
+function resolveRawAttUrl(att: any): string {
+  if (!att || typeof att !== 'object') return '';
+  if (att.resolvedUrl) return normalizeUrlFast(att.resolvedUrl);
+  if (att.url) return normalizeUrlFast(att.url);
+  const base = normalizeUrlFast(att.baseUrl || '');
+  const key = String(att.key || '').trim();
+  if (!base || !key) return '';
+  return `${base.endsWith('/') ? base : `${base}/`}${key.replace(/^\//, '')}`;
+}
+
+export function extractNoticeAttachments(ann: any): NoticeAttachmentItem[] {
+  if (!ann || typeof ann !== 'object') return [];
+  const candidates: any[] = [];
+  if (Array.isArray(ann.resolvedAttachments)) candidates.push(...ann.resolvedAttachments);
+  if (ann.attachment && typeof ann.attachment === 'object') candidates.push(ann.attachment);
+  if (Array.isArray(ann.attachments)) candidates.push(...ann.attachments);
+  if (Array.isArray(ann.attachmentIds)) candidates.push(...ann.attachmentIds);
+  if (ann.image && typeof ann.image === 'object') candidates.push(ann.image);
+  if (ann.imageId && typeof ann.imageId === 'object') candidates.push(ann.imageId);
+  if (typeof ann.image === 'string' && ann.image.startsWith('http')) {
+    candidates.push({ url: ann.image, name: 'Notice Image' });
+  }
+  if (typeof ann.attachmentUrl === 'string' && ann.attachmentUrl.startsWith('http')) {
+    candidates.push({
+      url: ann.attachmentUrl,
+      name: ann.attachmentName || 'Notice Attachment',
+    });
+  }
+
+  const seen = new Set<string>();
+  const out: NoticeAttachmentItem[] = [];
+  for (const item of candidates) {
+    const url = resolveRawAttUrl(item);
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    const name = String(item?.name || 'Notice Attachment').trim() || 'Notice Attachment';
+    const isImage = Boolean(item?.isImage) || isImageAttachment(url, name);
+    const isPdf = !isImage && (Boolean(item?.isPdf) || /\.pdf(\?|#|$)/i.test(url) || /\.pdf$/i.test(name));
+    out.push({
+      _id: item?._id ? String(item._id) : undefined,
+      name,
+      url,
+      isImage,
+      isPdf: isPdf || !isImage,
+    });
+  }
+  return out;
+}
+
+export function splitTextWithUrls(
+  text: string
+): Array<{ type: 'text' | 'url'; value: string }> {
+  if (!text) return [];
+  const regex = /(https?:\/\/[^\s<>()]+)/gi;
+  const parts: Array<{ type: 'text' | 'url'; value: string }> = [];
+  let lastIdx = 0;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIdx) {
+      parts.push({ type: 'text', value: text.slice(lastIdx, match.index) });
+    }
+    parts.push({ type: 'url', value: match[0] });
+    lastIdx = regex.lastIndex;
+  }
+  if (lastIdx < text.length) {
+    parts.push({ type: 'text', value: text.slice(lastIdx) });
+  }
+  return parts;
+}
+

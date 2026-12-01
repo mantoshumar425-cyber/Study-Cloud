@@ -144,6 +144,8 @@ export interface WeeklyRoutineSlot {
   endTime?: string;
   sampleTopic?: string;
   teacherNames?: string[];
+  teacherImages?: string[];
+  teacherImage?: string;
 }
 
 export interface TodayScheduleResponse {
@@ -352,6 +354,14 @@ export type ThemeId =
   | 'lavender-mist'
   | 'cyberpunk-neon'
   | 'light';
+
+export type FontStyleId =
+  | 'arial-rounded'
+  | 'plus-jakarta'
+  | 'outfit'
+  | 'dm-sans'
+  | 'serif'
+  | 'mono';
 
 export type NavTab =
   | 'dashboard'
@@ -728,6 +738,7 @@ export interface PiHomeResponse {
   teachers: PiTeacherItem[];
   latestSeries: PiSeriesItem[];
   conceptPlaylists: PiSeriesItem[];
+  quickShots?: PiEpisodeItem[];
   quizCards: PiQuizCard[];
 }
 

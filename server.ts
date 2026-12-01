@@ -2,6 +2,7 @@ import express from 'express';
 import http from 'http';
 import crypto from 'crypto';
 import path from 'path';
+import { Readable } from 'stream';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { GoogleGenAI, Content, Part, ThinkingLevel, Type } from '@google/genai';
@@ -9,6 +10,7 @@ import {
   callStudyParchamPw,
   getStudyParchamBatchDetails,
   resolveStudyParchamSubjectId,
+  resolveStudyParchamSubjectIdSync,
   cacheBatchDetailsForStudyParcham,
   resolveStudyParchamVideoStream,
   applyCachedStudyParchamSig,
@@ -79,6 +81,12 @@ function getRequestUserToken(req: express.Request): string {
   }
 
   return String(process.env.PW_ACCESS_TOKEN || '').trim();
+}
+
+function hasClientAuthToken(req: express.Request): boolean {
+  if (String(req.headers['x-pw-token'] || '').trim()) return true;
+  const cookieHeader = String(req.headers.cookie || '');
+  return /(?:^|;\s*)pw_token=[^;\s]+/.test(cookieHeader);
 }
 
 async function getBearerToken(forceRefresh = false): Promise<string> {
@@ -325,6 +333,51 @@ function normalizeAttachment(att: any) {
   };
 }
 
+function normalizeAnnouncementItem(ann: any) {
+  if (!ann || typeof ann !== 'object') return ann;
+  const rawList: any[] = [];
+  if (ann.attachment && typeof ann.attachment === 'object') rawList.push(ann.attachment);
+  if (Array.isArray(ann.attachments)) rawList.push(...ann.attachments);
+  if (Array.isArray(ann.attachmentIds)) rawList.push(...ann.attachmentIds);
+  if (ann.image && typeof ann.image === 'object') rawList.push(ann.image);
+  if (ann.imageId && typeof ann.imageId === 'object') rawList.push(ann.imageId);
+  if (typeof ann.image === 'string' && ann.image.startsWith('http')) {
+    rawList.push({ url: ann.image, name: 'Notice Image' });
+  }
+
+  const seenUrls = new Set<string>();
+  const resolvedAttachments: Array<{
+    _id?: string;
+    name: string;
+    url: string;
+    isImage: boolean;
+    isPdf: boolean;
+  }> = [];
+
+  for (const rawAtt of rawList) {
+    const norm = normalizeAttachment(rawAtt);
+    const url = String(norm?.resolvedUrl || '').trim();
+    if (!url || seenUrls.has(url)) continue;
+    seenUrls.add(url);
+    const name = String(norm?.name || 'Attachment').trim();
+    const probe = `${url} ${name}`.toLowerCase();
+    const isPdf = /\.pdf(\?|$|\s)/i.test(probe);
+    const isImage = !isPdf && /\.(png|jpe?g|webp|gif|bmp|svg)(\?|$|\s)/i.test(probe);
+    resolvedAttachments.push({
+      _id: norm._id ? String(norm._id) : undefined,
+      name,
+      url,
+      isImage,
+      isPdf,
+    });
+  }
+
+  return {
+    ...ann,
+    resolvedAttachments,
+  };
+}
+
 function normalizeNoteItems(items: any[]): any[] {
   if (!Array.isArray(items)) return [];
   return items.map((item) => ({
@@ -380,31 +433,66 @@ function mergeScheduleById(primary: any[], secondary: any[]): any[] {
   });
 }
 
+function buildTeacherImageUrl(t: any): string {
+  if (!t || typeof t !== 'object') return '';
+  if (t.imageId?.baseUrl && t.imageId?.key) {
+    const base = String(t.imageId.baseUrl);
+    const key = String(t.imageId.key).replace(/^\//, '');
+    return `${base.endsWith('/') ? base : `${base}/`}${key}`;
+  }
+  if (typeof t.image === 'string' && t.image) return t.image;
+  return '';
+}
+
 function buildTeacherAndSubjectMaps(details: any) {
   const teacherMap = new Map<string, string>();
-  const subjectById = new Map<string, { name: string; slug: string }>();
+  const teacherImageMap = new Map<string, string>();
+  const subjectById = new Map<
+    string,
+    { name: string; slug: string; teacherNames: string[]; teacherImages: string[] }
+  >();
+
+  const subjectBySlugOrName = new Map<
+    string,
+    { name: string; slug: string; teacherNames: string[]; teacherImages: string[] }
+  >();
 
   const subjects = Array.isArray(details?.subjects) ? details.subjects : [];
   for (const subj of subjects) {
-    if (subj?._id) {
-      subjectById.set(String(subj._id), {
-        name: subj.subject || subj.name || 'Subject',
-        slug: subj.slug || String(subj._id),
-      });
-    }
     const tList = Array.isArray(subj?.teacherIds) ? subj.teacherIds : [];
+    const subjTeacherNames: string[] = [];
+    const subjTeacherImages: string[] = [];
     for (const t of tList) {
+      const fullName = [t?.firstName, t?.lastName].filter(Boolean).join(' ').trim() || t?.name || '';
+      const imgUrl = buildTeacherImageUrl(t);
       if (t?._id) {
-        const fullName = [t.firstName, t.lastName].filter(Boolean).join(' ').trim();
         if (fullName) teacherMap.set(String(t._id), fullName);
+        if (imgUrl) teacherImageMap.set(String(t._id), imgUrl);
       }
+      if (fullName) subjTeacherNames.push(fullName);
+      if (imgUrl) subjTeacherImages.push(imgUrl);
+    }
+    const meta = {
+      name: subj.subject || subj.name || 'Subject',
+      slug: subj.slug || String(subj?._id || ''),
+      teacherNames: subjTeacherNames,
+      teacherImages: subjTeacherImages,
+    };
+    if (subj?._id) {
+      subjectById.set(String(subj._id), meta);
+    }
+    if (meta.slug) {
+      subjectBySlugOrName.set(String(meta.slug).toLowerCase(), meta);
+    }
+    if (meta.name) {
+      subjectBySlugOrName.set(String(meta.name).toLowerCase(), meta);
     }
   }
-  return { teacherMap, subjectById };
+  return { teacherMap, teacherImageMap, subjectById, subjectBySlugOrName };
 }
 
 function enrichScheduleItems(items: any[], details: any): any[] {
-  const { teacherMap, subjectById } = buildTeacherAndSubjectMaps(details);
+  const { teacherMap, teacherImageMap, subjectById, subjectBySlugOrName } = buildTeacherAndSubjectMaps(details);
   const now = Date.now();
 
   return items.map((rawItem) => {
@@ -413,26 +501,57 @@ function enrichScheduleItems(items: any[], details: any): any[] {
       rawItem?.bulkScheduleDetails ||
       rawItem?.scheduleDetails ||
       rawItem?.notesDetails ||
+      rawItem?.dppQuizDetails ||
+      rawItem?.dppDetails ||
+      rawItem?.quizDetails ||
+      rawItem?.assignmentDetails ||
+      (rawItem?.data && typeof rawItem.data === 'object' && !Array.isArray(rawItem.data)
+        ? rawItem.data
+        : null) ||
       (rawItem?.videoDetails && (rawItem.videoDetails.startTime || rawItem.videoDetails.date || rawItem.videoDetails.topic)
         ? rawItem.videoDetails
         : null);
-    const item = wrapper ? { ...rawItem, ...wrapper, _id: rawItem._id || wrapper._id, type: rawItem.type || wrapper.type } : rawItem;
+    const item = wrapper
+      ? {
+          ...rawItem,
+          ...wrapper,
+          _id: rawItem._id || wrapper._id,
+          type: rawItem.type || wrapper.type,
+        }
+      : rawItem;
 
     const subjMeta =
       (item?.batchSubjectId && subjectById.get(String(item.batchSubjectId))) ||
       (item?.subjectId?._id && subjectById.get(String(item.subjectId._id))) ||
+      (item?.subjectId?.slug && subjectBySlugOrName.get(String(item.subjectId.slug).toLowerCase())) ||
+      (item?.subjectId?.name && subjectBySlugOrName.get(String(item.subjectId.name).toLowerCase())) ||
       null;
     const subjectName = item?.subjectId?.name || subjMeta?.name || 'General';
     const subjectSlug = item?.subjectId?.slug || subjMeta?.slug || String(item?.batchSubjectId || '');
 
-    const rawTeachers = Array.isArray(item?.teachers) ? item.teachers : [];
-    const teacherNames = rawTeachers
+    const rawTeachers = Array.isArray(item?.teachers)
+      ? item.teachers
+      : Array.isArray(item?.teacherIds)
+      ? item.teacherIds
+      : [];
+    const parsedTeacherNames = rawTeachers
       .map((t: any) => {
         if (typeof t === 'string') return teacherMap.get(t) || '';
-        const name = [t?.firstName, t?.lastName].filter(Boolean).join(' ').trim() || t?.name || '';
-        return name;
+        return [t?.firstName, t?.lastName].filter(Boolean).join(' ').trim() || t?.name || '';
       })
       .filter(Boolean);
+    const parsedTeacherImages = rawTeachers
+      .map((t: any) => {
+        if (typeof t === 'string') return teacherImageMap.get(t) || '';
+        return buildTeacherImageUrl(t) || (t?._id ? teacherImageMap.get(String(t._id)) || '' : '');
+      })
+      .filter(Boolean);
+
+    const teacherNames =
+      parsedTeacherNames.length > 0 ? parsedTeacherNames : subjMeta?.teacherNames || [];
+    const teacherImages =
+      parsedTeacherImages.length > 0 ? parsedTeacherImages : subjMeta?.teacherImages || [];
+    const teacherImage = teacherImages[0] || item?.videoDetails?.image || '';
 
     const startTs = Date.parse(item?.startTime || item?.date || '') || 0;
     const endTs = Date.parse(item?.endTime || '') || (startTs ? startTs + 2 * 60 * 60 * 1000 : 0);
@@ -476,6 +595,8 @@ function enrichScheduleItems(items: any[], details: any): any[] {
       topicName: firstTag?.name || '',
       topicId: firstTag?._id || '',
       teacherNames,
+      teacherImages,
+      teacherImage,
       liveStatus,
       homeworkIds: homeworkList,
     };
@@ -487,14 +608,33 @@ function enrichScheduleItems(items: any[], details: any): any[] {
 }
 
 function enrichRoutineItems(items: any[], details: any): any[] {
-  const { teacherMap } = buildTeacherAndSubjectMaps(details);
+  const { teacherMap, teacherImageMap, subjectById } = buildTeacherAndSubjectMaps(details);
   return items
-    .map((r) => ({
-      ...r,
-      teacherNames: (Array.isArray(r.teachers) ? r.teachers : [])
-        .map((t: any) => (typeof t === 'string' ? teacherMap.get(t) || '' : t?.name || ''))
-        .filter(Boolean),
-    }))
+    .map((r) => {
+      const subjMeta = r?.batchSubjectId ? subjectById.get(String(r.batchSubjectId)) : null;
+      const rawTeachers = Array.isArray(r.teachers) ? r.teachers : [];
+      const names = rawTeachers
+        .map((t: any) =>
+          typeof t === 'string'
+            ? teacherMap.get(t) || ''
+            : [t?.firstName, t?.lastName].filter(Boolean).join(' ').trim() || t?.name || ''
+        )
+        .filter(Boolean);
+      const imgs = rawTeachers
+        .map((t: any) =>
+          typeof t === 'string'
+            ? teacherImageMap.get(t) || ''
+            : buildTeacherImageUrl(t) || (t?._id ? teacherImageMap.get(String(t._id)) || '' : '')
+        )
+        .filter(Boolean);
+      const teacherImages = imgs.length > 0 ? imgs : subjMeta?.teacherImages || [];
+      return {
+        ...r,
+        teacherNames: names.length > 0 ? names : subjMeta?.teacherNames || [],
+        teacherImages,
+        teacherImage: teacherImages[0] || '',
+      };
+    })
     .sort((a, b) => a.weekday - b.weekday);
 }
 
@@ -757,9 +897,13 @@ export function createApiApp(): express.Express {
   app.get('/api/batches', async (_req, res) => {
     try {
       const catalog = await ensureBatchesCatalog();
+      res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
       return res.json(catalog.rawPayload);
     } catch (err: any) {
-      if (cachedBatchesPayload) return res.json(cachedBatchesPayload);
+      if (cachedBatchesPayload) {
+        res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=120');
+        return res.json(cachedBatchesPayload);
+      }
       return res.status(500).json({ success: false, message: err?.message || 'Batches load error' });
     }
   });
@@ -944,6 +1088,14 @@ export function createApiApp(): express.Express {
         });
       }
 
+      const normalizedAnnouncements = dedupeById(
+        announcements,
+        (a: any) => (a?._id ? String(a._id) : null)
+      ).map(normalizeAnnouncementItem);
+
+      if (!hasClientAuthToken(req)) {
+        res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=60, stale-while-revalidate=180');
+      }
       return res.json({
         success: true,
         batch: details,
@@ -951,7 +1103,7 @@ export function createApiApp(): express.Express {
         mahapackBatches: dedupeById(mahapackBatches, (mb: any) =>
           mb?._id || mb?.batchId ? String(mb._id || mb.batchId) : null
         ),
-        announcements: dedupeById(announcements, (a: any) => (a?._id ? String(a._id) : null)),
+        announcements: normalizedAnnouncements,
       });
     } catch (err: any) {
       return res.status(500).json({ success: false, message: err?.message || 'Failed to fetch batch details' });
@@ -989,6 +1141,7 @@ export function createApiApp(): express.Express {
       if (!userToken) {
         const sp = await fetchViaStudyParcham();
         if (sp) {
+          res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=120, stale-while-revalidate=300');
           return res.json({
             success: true,
             topics: dedupeById(sp.topics, (t: any) => (t?._id ? String(t._id) : null)),
@@ -1049,6 +1202,9 @@ export function createApiApp(): express.Express {
       }
 
       const rawTopicList = Array.isArray(result.data?.data) ? result.data.data : [];
+      if (!hasClientAuthToken(req)) {
+        res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=120, stale-while-revalidate=300');
+      }
       return res.json({
         success: true,
         topics: dedupeById(rawTopicList, (t: any) => (t?._id ? String(t._id) : null)),
@@ -1110,10 +1266,35 @@ export function createApiApp(): express.Express {
     };
 
     try {
+      const warmTopVideo = (list: any[]) => {
+        if (
+          pageNum === 1 &&
+          (contentType === 'videos' || contentType === 'DppVideos') &&
+          Array.isArray(list) &&
+          list.length > 0
+        ) {
+          const firstVid = list.find((v) => String(v?.urlType || '').toLowerCase() !== 'youtube');
+          if (firstVid?._id) {
+            void resolveStudyParchamVideoStream({
+              batchId,
+              subjectId,
+              videoId: String(firstVid._id),
+              findKey: firstVid.videoDetails?.findKey ? String(firstVid.videoDetails.findKey) : undefined,
+              videoDetailsId:
+                firstVid.videoDetails?.id || firstVid.videoDetails?._id
+                  ? String(firstVid.videoDetails.id || firstVid.videoDetails._id)
+                  : undefined,
+            }).catch(() => {});
+          }
+        }
+      };
+
       // Without a user token, StudyParcham fetches real batch contents without CF blocks or 403/500
       if (!userToken) {
         const sp = await fetchContentsViaStudyParcham();
         if (sp) {
+          warmTopVideo(sp.items);
+          res.setHeader('Cache-Control', 'public, max-age=45, s-maxage=90, stale-while-revalidate=240');
           return res.json({ success: true, items: sp.items, paginate: sp.paginate });
         }
       }
@@ -1148,6 +1329,7 @@ export function createApiApp(): express.Express {
         } else {
           const spFallback = await fetchContentsViaStudyParcham();
           if (spFallback) {
+            warmTopVideo(spFallback.items);
             return res.json({ success: true, items: spFallback.items, paginate: spFallback.paginate });
           }
           if (primaryRes.needsPwLogin) {
@@ -1188,7 +1370,10 @@ export function createApiApp(): express.Express {
         (it: any) => (it?._id ? String(it._id) : null)
       );
       const items = isNotesType ? normalizeNoteItems(rawItems) : rawItems;
-
+      warmTopVideo(items);
+      if (!hasClientAuthToken(req)) {
+        res.setHeader('Cache-Control', 'public, max-age=45, s-maxage=90, stale-while-revalidate=240');
+      }
       return res.json({
         success: true,
         items,
@@ -1248,6 +1433,9 @@ export function createApiApp(): express.Express {
         classes: enriched,
       };
       scheduleCache.set(cacheKey, { data: payload, savedAt: Date.now() });
+      if (!hasClientAuthToken(req)) {
+        res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=45, stale-while-revalidate=120');
+      }
       return res.json(payload);
     } catch (err: any) {
       return res.status(500).json({ success: false, message: err?.message || 'Failed to fetch today schedule' });
@@ -1335,6 +1523,9 @@ export function createApiApp(): express.Express {
           weeklyRoutine: [],
         };
         scheduleCache.set(cacheKey, { data: payload, savedAt: Date.now() });
+        if (!hasClientAuthToken(req)) {
+          res.setHeader('Cache-Control', 'public, max-age=45, s-maxage=90, stale-while-revalidate=240');
+        }
         return res.json(payload);
       }
 
@@ -1443,13 +1634,21 @@ export function createApiApp(): express.Express {
         weeklyRoutine: enrichedRoutine,
       };
       scheduleCache.set(cacheKey, { data: payload, savedAt: Date.now() });
+      if (!hasClientAuthToken(req)) {
+        res.setHeader('Cache-Control', 'public, max-age=45, s-maxage=90, stale-while-revalidate=240');
+      }
       return res.json(payload);
     } catch (err: any) {
       return res.status(500).json({ success: false, message: err?.message || 'Failed to fetch weekly schedule' });
     }
   });
 
-  // 5. Resolve real video stream (direct PenPencil video-url-details + play.php fallback + attachments)
+  // Server-side /api/stream short-lived cache + in-flight deduplication (CloudFront sig lasts ~120s)
+  const streamResponseCache = new Map<string, { payload: any; savedAt: number }>();
+  const streamResponseInFlight = new Map<string, Promise<{ status: number; payload: any }>>();
+  const SERVER_STREAM_CACHE_TTL_MS = 90 * 1000;
+
+  // 5. Resolve real video stream (parallelized PenPencil + StudyParcham + fast attachments + dedup cache)
   app.get('/api/stream', async (req, res) => {
     const batchId = String(req.query.batch_id || '');
     const programId = String(req.query.program_id || req.query.programId || '');
@@ -1479,420 +1678,574 @@ export function createApiApp(): express.Express {
         });
       }
 
-      const candidateIds = Array.from(
-        new Set([videoId, findKey, videoDetailsId].filter((id) => Boolean(id && id.trim())))
-      );
+      const tokenHash = userToken
+        ? crypto.createHash('sha1').update(userToken).digest('hex').slice(0, 8)
+        : 'pub';
+      const streamCacheKey = `${tokenHash}:${batchId}:${programId}:${subjectId}:${videoId}:${findKey}:${videoDetailsId}:${playType}`;
 
-      let token = userToken;
-      let resolvedUrl = '';
-      let keyIdB64 = '';
-      let keyValB64 = '';
-      let drmType = '';
-      let attachmentsRaw = '';
-      const spAttachments: any[] = [];
+      const isClientAuthed = hasClientAuthToken(req);
+      const streamCacheControl = isClientAuthed
+        ? 'private, max-age=45'
+        : 'public, max-age=45, s-maxage=45, stale-while-revalidate=30';
 
-      // Check StudyParcham pw_sch_dtl first if we have batch/subject/videoId (can supply direct URL, findKey & attachments)
-      const effectiveParentBatch = batchId || programId;
-      if (effectiveParentBatch && videoId) {
-        try {
-          const resolvedSubj = subjectId
-            ? await resolveStudyParchamSubjectId(effectiveParentBatch, subjectId)
-            : '';
-          const schRes = await callStudyParchamPw('pw_sch_dtl', {
-            batchId: effectiveParentBatch,
-            subjectId: resolvedSubj,
-            scheduleId: videoId,
-          });
-          if (schRes.ok && schRes.data) {
-            const d = schRes.data;
-            const extraFindKey = d?.videoDetails?.findKey || '';
-            const extraVdId = d?.videoDetails?._id || d?.videoDetails?.id || '';
-            if (extraFindKey && !candidateIds.includes(extraFindKey)) candidateIds.push(extraFindKey);
-            if (extraVdId && !candidateIds.includes(extraVdId)) candidateIds.push(extraVdId);
+      const cachedResp = streamResponseCache.get(streamCacheKey);
+      if (cachedResp && Date.now() - cachedResp.savedAt < SERVER_STREAM_CACHE_TTL_MS) {
+        res.setHeader('X-Stream-Cache', 'HIT');
+        res.setHeader('Cache-Control', streamCacheControl);
+        return res.json(cachedResp.payload);
+      }
 
-            const schUrl = d?.url || d?.videoDetails?.videoUrl || d?.videoDetails?.embedCode || '';
-            const ytFromSch = extractYoutubeEmbed(schUrl);
-            if (ytFromSch) {
-              return res.json({
+      const existingFlight = streamResponseInFlight.get(streamCacheKey);
+      if (existingFlight) {
+        const result = await existingFlight;
+        if (result.status === 200) {
+          res.setHeader('Cache-Control', streamCacheControl);
+        }
+        return res.status(result.status).json(result.payload);
+      }
+
+      const resolvePromise = (async (): Promise<{ status: number; payload: any }> => {
+        const candidateIds = Array.from(
+          new Set([videoId, findKey, videoDetailsId].filter((id) => Boolean(id && id.trim())))
+        );
+
+        let token = userToken;
+        let resolvedUrl = '';
+        let keyIdB64 = '';
+        let keyValB64 = '';
+        let drmType = '';
+        let attachmentsRaw = '';
+        const spAttachments: any[] = [];
+        const effectiveParentBatch = batchId || programId;
+
+        // Kick off StudyParcham pw_sch_dtl in background (short 3.5s cap — NEVER blocks playable video URL!)
+        const schDtlPromise =
+          effectiveParentBatch && videoId
+            ? (async () => {
+                try {
+                  const syncSubj = subjectId
+                    ? resolveStudyParchamSubjectIdSync(effectiveParentBatch, subjectId)
+                    : '';
+                  const resolvedSubj =
+                    syncSubj && /^[a-f0-9]{24}$/i.test(syncSubj)
+                      ? syncSubj
+                      : subjectId
+                      ? await Promise.race([
+                          resolveStudyParchamSubjectId(effectiveParentBatch, subjectId).catch(
+                            () => subjectId
+                          ),
+                          new Promise<string>((r) => setTimeout(() => r(subjectId), 1200)),
+                        ])
+                      : '';
+                  const schRes = await callStudyParchamPw(
+                    'pw_sch_dtl',
+                    {
+                      batchId: effectiveParentBatch,
+                      subjectId: resolvedSubj,
+                      scheduleId: videoId,
+                    },
+                    'GET',
+                    null,
+                    3500
+                  );
+                  return schRes.ok && schRes.data ? schRes.data : null;
+                } catch {
+                  return null;
+                }
+              })()
+            : Promise.resolve(null);
+
+        // Kick off primary StudyParcham /api/video/ resolution IMMEDIATELY in parallel
+        const spTargets = Array.from(new Set([effectiveParentBatch, programId].filter(Boolean)));
+        const spParallelPromise =
+          spTargets.length > 0 && candidateIds.length > 0
+            ? Promise.any(
+                spTargets.map((targetBatch) =>
+                  resolveStudyParchamVideoStream({
+                    batchId: targetBatch,
+                    subjectId,
+                    videoId: candidateIds[0] || videoId,
+                    findKey: candidateIds[1] || findKey,
+                    videoDetailsId: candidateIds[2] || videoDetailsId,
+                    extraIds: candidateIds,
+                  }).then((r) => {
+                    if (r.ok && r.url) return r;
+                    throw new Error('No SP stream');
+                  })
+                )
+              ).catch(() => null)
+            : Promise.resolve(null);
+
+        type StreamCandidateResult = {
+          url: string;
+          drmType: string;
+          keyIdB64: string;
+          keyValB64: string;
+        };
+
+        // Fast parallelized helper for official PenPencil /v1/videos/video-url-details
+        const tryPenPencilVideoDetails = async (activeToken: string): Promise<StreamCandidateResult | null> => {
+          if (!activeToken || candidateIds.length === 0) return null;
+          const reqTypes = programId ? ['KHAZANA', 'PROGRAMS', 'BATCHES'] : ['BATCHES'];
+          const parentIds = Array.from(
+            new Set([batchId, programId, UNLOCK_CONTENTS_BATCH_ID].filter(Boolean))
+          );
+          const tryOne = async (
+            rType: string,
+            container: string,
+            parentBatch: string,
+            cid: string
+          ): Promise<StreamCandidateResult> => {
+            const qs = new URLSearchParams({
+              type: rType,
+              videoContainerType: container,
+              reqType: 'query',
+              childId: cid,
+              parentId: parentBatch,
+            });
+            const r = await Promise.race([
+              fetchPenPencilWithToken(
+                PENPENCIL_API_BASE,
+                `/v1/videos/video-url-details?${qs.toString()}`,
+                activeToken
+              ),
+              new Promise<any>((resolve) => setTimeout(() => resolve({ ok: false }), 4500)),
+            ]);
+            const urlPart = r.data?.data?.url || '';
+            const signedPart = r.data?.data?.signedUrl || '';
+            if (r.ok && urlPart) {
+              const drm = r.data?.data?.drmDetails || {};
+              return {
+                url: `${urlPart}${signedPart}`,
+                drmType: String(r.data?.data?.drmType || drm?.type || ''),
+                keyIdB64: String(r.data?.data?.keyId || drm?.kid || drm?.keyId || ''),
+                keyValB64: String(r.data?.data?.key || drm?.key || drm?.keyValue || ''),
+              };
+            }
+            throw new Error('miss');
+          };
+
+          const primaryParent = parentIds[0];
+          try {
+            return await Promise.any(
+              candidateIds.map((cid) => tryOne(reqTypes[0], 'HLS', primaryParent, cid))
+            );
+          } catch {
+            // Try fallback combinations in a single bounded parallel wave
+          }
+
+          const tasks: Array<Promise<StreamCandidateResult>> = [];
+          for (const rType of reqTypes) {
+            for (const container of ['HLS', 'DASH']) {
+              for (const parentBatch of parentIds) {
+                for (const cid of candidateIds) {
+                  if (rType === reqTypes[0] && container === 'HLS' && parentBatch === primaryParent) {
+                    continue;
+                  }
+                  tasks.push(tryOne(rType, container, parentBatch, cid));
+                }
+              }
+            }
+          }
+          if (tasks.length === 0) return null;
+          try {
+            return await Promise.any(tasks.slice(0, 8));
+          } catch {
+            return null;
+          }
+        };
+
+        // 5.0 Race official PenPencil token (if signed in) + StudyParcham /api/video/ without blocking on pw_sch_dtl!
+        if (userToken) {
+          const raceWinner = await Promise.any([
+            tryPenPencilVideoDetails(userToken).then((r) => {
+              if (r?.url) return r;
+              throw new Error('PW miss');
+            }),
+            spParallelPromise.then((r) => {
+              if (r?.ok && r.url) {
+                return {
+                  url: r.url,
+                  drmType: r.drmType || '',
+                  keyIdB64: r.keyIdB64 || '',
+                  keyValB64: r.keyValB64 || '',
+                };
+              }
+              throw new Error('SP miss');
+            }),
+          ]).catch(() => null);
+
+          if (raceWinner?.url) {
+            resolvedUrl = raceWinner.url;
+            drmType = raceWinner.drmType || drmType;
+            keyIdB64 = raceWinner.keyIdB64 || keyIdB64;
+            keyValB64 = raceWinner.keyValB64 || keyValB64;
+          }
+        } else {
+          const spRes = await spParallelPromise;
+          if (spRes && spRes.ok && spRes.url) {
+            resolvedUrl = spRes.url;
+            drmType = spRes.drmType || drmType;
+            keyIdB64 = spRes.keyIdB64 || keyIdB64;
+            keyValB64 = spRes.keyValB64 || keyValB64;
+          }
+        }
+
+        // If we already have resolvedUrl, give schDtlPromise only a 300ms grace window for attachments;
+        // otherwise await up to 2400ms for extra IDs / direct URL.
+        const schData: any = await Promise.race([
+          schDtlPromise,
+          new Promise<null>((r) => setTimeout(() => r(null), resolvedUrl ? 300 : 2400)),
+        ]);
+
+        // Extract any extra IDs, direct signed URL, YouTube URL, and attachments from pw_sch_dtl
+        const extraIdsFromSch: string[] = [];
+        if (schData) {
+          const extraFindKey = schData?.videoDetails?.findKey || '';
+          const extraVdId = schData?.videoDetails?._id || schData?.videoDetails?.id || '';
+          if (extraFindKey && !candidateIds.includes(extraFindKey)) {
+            candidateIds.push(extraFindKey);
+            extraIdsFromSch.push(extraFindKey);
+          }
+          if (extraVdId && !candidateIds.includes(extraVdId)) {
+            candidateIds.push(extraVdId);
+            extraIdsFromSch.push(extraVdId);
+          }
+          for (const hw of schData?.homeworkIds || []) {
+            for (const att of hw?.attachmentIds || []) {
+              spAttachments.push(att);
+            }
+          }
+
+          const schUrl =
+            schData?.url || schData?.videoDetails?.videoUrl || schData?.videoDetails?.embedCode || '';
+          const ytFromSch = extractYoutubeEmbed(schUrl);
+          if (ytFromSch) {
+            return {
+              status: 200,
+              payload: {
                 success: true,
                 isYoutube: true,
                 youtubeEmbedUrl: ytFromSch,
                 rawUrl: schUrl,
-                attachments: (d?.homeworkIds || []).flatMap((hw: any) => hw?.attachmentIds || []).map(normalizeAttachment),
-              });
-            }
-            if (schUrl && /\.(m3u8|mpd|mp4)(\?|$)/i.test(schUrl) && /Signature=|Policy=|Expires=/i.test(schUrl)) {
-              resolvedUrl = schUrl;
-            }
-            for (const hw of d?.homeworkIds || []) {
-              for (const att of hw?.attachmentIds || []) {
-                spAttachments.push(att);
-              }
-            }
+                attachments: spAttachments.map(normalizeAttachment),
+              },
+            };
           }
-        } catch {
-          // non-fatal
-        }
-      }
-
-      // Helper for direct official PenPencil /v1/videos/video-url-details
-      const tryPenPencilVideoDetails = async (activeToken: string) => {
-        if (!activeToken) return '';
-        const reqTypes = programId ? ['KHAZANA', 'PROGRAMS', 'BATCHES'] : ['BATCHES'];
-        const parentIds = Array.from(new Set([batchId, programId, UNLOCK_CONTENTS_BATCH_ID].filter(Boolean)));
-        for (const rType of reqTypes) {
-          for (const container of ['HLS', 'DASH']) {
-            for (const parentBatch of parentIds) {
-              for (const cid of candidateIds) {
-                const qs = new URLSearchParams({
-                  type: rType,
-                  videoContainerType: container,
-                  reqType: 'query',
-                  childId: cid,
-                  parentId: parentBatch,
-                });
-                const r = await fetchPenPencilWithToken(
-                  PENPENCIL_API_BASE,
-                  `/v1/videos/video-url-details?${qs.toString()}`,
-                  activeToken
-                );
-                const urlPart = r.data?.data?.url || '';
-                const signedPart = r.data?.data?.signedUrl || '';
-                if (r.ok && urlPart) {
-                  const drm = r.data?.data?.drmDetails || {};
-                  if (r.data?.data?.drmType || drm?.type) drmType = String(r.data?.data?.drmType || drm?.type || '');
-                  if (r.data?.data?.keyId || drm?.kid || drm?.keyId) keyIdB64 = String(r.data?.data?.keyId || drm?.kid || drm?.keyId || '');
-                  if (r.data?.data?.key || drm?.key || drm?.keyValue) keyValB64 = String(r.data?.data?.key || drm?.key || drm?.keyValue || '');
-                  return `${urlPart}${signedPart}`;
-                }
-              }
-            }
+          if (
+            !resolvedUrl &&
+            schUrl &&
+            /\.(m3u8|mpd|mp4)(\?|$)/i.test(schUrl) &&
+            /Signature=|Policy=|Expires=/i.test(schUrl)
+          ) {
+            resolvedUrl = schUrl;
           }
         }
-        return '';
-      };
 
-      // 5.0 If user is signed in with their own official PW token, try official PenPencil API first
-      if (!resolvedUrl && userToken) {
-        resolvedUrl = await tryPenPencilVideoDetails(userToken);
-      }
-
-      // 5a. Resolve signed stream directly via StudyParcham /api/video/ (no user login required)
-      if (!resolvedUrl && effectiveParentBatch && candidateIds.length > 0) {
-        const spStream = await resolveStudyParchamVideoStream({
-          batchId: effectiveParentBatch,
-          subjectId,
-          videoId: candidateIds[0] || videoId,
-          findKey: candidateIds[1] || findKey,
-          videoDetailsId: candidateIds[2] || videoDetailsId,
-          extraIds: candidateIds,
-        });
-        if (spStream.ok && spStream.url) {
-          resolvedUrl = spStream.url;
-          drmType = spStream.drmType || drmType;
-          keyIdB64 = spStream.keyIdB64 || keyIdB64;
-          keyValB64 = spStream.keyValB64 || keyValB64;
-        } else if (programId && programId !== effectiveParentBatch) {
-          const spProgramStream = await resolveStudyParchamVideoStream({
-            batchId: programId,
+        // If StudyParcham primary IDs missed AND pw_sch_dtl revealed new findKey/videoDetailsId, resolve using those
+        if (!resolvedUrl && effectiveParentBatch && extraIdsFromSch.length > 0) {
+          const spExtra = await resolveStudyParchamVideoStream({
+            batchId: effectiveParentBatch,
             subjectId,
-            videoId: candidateIds[0] || videoId,
-            findKey: candidateIds[1] || findKey,
-            videoDetailsId: candidateIds[2] || videoDetailsId,
-            extraIds: candidateIds,
+            videoId: extraIdsFromSch[0],
+            extraIds: extraIdsFromSch,
           });
-          if (spProgramStream.ok && spProgramStream.url) {
-            resolvedUrl = spProgramStream.url;
-            drmType = spProgramStream.drmType || drmType;
-            keyIdB64 = spProgramStream.keyIdB64 || keyIdB64;
-            keyValB64 = spProgramStream.keyValB64 || keyValB64;
-          }
-        }
-      }
-
-      // 5b. Try direct PenPencil video-url-details with shared token if still unresolved
-      if (!resolvedUrl && !userToken) {
-        if (!token) {
-          try {
-            token = await getBearerToken(false);
-          } catch {
-            // fallback token unavailable
-          }
-        }
-        if (token) {
-          resolvedUrl = await tryPenPencilVideoDetails(token);
-        }
-      }
-
-      const tryPlayPhp = async (candidateVid: string, currentToken: string) => {
-        if (Date.now() < vidcloudBlockedUntil) {
-          return { ok: false, status: 403, blocked: true };
-        }
-        const params = new URLSearchParams({
-          batch_id: batchId,
-          subject_id: subjectId,
-          topic_id: topicId,
-          video_id: candidateVid,
-          video_name: videoName,
-          video_img: videoImg,
-          video_type: videoType,
-          play_type: playType,
-        });
-        if (typeId) params.set('typeId', typeId);
-        if (currentToken) params.set('token', currentToken);
-
-        const playUrl = `https://vidcloud.eu.org/play.php?${params.toString()}`;
-        const playRes = await fetch(playUrl, {
-          headers: {
-            'User-Agent': USER_AGENT,
-            Referer: 'https://vidcloud.eu.org/',
-            ...(currentToken ? { Cookie: `token=${currentToken}; access_token=${currentToken}` } : {}),
-          },
-        });
-        const html = await playRes.text().catch(() => '');
-        if (isCloudflareBlockHtml(playRes.status, html)) {
-          vidcloudBlockedUntil = Date.now() + VIDCLOUD_BLOCK_COOLDOWN_MS;
-          return { ok: false, status: 403, blocked: true };
-        }
-        if (!playRes.ok) {
-          return { ok: false, status: playRes.status };
-        }
-
-        const encVideoUrl = extractHiddenInput(html, 'enc_video_url');
-        const encStatusUrl = extractHiddenInput(html, 'enc_status_url');
-        const encKeyId = extractHiddenInput(html, 'enc_key_id');
-        const encKeyValue = extractHiddenInput(html, 'enc_key_value');
-        const encDrmType = extractHiddenInput(html, 'enc_drm_type');
-        const attRaw = extractHiddenInput(html, 'attachments_data');
-
-        let urlOut = decryptAesCbc(encVideoUrl);
-        const kId = decryptAesCbc(encKeyId);
-        const kVal = decryptAesCbc(encKeyValue);
-        const dType = decryptAesCbc(encDrmType);
-
-        if (!urlOut && encStatusUrl) {
-          const statusUrl = decryptAesCbc(encStatusUrl) || encStatusUrl;
-          if (statusUrl.startsWith('http')) {
-            for (let i = 0; i < 12; i++) {
-              await new Promise((r) => setTimeout(r, 1100));
-              const stRes = await fetch(statusUrl, {
-                headers: {
-                  'User-Agent': USER_AGENT,
-                  Referer: 'https://vidcloud.eu.org/',
-                  ...(currentToken ? { Cookie: `token=${currentToken}; access_token=${currentToken}` } : {}),
-                },
-              }).catch(() => null);
-              if (stRes && stRes.ok) {
-                const stJson = (await stRes.json().catch(() => null)) as any;
-                const cand = stJson?.video_url || stJson?.url || '';
-                if (stJson?.status === 'success' && cand) {
-                  urlOut = decryptAesCbc(cand) || cand;
-                  break;
-                }
-              }
-            }
+          if (spExtra.ok && spExtra.url) {
+            resolvedUrl = spExtra.url;
+            drmType = spExtra.drmType || drmType;
+            keyIdB64 = spExtra.keyIdB64 || keyIdB64;
+            keyValB64 = spExtra.keyValB64 || keyValB64;
           }
         }
 
-        return {
-          ok: Boolean(urlOut),
-          urlOut,
-          kId,
-          kVal,
-          dType,
-          attRaw,
-          isExpiredPage: html.includes('token has expired') || html.includes('Video Not Available'),
-        };
-      };
-
-      // 5b. Fallback to vidcloud play.php if direct video-url-details didn't resolve and vidcloud isn't Cloudflare-blocked
-      if (!resolvedUrl && Date.now() >= vidcloudBlockedUntil) {
-        const backoffMs = [0, 400, 800];
-        for (let attempt = 0; attempt < backoffMs.length && !resolvedUrl; attempt++) {
-          if (Date.now() < vidcloudBlockedUntil) break;
-          if (backoffMs[attempt] > 0) {
-            await new Promise((r) => setTimeout(r, backoffMs[attempt]));
-          }
-
-          let attemptToken = attempt === 0 ? token : '';
-          if (attempt === 2 && !userToken) {
+        // 5b. Try direct PenPencil video-url-details with shared token if still unresolved
+        if (!resolvedUrl && !userToken) {
+          if (!token) {
             try {
-              token = await getBearerToken(true);
-              attemptToken = token;
+              token = await getBearerToken(false);
             } catch {
-              attemptToken = '';
+              // fallback token unavailable
             }
           }
-
-          const primaryId = candidateIds[0] || videoId;
-          const primaryAttempt: any = await tryPlayPhp(primaryId, attemptToken);
-          if (primaryAttempt.blocked) break;
-          if (primaryAttempt.ok && primaryAttempt.urlOut) {
-            resolvedUrl = primaryAttempt.urlOut;
-            keyIdB64 = primaryAttempt.kId || '';
-            keyValB64 = primaryAttempt.kVal || '';
-            drmType = primaryAttempt.dType || '';
-            attachmentsRaw = primaryAttempt.attRaw || '';
-            break;
-          }
-
-          if (attempt >= 1 && candidateIds.length > 1) {
-            for (const altId of candidateIds.slice(1)) {
-              const altAttempt: any = await tryPlayPhp(altId, attemptToken);
-              if (altAttempt.blocked) break;
-              if (altAttempt.ok && altAttempt.urlOut) {
-                resolvedUrl = altAttempt.urlOut;
-                keyIdB64 = altAttempt.kId || '';
-                keyValB64 = altAttempt.kVal || '';
-                drmType = altAttempt.dType || '';
-                attachmentsRaw = altAttempt.attRaw || '';
-                break;
-              }
+          if (token) {
+            const ppFallback = await tryPenPencilVideoDetails(token);
+            if (ppFallback?.url) {
+              resolvedUrl = ppFallback.url;
+              drmType = ppFallback.drmType || drmType;
+              keyIdB64 = ppFallback.keyIdB64 || keyIdB64;
+              keyValB64 = ppFallback.keyValB64 || keyValB64;
             }
           }
         }
-      }
 
-      // Direct stream URL fallback (only if direct MP4/HLS is public or already CloudFront-signed)
-      const isUnsignedCloudfront =
-        /cloudfront\.net/i.test(rawVideoUrl) && !/Signature=|Policy=|Expires=/i.test(rawVideoUrl);
-      if (!resolvedUrl && rawVideoUrl && /\.(m3u8|mpd|mp4)(\?|$)/i.test(rawVideoUrl) && !isUnsignedCloudfront) {
-        resolvedUrl = rawVideoUrl;
-      }
+        const tryPlayPhp = async (candidateVid: string, currentToken: string) => {
+          if (Date.now() < vidcloudBlockedUntil) {
+            return { ok: false, status: 403, blocked: true };
+          }
+          const params = new URLSearchParams({
+            batch_id: batchId,
+            subject_id: subjectId,
+            topic_id: topicId,
+            video_id: candidateVid,
+            video_name: videoName,
+            video_img: videoImg,
+            video_type: videoType,
+            play_type: playType,
+          });
+          if (typeId) params.set('typeId', typeId);
+          if (currentToken) params.set('token', currentToken);
 
-      if (!resolvedUrl) {
-        return res.status(404).json({
-          success: false,
-          needsPwLogin: false,
-          message:
-            'Video stream URL could not be resolved for this lecture. It may not have uploaded VOD yet or upstream is busy—please tap Retry.',
-        });
-      }
-
-      // Check if resolvedUrl is YouTube
-      const ytCheck = extractYoutubeEmbed(resolvedUrl);
-      if (ytCheck) {
-        return res.json({
-          success: true,
-          isYoutube: true,
-          youtubeEmbedUrl: ytCheck,
-          rawUrl: resolvedUrl,
-          attachments: [],
-        });
-      }
-
-      // Convert master.mpd to master.m3u8 (preserving CloudFront signature query!)
-      const isDirectMp4 = /\.mp4(\?|$)/i.test(resolvedUrl);
-      const hlsUrl = isDirectMp4
-        ? resolvedUrl
-        : resolvedUrl.replace(/master\.mpd/i, 'master.m3u8');
-
-      // Parse attachments if available
-      let attachments: any[] = [...spAttachments];
-      try {
-        if (attachmentsRaw) {
-          const parsedAtt = JSON.parse(attachmentsRaw);
-          if (parsedAtt?.notes?.length) attachments.push(...parsedAtt.notes);
-          if (parsedAtt?.dpp_pdf?.length) attachments.push(...parsedAtt.dpp_pdf);
-        }
-      } catch {
-        // ignore
-      }
-
-      // Also check data-api.php for attachments if vidcloud is not blocked
-      if (attachments.length === 0 && videoId && Date.now() >= vidcloudBlockedUntil) {
-        try {
-          const attToken = token || (await getBearerToken(false));
-          const attUrl = `https://vidcloud.eu.org/data-api.php?action=attachments&batch_id=${encodeURIComponent(
-            batchId
-          )}&subject_id=${encodeURIComponent(subjectId)}&topic_id=${encodeURIComponent(
-            topicId
-          )}&video_id=${encodeURIComponent(videoId)}&token=${encodeURIComponent(attToken)}`;
-          const attRes = await fetch(attUrl, {
+          const playUrl = `https://vidcloud.eu.org/play.php?${params.toString()}`;
+          const playRes = await fetch(playUrl, {
             headers: {
-              'X-Requested-With': 'SPA-Client',
-              Referer: 'https://vidcloud.eu.org/',
               'User-Agent': USER_AGENT,
+              Referer: 'https://vidcloud.eu.org/',
+              ...(currentToken ? { Cookie: `token=${currentToken}; access_token=${currentToken}` } : {}),
             },
           });
-          if (attRes.ok) {
-            const attJson = (await attRes.json().catch(() => null)) as any;
-            if (attJson?.notes?.length) attachments.push(...attJson.notes);
-            if (attJson?.dpp_pdf?.length) attachments.push(...attJson.dpp_pdf);
+          const html = await playRes.text().catch(() => '');
+          if (isCloudflareBlockHtml(playRes.status, html)) {
+            vidcloudBlockedUntil = Date.now() + VIDCLOUD_BLOCK_COOLDOWN_MS;
+            return { ok: false, status: 403, blocked: true };
           }
-        } catch {
-          // ignore
-        }
-      }
+          if (!playRes.ok) {
+            return { ok: false, status: playRes.status };
+          }
 
-      // If still empty and subjectId/topicId are known, resolve matching notes from StudyParcham / contents API
-      if (attachments.length === 0 && subjectId && topicId) {
-        try {
-          const targetBatch = batchId || programId;
-          const resolvedSubj = targetBatch ? await resolveStudyParchamSubjectId(targetBatch, subjectId) : '';
-          let noteList: any[] = [];
-          if (targetBatch && resolvedSubj) {
-            const spNotes = await callStudyParchamPw('pw_v2_list', {
-              batchId: targetBatch,
-              subjectId: resolvedSubj,
-              tagId: topicId,
-              contentType: 'notes',
-              page: 1,
-              limit: 20,
-            });
-            if (spNotes.ok && Array.isArray(spNotes.data)) {
-              noteList = spNotes.data;
-            }
-          }
-          if (noteList.length === 0 && userToken) {
-            const notesRes = await fetchVidcloudApiRaw(
-              `/v2/batches/${encodeURIComponent(targetBatch || UNLOCK_CONTENTS_BATCH_ID)}/subject/${encodeURIComponent(subjectId)}/contents?tag=${encodeURIComponent(topicId)}&contentType=notes&page=1`,
-              userToken
-            );
-            noteList = notesRes.ok && Array.isArray(notesRes.data?.data) ? notesRes.data.data : [];
-          }
-          const cleanVidTitle = videoName.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-          for (const item of noteList) {
-            for (const hw of item?.homeworkIds || []) {
-              const hwTopic = String(hw?.topic || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-              const isMatch =
-                noteList.length <= 3 ||
-                (cleanVidTitle && hwTopic && (hwTopic.includes(cleanVidTitle.slice(0, 18)) || cleanVidTitle.includes(hwTopic.slice(0, 18))));
-              if (isMatch) {
-                for (const att of hw?.attachmentIds || []) {
-                  attachments.push(att);
+          const encVideoUrl = extractHiddenInput(html, 'enc_video_url');
+          const encStatusUrl = extractHiddenInput(html, 'enc_status_url');
+          const encKeyId = extractHiddenInput(html, 'enc_key_id');
+          const encKeyValue = extractHiddenInput(html, 'enc_key_value');
+          const encDrmType = extractHiddenInput(html, 'enc_drm_type');
+          const attRaw = extractHiddenInput(html, 'attachments_data');
+
+          let urlOut = decryptAesCbc(encVideoUrl);
+          const kId = decryptAesCbc(encKeyId);
+          const kVal = decryptAesCbc(encKeyValue);
+          const dType = decryptAesCbc(encDrmType);
+
+          if (!urlOut && encStatusUrl) {
+            const statusUrl = decryptAesCbc(encStatusUrl) || encStatusUrl;
+            if (statusUrl.startsWith('http')) {
+              for (let i = 0; i < 10; i++) {
+                await new Promise((r) => setTimeout(r, 900));
+                const stRes = await fetch(statusUrl, {
+                  headers: {
+                    'User-Agent': USER_AGENT,
+                    Referer: 'https://vidcloud.eu.org/',
+                    ...(currentToken ? { Cookie: `token=${currentToken}; access_token=${currentToken}` } : {}),
+                  },
+                }).catch(() => null);
+                if (stRes && stRes.ok) {
+                  const stJson = (await stRes.json().catch(() => null)) as any;
+                  const cand = stJson?.video_url || stJson?.url || '';
+                  if (stJson?.status === 'success' && cand) {
+                    urlOut = decryptAesCbc(cand) || cand;
+                    break;
+                  }
                 }
               }
             }
           }
+
+          return {
+            ok: Boolean(urlOut),
+            urlOut,
+            kId,
+            kVal,
+            dType,
+            attRaw,
+            isExpiredPage: html.includes('token has expired') || html.includes('Video Not Available'),
+          };
+        };
+
+        // 5c. Fallback to vidcloud play.php if direct video-url-details didn't resolve and vidcloud isn't Cloudflare-blocked
+        if (!resolvedUrl && Date.now() >= vidcloudBlockedUntil) {
+          const backoffMs = [0, 350];
+          for (let attempt = 0; attempt < backoffMs.length && !resolvedUrl; attempt++) {
+            if (Date.now() < vidcloudBlockedUntil) break;
+            if (backoffMs[attempt] > 0) {
+              await new Promise((r) => setTimeout(r, backoffMs[attempt]));
+            }
+
+            let attemptToken = attempt === 0 ? token : '';
+            if (attempt === 1 && !userToken) {
+              try {
+                token = await getBearerToken(true);
+                attemptToken = token;
+              } catch {
+                attemptToken = '';
+              }
+            }
+
+            const primaryId = candidateIds[0] || videoId;
+            const primaryAttempt: any = await tryPlayPhp(primaryId, attemptToken);
+            if (primaryAttempt.blocked) break;
+            if (primaryAttempt.ok && primaryAttempt.urlOut) {
+              resolvedUrl = primaryAttempt.urlOut;
+              keyIdB64 = primaryAttempt.kId || '';
+              keyValB64 = primaryAttempt.kVal || '';
+              drmType = primaryAttempt.dType || '';
+              attachmentsRaw = primaryAttempt.attRaw || '';
+              break;
+            }
+          }
+        }
+
+        // Direct stream URL fallback (only if direct MP4/HLS is public or already CloudFront-signed)
+        const isUnsignedCloudfront =
+          /cloudfront\.net/i.test(rawVideoUrl) && !/Signature=|Policy=|Expires=/i.test(rawVideoUrl);
+        if (!resolvedUrl && rawVideoUrl && /\.(m3u8|mpd|mp4)(\?|$)/i.test(rawVideoUrl) && !isUnsignedCloudfront) {
+          resolvedUrl = rawVideoUrl;
+        }
+
+        if (!resolvedUrl) {
+          return {
+            status: 404,
+            payload: {
+              success: false,
+              needsPwLogin: false,
+              message:
+                'Video stream URL could not be resolved for this lecture. It may not have uploaded VOD yet or upstream is busy—please tap Retry.',
+            },
+          };
+        }
+
+        // Check if resolvedUrl is YouTube
+        const ytCheck = extractYoutubeEmbed(resolvedUrl);
+        if (ytCheck) {
+          return {
+            status: 200,
+            payload: {
+              success: true,
+              isYoutube: true,
+              youtubeEmbedUrl: ytCheck,
+              rawUrl: resolvedUrl,
+              attachments: [],
+            },
+          };
+        }
+
+        // Convert master.mpd to master.m3u8 (preserving CloudFront signature query!)
+        const isDirectMp4 = /\.mp4(\?|$)/i.test(resolvedUrl);
+        const hlsUrl = isDirectMp4
+          ? resolvedUrl
+          : resolvedUrl.replace(/master\.mpd/i, 'master.m3u8');
+
+        // Parse attachments immediately from pw_sch_dtl / play.php without stalling playback
+        let attachments: any[] = [...spAttachments];
+        try {
+          if (attachmentsRaw) {
+            const parsedAtt = JSON.parse(attachmentsRaw);
+            if (parsedAtt?.notes?.length) attachments.push(...parsedAtt.notes);
+            if (parsedAtt?.dpp_pdf?.length) attachments.push(...parsedAtt.dpp_pdf);
+          }
         } catch {
           // ignore
         }
-      }
 
-      attachments = attachments.map(normalizeAttachment);
-
-      const proxiedUrl = `/api/hls-proxy?url=${encodeURIComponent(hlsUrl)}`;
-
-      return res.json({
-        success: true,
-        isYoutube: false,
-        isDirectMp4,
-        streamUrl: proxiedUrl,
-        hlsUrl,
-        dashUrl: resolvedUrl,
-        drmType,
-        clearKey:
-          keyIdB64 && keyValB64
-            ? {
-                kidB64: keyIdB64,
-                keyB64: keyValB64,
-                kidHex: b64UrlToHex(keyIdB64),
-                keyHex: b64UrlToHex(keyValB64),
+        // Only query fallback attachment sources with a tight 550ms race cap when none are present yet
+        if (attachments.length === 0 && subjectId && topicId) {
+          await Promise.race([
+            (async () => {
+              try {
+                const targetBatch = batchId || programId;
+                const syncSubj = targetBatch
+                  ? resolveStudyParchamSubjectIdSync(targetBatch, subjectId)
+                  : '';
+                const resolvedSubj =
+                  syncSubj && /^[a-f0-9]{24}$/i.test(syncSubj)
+                    ? syncSubj
+                    : targetBatch
+                    ? await resolveStudyParchamSubjectId(targetBatch, subjectId)
+                    : '';
+                let noteList: any[] = [];
+                if (targetBatch && resolvedSubj) {
+                  const spNotes = await callStudyParchamPw(
+                    'pw_v2_list',
+                    {
+                      batchId: targetBatch,
+                      subjectId: resolvedSubj,
+                      tagId: topicId,
+                      contentType: 'notes',
+                      page: 1,
+                      limit: 20,
+                    },
+                    'GET',
+                    null,
+                    550
+                  );
+                  if (spNotes.ok && Array.isArray(spNotes.data)) {
+                    noteList = spNotes.data;
+                  }
+                }
+                if (noteList.length === 0 && userToken) {
+                  const notesRes = await fetchVidcloudApiRaw(
+                    `/v2/batches/${encodeURIComponent(targetBatch || UNLOCK_CONTENTS_BATCH_ID)}/subject/${encodeURIComponent(subjectId)}/contents?tag=${encodeURIComponent(topicId)}&contentType=notes&page=1`,
+                    userToken
+                  );
+                  noteList = notesRes.ok && Array.isArray(notesRes.data?.data) ? notesRes.data.data : [];
+                }
+                const cleanVidTitle = videoName.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+                for (const item of noteList) {
+                  for (const hw of item?.homeworkIds || []) {
+                    const hwTopic = String(hw?.topic || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+                    const isMatch =
+                      noteList.length <= 3 ||
+                      (cleanVidTitle &&
+                        hwTopic &&
+                        (hwTopic.includes(cleanVidTitle.slice(0, 18)) ||
+                          cleanVidTitle.includes(hwTopic.slice(0, 18))));
+                    if (isMatch) {
+                      for (const att of hw?.attachmentIds || []) {
+                        attachments.push(att);
+                      }
+                    }
+                  }
+                }
+              } catch {
+                // ignore
               }
-            : null,
-        attachments,
+            })(),
+            new Promise<void>((r) => setTimeout(r, 550)),
+          ]);
+        }
+
+        attachments = attachments.map(normalizeAttachment);
+        const proxiedUrl = `/api/hls-proxy?url=${encodeURIComponent(hlsUrl)}`;
+
+        const payload = {
+          success: true,
+          isYoutube: false,
+          isDirectMp4,
+          streamUrl: proxiedUrl,
+          hlsUrl,
+          dashUrl: resolvedUrl,
+          drmType,
+          clearKey:
+            keyIdB64 && keyValB64
+              ? {
+                  kidB64: keyIdB64,
+                  keyB64: keyValB64,
+                  kidHex: b64UrlToHex(keyIdB64),
+                  keyHex: b64UrlToHex(keyValB64),
+                }
+              : null,
+          attachments,
+        };
+
+        streamResponseCache.set(streamCacheKey, { payload, savedAt: Date.now() });
+        return { status: 200, payload };
+      })().finally(() => {
+        streamResponseInFlight.delete(streamCacheKey);
       });
+
+      streamResponseInFlight.set(streamCacheKey, resolvePromise);
+      const outcome = await resolvePromise;
+      if (outcome.status === 200) {
+        res.setHeader('Cache-Control', streamCacheControl);
+      }
+      return res.status(outcome.status).json(outcome.payload);
     } catch (err: any) {
       return res.status(500).json({
         success: false,
@@ -2035,11 +2388,15 @@ export function createApiApp(): express.Express {
           .join('\n');
 
         res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
-        res.setHeader('Cache-Control', 'no-cache');
+        const isSignedPlaylist = /Signature=|Policy=|Expires=/i.test(currentQuery || parsedTarget.search);
+        res.setHeader(
+          'Cache-Control',
+          isSignedPlaylist ? 'public, max-age=45, s-maxage=45' : 'no-cache'
+        );
         return res.send(rewritten);
       }
 
-      // Stream binary segments, keys, mp4s
+      // Stream binary segments, keys, mp4s without buffering whole chunk in RAM
       res.status(upstream.status);
       if (contentType) res.setHeader('Content-Type', contentType);
       const contentLen = upstream.headers.get('content-length');
@@ -2049,10 +2406,33 @@ export function createApiApp(): express.Express {
       const acceptRanges = upstream.headers.get('accept-ranges');
       if (acceptRanges) res.setHeader('Accept-Ranges', acceptRanges);
 
+      if (
+        upstream.status === 200 &&
+        /\.(ts|m4s|aac|mp4|key)$/i.test(parsedTarget.pathname)
+      ) {
+        res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=3600');
+      }
+
+      if (upstream.body) {
+        const nodeStream = Readable.fromWeb(upstream.body as any);
+        res.on('close', () => {
+          if (!nodeStream.destroyed) nodeStream.destroy();
+        });
+        nodeStream.on('error', () => {
+          if (!res.headersSent) res.status(502);
+          res.end();
+        });
+        nodeStream.pipe(res);
+        return;
+      }
+
       const buf = Buffer.from(await upstream.arrayBuffer());
       return res.send(buf);
     } catch (err: any) {
-      return res.status(502).send(`Proxy error: ${err?.message || 'Unknown'}`);
+      if (!res.headersSent) {
+        return res.status(502).send(`Proxy error: ${err?.message || 'Unknown'}`);
+      }
+      res.end();
     }
   });
 

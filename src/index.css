@@ -3,6 +3,7 @@
 
 :root {
   --font-rounded: 'Arial Rounded MT Bold', 'Arial Rounded MT', 'Arial Rounded', 'Nunito', 'Varela Round', ui-rounded, 'SF Pro Rounded', Arial, sans-serif;
+  --app-font-size: 16px;
   --primary-color: #2563eb;
   --primary-color-rgb: 37, 99, 235;
   --secondary-color: #4f46e5;
@@ -16,6 +17,34 @@
   --text-secondary: #475569;
   --text-tertiary: #64748b;
   --card-shadow: 0 4px 16px -2px rgba(15, 23, 42, 0.06), 0 2px 6px -2px rgba(15, 23, 42, 0.04);
+}
+
+:root[data-font-style='arial-rounded'] {
+  --font-rounded: 'Arial Rounded MT Bold', 'Arial Rounded MT', 'Arial Rounded', 'Nunito', 'Varela Round', ui-rounded, 'SF Pro Rounded', Arial, sans-serif;
+}
+
+:root[data-font-style='plus-jakarta'] {
+  --font-rounded: 'Plus Jakarta Sans', 'Nunito', system-ui, -apple-system, sans-serif;
+}
+
+:root[data-font-style='outfit'] {
+  --font-rounded: 'Outfit', 'Nunito', system-ui, -apple-system, sans-serif;
+}
+
+:root[data-font-style='dm-sans'] {
+  --font-rounded: 'DM Sans', 'Nunito', system-ui, -apple-system, sans-serif;
+}
+
+:root[data-font-style='serif'] {
+  --font-rounded: 'Lora', Georgia, Cambria, 'Times New Roman', serif;
+}
+
+:root[data-font-style='mono'] {
+  --font-rounded: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+html {
+  font-size: var(--app-font-size, 16px);
 }
 
 html,

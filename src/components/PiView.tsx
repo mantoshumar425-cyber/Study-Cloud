@@ -4,6 +4,7 @@ import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Download,
   FileText,
   Flame,
@@ -12,11 +13,14 @@ import {
   Play,
   RotateCcw,
   Search,
+  Send,
+  Sparkles,
   Trophy,
   UserCheck,
   UserPlus,
   Video,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   BatchNoteItem,
@@ -30,6 +34,7 @@ import {
   PiTeacherProfileResponse,
 } from '../types';
 import {
+  askPwPi,
   downloadPdfFile,
   fetchPiOttCategories,
   fetchPiOttHome,
@@ -37,6 +42,7 @@ import {
   fetchPiOttTeacherProfile,
   openPdfViewer,
   prefetchPiHome,
+  prefetchVideoStream,
   resolveAttachmentUrl,
   startPwQuiz,
 } from '../services/batchService';
@@ -52,6 +58,19 @@ interface PiViewProps {
 
 const GOAL_STORAGE_KEY = 'studycloud_pi_goal_v1';
 const FOLLOW_TEACHERS_KEY = 'studycloud_pi_followed_teachers_v1';
+const PI_RECENT_KEY = 'studycloud_pi_recent_v1';
+
+interface RecentPiEpisode extends PiEpisodeItem {
+  seriesTitle?: string;
+  watchedAt: number;
+}
+
+const ASK_PI_SAMPLES = [
+  { subject: 'Physics' as const, text: "Explain Gauss's Law & key symmetry cases for JEE/NEET" },
+  { subject: 'Chemistry' as const, text: 'Compare Hyperconjugation, Resonance & Inductive Effect in GOC' },
+  { subject: 'Mathematics' as const, text: 'Integration by Parts & ILATE shortcut tricks' },
+  { subject: 'Biology' as const, text: 'Mitosis vs Meiosis high-yield NCERT differences' },
+];
 
 const PASTEL_BG = [
   'from-indigo-500/20 to-violet-500/10 border-indigo-500/25',
@@ -107,6 +126,27 @@ export const PiView: React.FC<PiViewProps> = ({
       return [];
     }
   });
+  const [followingOnly, setFollowingOnly] = useState<boolean>(false);
+
+  // Continue Watching in Pi
+  const [recentEpisodes, setRecentEpisodes] = useState<RecentPiEpisode[]>(() => {
+    try {
+      const raw = localStorage.getItem(PI_RECENT_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+
+  // Ask Pi AI Concept Solver State
+  const [showAskPi, setShowAskPi] = useState<boolean>(false);
+  const [askSubject, setAskSubject] = useState<'Physics' | 'Chemistry' | 'Mathematics' | 'Biology' | 'General'>('Physics');
+  const [askMode, setAskMode] = useState<'quick' | 'deep'>('quick');
+  const [askQuery, setAskQuery] = useState<string>('');
+  const [askLoading, setAskLoading] = useState<boolean>(false);
+  const [askError, setAskError] = useState<string | null>(null);
+  const [askAnswer, setAskAnswer] = useState<string | null>(null);
 
   // Teacher Profile Overlay
   const [selectedTeacher, setSelectedTeacher] = useState<PiTeacherItem | null>(null);
@@ -283,8 +323,40 @@ export const PiView: React.FC<PiViewProps> = ({
     }
   };
 
+  const warmEpisode = (ep: PiEpisodeItem) => {
+    if (!ep || ep.videoType === 'youtube') return;
+    prefetchVideoStream({
+      batchId: ep.batchId || ep.programId || 'pi-ott',
+      programId: ep.programId,
+      subjectId: ep.subjectId,
+      topicId: ep.topicId,
+      videoId: ep.id,
+      findKey: ep.findKey,
+      videoDetailsId: ep.videoDetailsId,
+      videoName: ep.title,
+      videoImg: ep.thumb || '',
+      videoType: ep.videoType || 'new',
+      playType: 'Lecture',
+      videoUrl: ep.rawVideoUrl || '',
+    });
+  };
+
   const handlePlayEpisode = (ep: PiEpisodeItem, seriesTitle?: string) => {
     if (!onPlayLecture) return;
+    setRecentEpisodes((prev) => {
+      const entry: RecentPiEpisode = {
+        ...ep,
+        seriesTitle: seriesTitle || ep.topicName || 'PW Pi Pro (OTT)',
+        watchedAt: Date.now(),
+      };
+      const next = [entry, ...prev.filter((item) => item.id !== ep.id)].slice(0, 12);
+      try {
+        localStorage.setItem(PI_RECENT_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage quota
+      }
+      return next;
+    });
     recordStudyActivity();
     onActivityUpdate?.();
     onPlayLecture({
@@ -305,6 +377,41 @@ export const PiView: React.FC<PiViewProps> = ({
       rawVideoUrl: ep.rawVideoUrl || '',
       durationText: ep.duration,
     });
+  };
+
+  const handleClearRecentPi = () => {
+    setRecentEpisodes([]);
+    try {
+      localStorage.removeItem(PI_RECENT_KEY);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleAskPiSubmit = async (overrideQuery?: string, overrideSubject?: typeof askSubject) => {
+    const q = (overrideQuery !== undefined ? overrideQuery : askQuery).trim();
+    if (!q || askLoading) return;
+    const subj = overrideSubject || askSubject;
+    if (overrideQuery !== undefined) setAskQuery(q);
+    if (overrideSubject) setAskSubject(overrideSubject);
+
+    setAskLoading(true);
+    setAskError(null);
+    setAskAnswer(null);
+    try {
+      const res = await askPwPi({
+        query: q,
+        subject: subj,
+        mode: askMode,
+      });
+      setAskAnswer(res.answer || 'No explanation generated. Try rephrasing your concept question.');
+      recordStudyActivity();
+      onActivityUpdate?.();
+    } catch (err: any) {
+      setAskError(err?.message || 'Pi Concept Solver is busy right now. Please try again.');
+    } finally {
+      setAskLoading(false);
+    }
   };
 
   const handleLaunchPiQuiz = async (card: PiQuizCard) => {
@@ -394,8 +501,16 @@ export const PiView: React.FC<PiViewProps> = ({
               </span>
             </div>
 
-            {/* Mobile XP + Quick Doubt toggle */}
+            {/* Mobile Ask Pi + XP */}
             <div className="flex items-center gap-2 md:hidden">
+              <button
+                type="button"
+                onClick={() => setShowAskPi(true)}
+                className="flex items-center gap-1 rounded-xl bg-[var(--primary-color)] px-2.5 py-1.5 text-xs font-extrabold text-white shadow-sm"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Ask Pi</span>
+              </button>
               <div className="flex items-center gap-1 rounded-xl border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 font-mono text-xs font-extrabold text-amber-400">
                 <Trophy className="h-3.5 w-3.5" />
                 <span>{xp}</span>
@@ -404,7 +519,7 @@ export const PiView: React.FC<PiViewProps> = ({
           </div>
 
           {/* Concept Search + Doubt Solver + XP Hex */}
-          <div className="flex flex-1 md:max-w-xl items-center gap-2">
+          <div className="flex flex-1 md:max-w-2xl items-center gap-2">
             <div className="relative flex-1">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--text-secondary)]" />
               <input
@@ -424,6 +539,16 @@ export const PiView: React.FC<PiViewProps> = ({
                 </button>
               )}
             </div>
+
+            <button
+              type="button"
+              onClick={() => setShowAskPi(true)}
+              className="hidden md:flex shrink-0 items-center gap-1.5 rounded-xl bg-[var(--primary-color)] px-3.5 py-2 text-xs font-extrabold text-white shadow-sm hover:opacity-95 transition"
+              title="Ask Pi Concept Solver"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>Ask Pi AI</span>
+            </button>
 
             <div className="hidden md:flex shrink-0 items-center gap-1.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 font-mono tabular-nums text-xs font-extrabold text-amber-400">
               <Trophy className="h-3.5 w-3.5" />
@@ -512,6 +637,22 @@ export const PiView: React.FC<PiViewProps> = ({
                     <div className="pt-1 flex flex-wrap items-center gap-2.5">
                       <button
                         type="button"
+                        onMouseEnter={() => {
+                          void fetchPiOttSeriesDetail({
+                            seriesId: currentHero.id,
+                            type: currentHero.type,
+                            programId: currentHero.programId,
+                            subjectId: currentHero.subjectId,
+                          }).catch(() => {});
+                        }}
+                        onTouchStart={() => {
+                          void fetchPiOttSeriesDetail({
+                            seriesId: currentHero.id,
+                            type: currentHero.type,
+                            programId: currentHero.programId,
+                            subjectId: currentHero.subjectId,
+                          }).catch(() => {});
+                        }}
                         onClick={() => handleOpenSeries(currentHero)}
                         className="sc-play-btn px-5 py-2.5 text-xs sm:text-sm"
                       >
@@ -567,6 +708,136 @@ export const PiView: React.FC<PiViewProps> = ({
                 </div>
               </div>
             </div>
+          )}
+
+          {/* 1B. Continue Watching in Pi */}
+          {recentEpisodes.length > 0 && !debouncedQuery && (
+            <section className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="font-['Sora'] text-base sm:text-lg font-extrabold text-[var(--text-primary)] flex items-center gap-2">
+                  <Clock className="h-4 w-4 text-[var(--primary-color)]" />
+                  <span>Continue Watching in pı</span>
+                </h3>
+                <button
+                  type="button"
+                  onClick={handleClearRecentPi}
+                  className="text-xs font-bold text-[var(--text-secondary)] hover:text-[var(--primary-color)] transition"
+                >
+                  Clear History
+                </button>
+              </div>
+
+              <div className="flex gap-3.5 overflow-x-auto pb-2 no-scrollbar">
+                {recentEpisodes.map((ep, idx) => (
+                  <button
+                    key={`rec-${ep.id}-${idx}`}
+                    type="button"
+                    onMouseEnter={() => warmEpisode(ep)}
+                    onTouchStart={() => warmEpisode(ep)}
+                    onClick={() => handlePlayEpisode(ep, ep.seriesTitle)}
+                    className="group shrink-0 w-[216px] sm:w-[244px] overflow-hidden rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] text-left hover:border-[var(--primary-color)] transition shadow-sm"
+                  >
+                    <div className="relative aspect-video w-full bg-slate-900 overflow-hidden">
+                      {ep.thumb && !failedImages[`rec-${ep.id}`] ? (
+                        <img
+                          src={ep.thumb}
+                          alt={ep.title}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          onError={() => markImgFailed(`rec-${ep.id}`)}
+                          className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-indigo-950 via-slate-900 to-purple-950">
+                          <Video className="h-7 w-7 text-indigo-400" />
+                        </div>
+                      )}
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
+                      {ep.duration && (
+                        <span className="absolute bottom-2 left-2 rounded-md bg-black/75 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                          {ep.duration}
+                        </span>
+                      )}
+                      <span className="sc-play-orb absolute bottom-2 right-2 h-8 w-8">
+                        <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
+                      </span>
+                    </div>
+                    <div className="p-2.5 space-y-0.5">
+                      <div className="text-[11px] font-bold text-[var(--primary-color)] truncate">
+                        {ep.seriesTitle || ep.topicName || 'Concept Session'}
+                      </div>
+                      <h4 className="font-['Sora'] text-xs font-extrabold text-[var(--text-primary)] line-clamp-1">
+                        {ep.title}
+                      </h4>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* 1C. 1-Tap Quick Concept Shots */}
+          {(homeData?.quickShots || []).length > 0 && (
+            <section className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="font-['Sora'] text-base sm:text-lg font-extrabold text-[var(--text-primary)] flex items-center gap-2">
+                  <Zap className="h-4 w-4 text-amber-400 fill-amber-400" />
+                  <span>Quick Concept Shots</span>
+                </h3>
+                <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                  1-Tap Instant Play
+                </span>
+              </div>
+
+              <div className="flex gap-3.5 overflow-x-auto pb-2 no-scrollbar">
+                {homeData!.quickShots!.map((ep, idx) => (
+                  <button
+                    key={`qs-${ep.id}-${idx}`}
+                    type="button"
+                    onMouseEnter={() => warmEpisode(ep)}
+                    onTouchStart={() => warmEpisode(ep)}
+                    onClick={() => handlePlayEpisode(ep, ep.topicName || activeCategory.name)}
+                    className="group shrink-0 w-[224px] sm:w-[252px] overflow-hidden rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] text-left hover:border-amber-400/70 transition shadow-sm"
+                  >
+                    <div className="relative aspect-video w-full bg-slate-900 overflow-hidden">
+                      {ep.thumb && !failedImages[`qs-${ep.id}`] ? (
+                        <img
+                          src={ep.thumb}
+                          alt={ep.title}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          onError={() => markImgFailed(`qs-${ep.id}`)}
+                          className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-amber-950/60 via-slate-900 to-indigo-950">
+                          <Zap className="h-7 w-7 text-amber-400" />
+                        </div>
+                      )}
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
+                      {ep.duration && (
+                        <span className="absolute bottom-2 left-2 rounded-md bg-black/75 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                          {ep.duration}
+                        </span>
+                      )}
+                      <span className="sc-play-orb absolute bottom-2 right-2 h-8 w-8">
+                        <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
+                      </span>
+                    </div>
+                    <div className="p-2.5 space-y-0.5">
+                      <div className="text-[11px] font-bold text-amber-400 truncate">
+                        {ep.topicName || activeCategory.name}
+                      </div>
+                      <h4 className="font-['Sora'] text-xs font-extrabold text-[var(--text-primary)] line-clamp-1">
+                        {ep.title}
+                      </h4>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </section>
           )}
 
           {/* 2. Top 10 Trending Series (Netflix/OTT Rank Typography) */}
@@ -631,65 +902,91 @@ export const PiView: React.FC<PiViewProps> = ({
           )}
 
           {/* 3. Star Teachers Grid (Click -> Full Teacher Profile Overlay) */}
-          {(homeData?.teachers || []).length > 0 && (
-            <section className="space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="font-['Sora'] text-base sm:text-lg font-extrabold text-[var(--text-primary)]">
-                  Star Educators · Concept Mentors
-                </h3>
-                <span className="text-xs font-semibold text-[var(--text-secondary)]">
-                  {homeData!.teachers.length} Faculty
-                </span>
-              </div>
+          {(homeData?.teachers || []).length > 0 && (() => {
+            const followedCount = homeData!.teachers.filter((t) =>
+              followedTeacherIds.includes(t.id)
+            ).length;
+            const visibleTeachers =
+              followingOnly && followedCount > 0
+                ? homeData!.teachers.filter((t) => followedTeacherIds.includes(t.id))
+                : homeData!.teachers;
 
-              <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3">
-                {homeData!.teachers.map((teacher, idx) => {
-                  const isFollowed = followedTeacherIds.includes(teacher.id);
-                  const pastel = PASTEL_BG[idx % PASTEL_BG.length];
-                  return (
-                    <button
-                      key={`${teacher.id}-${idx}`}
-                      type="button"
-                      onClick={() => handleOpenTeacher(teacher)}
-                      className={`group relative overflow-hidden rounded-2xl border bg-gradient-to-b ${pastel} p-2.5 text-center transition hover:scale-[1.02] hover:border-[var(--primary-color)]`}
-                    >
-                      {isFollowed && (
-                        <span
-                          className="absolute top-2 right-2 flex h-5 w-5 items-center justify-center rounded-full bg-emerald-500 text-white shadow"
-                          title="Following"
-                        >
-                          <UserCheck className="h-3 w-3" />
-                        </span>
-                      )}
-                      <div className="mx-auto aspect-square w-full max-w-[96px] overflow-hidden rounded-xl bg-[var(--bg-secondary)]/80">
-                        {teacher.image && !failedImages[`tch-${teacher.id}`] ? (
-                          <img
-                            src={teacher.image}
-                            alt={teacher.name}
-                            loading="lazy"
-                            decoding="async"
-                            referrerPolicy="no-referrer"
-                            onError={() => markImgFailed(`tch-${teacher.id}`)}
-                            className="h-full w-full object-cover object-top group-hover:scale-105 transition-transform duration-300"
-                          />
-                        ) : (
-                          <div className="flex h-full w-full items-center justify-center font-['Sora'] text-lg font-extrabold text-[var(--primary-color)]">
-                            {getInitials(teacher.name)}
-                          </div>
+            return (
+              <section className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-['Sora'] text-base sm:text-lg font-extrabold text-[var(--text-primary)]">
+                    Star Educators · Concept Mentors
+                  </h3>
+                  <div className="flex items-center gap-2">
+                    {followedCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setFollowingOnly((prev) => !prev)}
+                        className={`flex items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-bold transition ${
+                          followingOnly
+                            ? 'bg-emerald-600 text-white'
+                            : 'border border-[var(--card-border)] bg-[var(--card-bg)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        <UserCheck className="h-3.5 w-3.5" />
+                        <span>Following ({followedCount})</span>
+                      </button>
+                    )}
+                    <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                      {visibleTeachers.length} Faculty
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3">
+                  {visibleTeachers.map((teacher, idx) => {
+                    const isFollowed = followedTeacherIds.includes(teacher.id);
+                    const pastel = PASTEL_BG[idx % PASTEL_BG.length];
+                    return (
+                      <button
+                        key={`${teacher.id}-${idx}`}
+                        type="button"
+                        onClick={() => handleOpenTeacher(teacher)}
+                        className={`group relative overflow-hidden rounded-2xl border bg-gradient-to-b ${pastel} p-2.5 text-center transition hover:scale-[1.02] hover:border-[var(--primary-color)]`}
+                      >
+                        {isFollowed && (
+                          <span
+                            className="absolute top-2 right-2 flex h-5 w-5 items-center justify-center rounded-full bg-emerald-500 text-white shadow"
+                            title="Following"
+                          >
+                            <UserCheck className="h-3 w-3" />
+                          </span>
                         )}
-                      </div>
-                      <h4 className="mt-2 font-['Sora'] text-xs font-extrabold text-[var(--text-primary)] truncate">
-                        {teacher.name}
-                      </h4>
-                      <p className="text-[11px] font-semibold text-[var(--text-secondary)] truncate">
-                        {teacher.subject}
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-          )}
+                        <div className="mx-auto aspect-square w-full max-w-[96px] overflow-hidden rounded-xl bg-[var(--bg-secondary)]/80">
+                          {teacher.image && !failedImages[`tch-${teacher.id}`] ? (
+                            <img
+                              src={teacher.image}
+                              alt={teacher.name}
+                              loading="lazy"
+                              decoding="async"
+                              referrerPolicy="no-referrer"
+                              onError={() => markImgFailed(`tch-${teacher.id}`)}
+                              className="h-full w-full object-cover object-top group-hover:scale-105 transition-transform duration-300"
+                            />
+                          ) : (
+                            <div className="flex h-full w-full items-center justify-center font-['Sora'] text-lg font-extrabold text-[var(--primary-color)]">
+                              {getInitials(teacher.name)}
+                            </div>
+                          )}
+                        </div>
+                        <h4 className="mt-2 font-['Sora'] text-xs font-extrabold text-[var(--text-primary)] truncate">
+                          {teacher.name}
+                        </h4>
+                        <p className="text-[11px] font-semibold text-[var(--text-secondary)] truncate">
+                          {teacher.subject}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            );
+          })()}
 
           {/* 4. Latest Concept Series (2:3 Poster Cards) */}
           {(homeData?.latestSeries || []).length > 0 && (
@@ -1061,6 +1358,8 @@ export const PiView: React.FC<PiViewProps> = ({
                         {teacherProfile!.playlistVideos.map((ep, idx) => (
                           <div
                             key={`${ep.id}-${idx}`}
+                            onMouseEnter={() => warmEpisode(ep)}
+                            onTouchStart={() => warmEpisode(ep)}
                             onClick={() => handlePlayEpisode(ep, selectedTeacher.name)}
                             className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-3 cursor-pointer hover:border-[var(--primary-color)] transition"
                           >
@@ -1210,6 +1509,40 @@ export const PiView: React.FC<PiViewProps> = ({
                       seriesDetail!.episodes.map((ep, idx) => (
                         <div
                           key={`${ep.id || 'ep'}-${idx}`}
+                          onMouseEnter={() => {
+                            if (ep.videoType === 'youtube') return;
+                            prefetchVideoStream({
+                              batchId: ep.batchId || ep.programId || 'pi-ott',
+                              programId: ep.programId,
+                              subjectId: ep.subjectId,
+                              topicId: ep.topicId,
+                              videoId: ep.id,
+                              findKey: ep.findKey,
+                              videoDetailsId: ep.videoDetailsId,
+                              videoName: ep.title,
+                              videoImg: ep.thumb || '',
+                              videoType: ep.videoType || 'new',
+                              playType: 'Lecture',
+                              videoUrl: ep.rawVideoUrl || '',
+                            });
+                          }}
+                          onTouchStart={() => {
+                            if (ep.videoType === 'youtube') return;
+                            prefetchVideoStream({
+                              batchId: ep.batchId || ep.programId || 'pi-ott',
+                              programId: ep.programId,
+                              subjectId: ep.subjectId,
+                              topicId: ep.topicId,
+                              videoId: ep.id,
+                              findKey: ep.findKey,
+                              videoDetailsId: ep.videoDetailsId,
+                              videoName: ep.title,
+                              videoImg: ep.thumb || '',
+                              videoType: ep.videoType || 'new',
+                              playType: 'Lecture',
+                              videoUrl: ep.rawVideoUrl || '',
+                            });
+                          }}
                           onClick={() => handlePlayEpisode(ep, selectedSeries.title)}
                           className="group flex items-center justify-between gap-3 rounded-2xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-3 sm:p-3.5 cursor-pointer hover:border-[var(--primary-color)] transition"
                         >
@@ -1482,6 +1815,187 @@ export const PiView: React.FC<PiViewProps> = ({
                         </div>
                       );
                     })}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 5: Ask Pi AI Concept Solver */}
+      {showAskPi && (
+        <div
+          onClick={() => setShowAskPi(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-5 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-[var(--card-border)] bg-[var(--card-bg)] shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-[var(--card-border)] bg-[var(--bg-secondary)] px-5 py-3.5">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--primary-color)]/15 text-[var(--primary-color)]">
+                  <Sparkles className="h-4.5 w-4.5" />
+                </div>
+                <div>
+                  <h3 className="font-['Sora'] text-sm sm:text-base font-extrabold text-[var(--text-primary)]">
+                    Ask p<span className="text-amber-400">ı</span> Concept Solver
+                  </h3>
+                  <p className="text-[11px] text-[var(--text-secondary)]">
+                    Instant NCERT + JEE/NEET derivations, formulas &amp; exam traps
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAskPi(false)}
+                className="flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--card-border)] bg-[var(--bg-tertiary)] text-[var(--text-primary)]"
+                aria-label="Close Ask Pi"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+              {/* Subject & Depth Controls */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(['Physics', 'Chemistry', 'Mathematics', 'Biology', 'General'] as const).map((subj) => (
+                    <button
+                      key={subj}
+                      type="button"
+                      onClick={() => setAskSubject(subj)}
+                      className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                        askSubject === subj
+                          ? 'bg-[var(--primary-color)] text-white'
+                          : 'border border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {subj}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-0.5 text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setAskMode('quick')}
+                    className={`rounded-lg px-2.5 py-1 transition ${
+                      askMode === 'quick'
+                        ? 'bg-[var(--primary-color)] text-white'
+                        : 'text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    Quick Crisp
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAskMode('deep')}
+                    className={`rounded-lg px-2.5 py-1 transition ${
+                      askMode === 'deep'
+                        ? 'bg-[var(--primary-color)] text-white'
+                        : 'text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    Deep + PYQ
+                  </button>
+                </div>
+              </div>
+
+              {/* Input Form */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleAskPiSubmit();
+                }}
+                className="space-y-2.5"
+              >
+                <textarea
+                  rows={3}
+                  value={askQuery}
+                  onChange={(e) => setAskQuery(e.target.value)}
+                  placeholder={`Ask any ${askSubject} concept, formula, reaction mechanism, or numerical doubt...`}
+                  className="w-full resize-none rounded-2xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-3.5 text-xs sm:text-sm text-[var(--text-primary)] placeholder-[var(--text-secondary)] focus:border-[var(--primary-color)] focus:outline-none"
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-[var(--text-secondary)]">
+                    Mode: {askMode === 'deep' ? 'Detailed derivation & edge cases' : 'Crisp 60-sec revision'}
+                  </span>
+                  <button
+                    type="submit"
+                    disabled={!askQuery.trim() || askLoading}
+                    className="flex items-center gap-1.5 rounded-xl bg-[var(--primary-color)] px-4 py-2 text-xs font-extrabold text-white shadow-sm hover:opacity-95 disabled:opacity-50 transition"
+                  >
+                    {askLoading ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Send className="h-3.5 w-3.5" />
+                    )}
+                    <span>{askLoading ? 'Solving...' : 'Solve Concept'}</span>
+                  </button>
+                </div>
+              </form>
+
+              {/* Quick Sample Prompts */}
+              {!askAnswer && !askLoading && (
+                <div className="space-y-2">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                    Popular Concept Starters
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {ASK_PI_SAMPLES.map((sample, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => void handleAskPiSubmit(sample.text, sample.subject)}
+                        className="rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-2.5 text-left hover:border-[var(--primary-color)] transition"
+                      >
+                        <div className="text-[10px] font-extrabold text-[var(--primary-color)]">
+                          {sample.subject}
+                        </div>
+                        <div className="text-xs font-semibold text-[var(--text-primary)] line-clamp-2 mt-0.5">
+                          {sample.text}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Loading / Error / Answer */}
+              {askLoading && (
+                <div className="flex items-center justify-center gap-2 rounded-2xl border border-[var(--card-border)] bg-[var(--bg-secondary)] py-8 text-xs text-[var(--text-secondary)]">
+                  <Loader2 className="h-5 w-5 animate-spin text-[var(--primary-color)]" />
+                  <span>Preparing {askSubject} breakdown...</span>
+                </div>
+              )}
+
+              {askError && (
+                <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3.5 text-xs text-red-700 dark:text-red-300">
+                  {askError}
+                </div>
+              )}
+
+              {askAnswer && (
+                <div className="rounded-2xl border border-[var(--primary-color)]/30 bg-[var(--bg-secondary)] p-4 space-y-2.5">
+                  <div className="flex items-center justify-between text-xs font-extrabold text-[var(--primary-color)]">
+                    <span>
+                      pı Concept Explanation · {askSubject}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAskAnswer(null);
+                        setAskError(null);
+                      }}
+                      className="text-[11px] font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    >
+                      New Question
+                    </button>
+                  </div>
+                  <div className="text-xs sm:text-sm text-[var(--text-primary)] whitespace-pre-wrap leading-relaxed">
+                    {askAnswer}
                   </div>
                 </div>
               )}

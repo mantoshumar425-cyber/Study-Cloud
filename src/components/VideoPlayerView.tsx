@@ -344,8 +344,17 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: false,
+        startLevel: -1,
+        abrEwmaDefaultEstimate: 500000,
+        startFragPrefetch: true,
         backBufferLength: 60,
-        maxBufferLength: 45,
+        maxBufferLength: 24,
+        maxMaxBufferLength: 60,
+        manifestLoadingTimeOut: 15000,
+        manifestLoadingMaxRetry: 3,
+        levelLoadingTimeOut: 15000,
+        fragLoadingTimeOut: 20000,
+        fragLoadingMaxRetry: 4,
       });
       hlsRef.current = hls;
       hls.loadSource(src);

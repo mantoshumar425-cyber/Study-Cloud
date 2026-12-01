@@ -11,6 +11,7 @@ import {
   WatchHistoryItem,
   AppControls,
   ThemeId,
+  FontStyleId,
   OfficialBatchTest,
   KhazanaProgramSummary,
   KhazanaSubjectOption,
@@ -35,6 +36,8 @@ const CACHE_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 const FAVORITES_KEY = 'studystark_favorites';
 const HISTORY_KEY = 'studystark_history';
 const THEME_KEY = 'studycloud_theme_v2';
+const FONT_SCALE_KEY = 'studycloud_font_scale_v1';
+const FONT_STYLE_KEY = 'studycloud_font_style_v1';
 
 type BatchCatalogResult = {
   batches: BatchItem[];
@@ -661,11 +664,44 @@ export async function resolveVideoStream(params: ResolveVideoStreamParams): Prom
   return reqPromise;
 }
 
+const warmedManifestUrls = new Set<string>();
+
 export function prefetchVideoStream(params: ResolveVideoStreamParams): void {
   if (!params?.videoId) return;
-  resolveVideoStream(params).catch(() => {
-    // silent prefetch
-  });
+  resolveVideoStream(params)
+    .then(async (data) => {
+      if (
+        data?.success &&
+        !data.isYoutube &&
+        !data.isDirectMp4 &&
+        data.streamUrl &&
+        !warmedManifestUrls.has(data.streamUrl)
+      ) {
+        warmedManifestUrls.add(data.streamUrl);
+        if (warmedManifestUrls.size > 40) {
+          const first = warmedManifestUrls.values().next().value;
+          if (first) warmedManifestUrls.delete(first);
+        }
+        const masterRes = await fetch(data.streamUrl).catch(() => null);
+        if (!masterRes || !masterRes.ok) return;
+        const masterText = await masterRes.text().catch(() => '');
+        const lines = masterText.split(/\r?\n/);
+        const variantLine = lines.find((l) => l.trim() && !l.trim().startsWith('#'));
+        if (!variantLine) return;
+        const variantRes = await fetch(variantLine.trim()).catch(() => null);
+        if (!variantRes || !variantRes.ok) return;
+        const variantText = await variantRes.text().catch(() => '');
+        const firstSegLine = variantText
+          .split(/\r?\n/)
+          .find((l) => l.trim() && !l.trim().startsWith('#'));
+        if (firstSegLine) {
+          fetch(firstSegLine.trim()).catch(() => {});
+        }
+      }
+    })
+    .catch(() => {
+      // silent prefetch
+    });
 }
 
 export async function fetchAppControls(): Promise<AppControls> {
@@ -836,6 +872,100 @@ export function setStoredTheme(theme: ThemeId): void {
   } catch {
     // ignore
   }
+}
+
+export const FONT_STYLE_OPTIONS: Array<{
+  id: FontStyleId;
+  name: string;
+  desc: string;
+  stack: string;
+}> = [
+  {
+    id: 'arial-rounded',
+    name: 'Arial Rounded',
+    desc: 'Default Study Cloud rounded look',
+    stack:
+      "'Arial Rounded MT Bold', 'Arial Rounded MT', 'Arial Rounded', 'Nunito', 'Varela Round', ui-rounded, 'SF Pro Rounded', Arial, sans-serif",
+  },
+  {
+    id: 'plus-jakarta',
+    name: 'Plus Jakarta',
+    desc: 'Crisp modern geometric sans',
+    stack: "'Plus Jakarta Sans', 'Nunito', system-ui, -apple-system, sans-serif",
+  },
+  {
+    id: 'outfit',
+    name: 'Outfit Bold',
+    desc: 'Clean high-clarity study display',
+    stack: "'Outfit', 'Nunito', system-ui, -apple-system, sans-serif",
+  },
+  {
+    id: 'dm-sans',
+    name: 'DM Sans',
+    desc: 'Compact balanced reading font',
+    stack: "'DM Sans', 'Nunito', system-ui, -apple-system, sans-serif",
+  },
+  {
+    id: 'serif',
+    name: 'Book Serif',
+    desc: 'Textbook-style comfortable reading',
+    stack: "'Lora', Georgia, Cambria, 'Times New Roman', serif",
+  },
+  {
+    id: 'mono',
+    name: 'Tech Mono',
+    desc: 'Developer & formula monospace look',
+    stack: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+  },
+];
+
+export function getStoredFontScale(): number {
+  try {
+    const raw = Number(localStorage.getItem(FONT_SCALE_KEY));
+    if (Number.isFinite(raw) && raw >= 85 && raw <= 130) {
+      return Math.round(raw);
+    }
+  } catch {
+    // ignore
+  }
+  return 100;
+}
+
+export function setStoredFontScale(scale: number): number {
+  const clamped = Math.max(85, Math.min(130, Math.round(scale)));
+  try {
+    localStorage.setItem(FONT_SCALE_KEY, String(clamped));
+    const px = ((clamped / 100) * 16).toFixed(2) + 'px';
+    document.documentElement.style.setProperty('--app-font-size', px);
+    document.documentElement.style.fontSize = px;
+  } catch {
+    // ignore
+  }
+  return clamped;
+}
+
+export function getStoredFontStyle(): FontStyleId {
+  try {
+    const raw = localStorage.getItem(FONT_STYLE_KEY) as FontStyleId | null;
+    if (raw && FONT_STYLE_OPTIONS.some((f) => f.id === raw)) {
+      return raw;
+    }
+  } catch {
+    // ignore
+  }
+  return 'arial-rounded';
+}
+
+export function setStoredFontStyle(styleId: FontStyleId): FontStyleId {
+  const option = FONT_STYLE_OPTIONS.find((f) => f.id === styleId) || FONT_STYLE_OPTIONS[0];
+  try {
+    localStorage.setItem(FONT_STYLE_KEY, option.id);
+    document.documentElement.dataset.fontStyle = option.id;
+    document.documentElement.style.setProperty('--font-rounded', option.stack);
+  } catch {
+    // ignore
+  }
+  return option.id;
 }
 
 function getFallbackBatches(): { batches: BatchItem[]; vidyapeeth: BatchItem[] } {
