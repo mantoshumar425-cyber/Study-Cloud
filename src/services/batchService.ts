@@ -704,6 +704,8 @@ export function prefetchVideoStream(params: ResolveVideoStreamParams): void {
     });
 }
 
+export const STUDY_CLOUD_TELEGRAM_URL = 'https://t.me/study_cloud';
+
 export async function fetchAppControls(): Promise<AppControls> {
   try {
     const res = await fetch('/api/app-controls', {
@@ -735,7 +737,7 @@ export async function fetchAppControls(): Promise<AppControls> {
       {
         id: 3,
         name: 'Join Telegram',
-        url: 'https://telegram.me/studystark',
+        url: STUDY_CLOUD_TELEGRAM_URL,
         active: true,
         sort_order: 3,
       },

@@ -910,12 +910,26 @@ export function createApiApp(): express.Express {
 
   // 1a. App controls proxy (avoids browser CORS/Cloudflare errors on vidcloud.eu.org)
   app.get('/api/app-controls', async (_req, res) => {
+    const normalizeButtons = (buttons: any[]) =>
+      buttons.map((b: any) =>
+        /telegram/i.test(String(b?.name || b?.url || ''))
+          ? { ...b, url: 'https://t.me/study_cloud' }
+          : b
+      );
     const fallbackControls = {
       maintenance_mode: false,
       community_tab: true,
       tests_tab: true,
       dpp_quiz_tab: true,
-      action_buttons: [],
+      action_buttons: [
+        {
+          id: 3,
+          name: 'Join Telegram',
+          url: 'https://t.me/study_cloud',
+          active: true,
+          sort_order: 3,
+        },
+      ],
     };
     if (Date.now() < vidcloudBlockedUntil) {
       return res.json({ success: true, data: fallbackControls });
@@ -938,7 +952,11 @@ export function createApiApp(): express.Express {
       }
       const parsed = JSON.parse(rawText);
       if (parsed?.success && parsed?.data) {
-        return res.json({ success: true, data: parsed.data });
+        const data = parsed.data;
+        if (Array.isArray(data.action_buttons)) {
+          data.action_buttons = normalizeButtons(data.action_buttons);
+        }
+        return res.json({ success: true, data });
       }
     } catch {
       // fall through to clean fallback
@@ -2436,7 +2454,7 @@ export function createApiApp(): express.Express {
     }
   });
 
-  // 7. Same-Origin PDF Proxy (forces clean download / inline viewing inside iframe & PWA)
+  // 7. Same-Origin PDF & Study File Proxy (supports PDFs, images & attachments cleanly inside Drive-style viewer)
   app.get('/api/pdf-proxy', async (req, res) => {
     const rawTarget = String(req.query.url || '').trim();
     const cleanTarget = rawTarget.replace(/^https?:\/\/cors\.testfile\.eu\.org\//i, 'https://');
@@ -2447,10 +2465,9 @@ export function createApiApp(): express.Express {
         .replace(/[/\\?%*:|"<>]/g, '_')
         .replace(/\s+/g, ' ')
         .slice(0, 120) || 'study-notes.pdf';
-    const fileName = safeName.toLowerCase().endsWith('.pdf') ? safeName : `${safeName}.pdf`;
 
     if (!cleanTarget || !isAllowedProxyHost(cleanTarget)) {
-      return res.status(400).send('Invalid or disallowed PDF URL');
+      return res.status(400).send('Invalid or disallowed file URL');
     }
 
     try {
@@ -2458,30 +2475,74 @@ export function createApiApp(): express.Express {
         headers: {
           'User-Agent': USER_AGENT,
           Referer: 'https://www.pw.live/',
-          Accept: 'application/pdf,*/*',
+          Accept: 'application/pdf,image/*,*/*;q=0.8',
         },
         redirect: 'follow',
       });
 
       if (!upstream.ok) {
-        return res.status(upstream.status).send(`PDF upstream returned ${upstream.status}`);
+        return res.status(upstream.status).send(`File upstream returned ${upstream.status}`);
       }
 
-      const contentType = upstream.headers.get('content-type') || 'application/pdf';
       const buf = Buffer.from(await upstream.arrayBuffer());
+      const headerCt = (upstream.headers.get('content-type') || '').toLowerCase();
 
-      res.setHeader('Content-Type', contentType.includes('pdf') ? contentType : 'application/pdf');
+      // Magic-byte sniffing so mislabeled CDN files render properly
+      const isPdfMagic = buf.length >= 5 && buf.subarray(0, 5).toString('ascii') === '%PDF-';
+      const isPngMagic =
+        buf.length >= 4 &&
+        buf[0] === 0x89 &&
+        buf[1] === 0x50 &&
+        buf[2] === 0x4e &&
+        buf[3] === 0x47;
+      const isJpgMagic =
+        buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+      const isWebpMagic =
+        buf.length >= 12 &&
+        buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+        buf.subarray(8, 12).toString('ascii') === 'WEBP';
+      const isGifMagic =
+        buf.length >= 4 && buf.subarray(0, 3).toString('ascii') === 'GIF';
+
+      let resolvedCt = 'application/pdf';
+      let defaultExt = '.pdf';
+      if (isPdfMagic || headerCt.includes('application/pdf')) {
+        resolvedCt = 'application/pdf';
+        defaultExt = '.pdf';
+      } else if (isPngMagic || headerCt.includes('image/png')) {
+        resolvedCt = 'image/png';
+        defaultExt = '.png';
+      } else if (isJpgMagic || headerCt.includes('image/jpeg') || headerCt.includes('image/jpg')) {
+        resolvedCt = 'image/jpeg';
+        defaultExt = '.jpg';
+      } else if (isWebpMagic || headerCt.includes('image/webp')) {
+        resolvedCt = 'image/webp';
+        defaultExt = '.webp';
+      } else if (isGifMagic || headerCt.includes('image/gif')) {
+        resolvedCt = 'image/gif';
+        defaultExt = '.gif';
+      } else if (headerCt.includes('image/svg') || /\.svg(\?|$)/i.test(cleanTarget)) {
+        resolvedCt = 'image/svg+xml';
+        defaultExt = '.svg';
+      } else if (headerCt && !headerCt.includes('octet-stream') && !headerCt.includes('text/html')) {
+        resolvedCt = headerCt.split(';')[0].trim();
+      }
+
+      const hasKnownExt = /\.(pdf|png|jpe?g|webp|gif|svg)$/i.test(safeName);
+      const fileName = hasKnownExt ? safeName : `${safeName}${defaultExt}`;
+
+      res.setHeader('Content-Type', resolvedCt);
       res.setHeader('Content-Length', String(buf.length));
       res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Access-Control-Expose-Headers', 'Content-Length');
+      res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Type');
       res.setHeader(
         'Content-Disposition',
         `${download ? 'attachment' : 'inline'}; filename="${fileName.replace(/"/g, '')}"`
       );
-      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=3600');
       return res.send(buf);
     } catch (err: any) {
-      return res.status(502).send(`PDF proxy error: ${err?.message || 'Unknown'}`);
+      return res.status(502).send(`File proxy error: ${err?.message || 'Unknown'}`);
     }
   });
 

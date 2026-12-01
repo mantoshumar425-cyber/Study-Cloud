@@ -1,7 +1,8 @@
 import React from 'react';
-import { X, Compass, Flame, Trophy, PlayCircle } from 'lucide-react';
+import { X, Compass, Flame, Trophy, PlayCircle, Send } from 'lucide-react';
 
 import { STUDY_CLOUD_LOGO } from './Sidebar';
+import { STUDY_CLOUD_TELEGRAM_URL } from '../services/batchService';
 
 interface AboutModalProps {
   onClose: () => void;
@@ -60,13 +61,25 @@ export const AboutModal: React.FC<AboutModalProps> = ({ onClose }) => {
           </div>
         </div>
 
-        <button
-          onClick={onClose}
-          className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--primary-color)] py-2.5 text-xs font-bold text-white shadow-md hover:opacity-90 transition"
-        >
-          <Trophy className="h-4 w-4" />
-          <span>Continue Studying</span>
-        </button>
+        <div className="mt-5 space-y-2.5">
+          <a
+            href={STUDY_CLOUD_TELEGRAM_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#229ED9] py-2.5 text-xs font-bold text-white shadow-md hover:opacity-95 transition"
+          >
+            <Send className="h-4 w-4" />
+            <span>Join Official Telegram (@study_cloud)</span>
+          </a>
+
+          <button
+            onClick={onClose}
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--primary-color)] py-2.5 text-xs font-bold text-white shadow-md hover:opacity-90 transition"
+          >
+            <Trophy className="h-4 w-4" />
+            <span>Continue Studying</span>
+          </button>
+        </div>
       </div>
     </div>
   );

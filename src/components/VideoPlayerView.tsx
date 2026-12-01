@@ -27,6 +27,9 @@ import {
   Settings,
   List,
   Captions,
+  Send,
+  Eye,
+  ExternalLink,
 } from 'lucide-react';
 import { ResolvedStream } from '../types';
 import {
@@ -36,6 +39,7 @@ import {
   resolveAttachmentUrl,
   resolveVideoStream,
   saveWatchHistory,
+  STUDY_CLOUD_TELEGRAM_URL,
 } from '../services/batchService';
 import {
   isLectureCompleted,
@@ -918,6 +922,17 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                   <span>{forceCssLandscape ? 'Exit Landscape Rotate' : 'Rotate to Landscape'}</span>
                 </button>
 
+                <a
+                  href={STUDY_CLOUD_TELEGRAM_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => setShowMoreMenu(false)}
+                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left font-semibold text-white hover:bg-[#229ED9]/20"
+                >
+                  <Send className="h-4 w-4 text-[#229ED9]" />
+                  <span>Join Telegram</span>
+                </a>
+
                 <div className="my-1 border-t border-white/10" />
                 <div className="px-3 py-1 text-[11px] font-bold text-neutral-400 flex items-center gap-1.5">
                   <Moon className="h-3.5 w-3.5 text-[#2563EB]" />
@@ -1586,10 +1601,22 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                         <button
                           type="button"
                           onClick={() => openPdfViewer(rawHref, fileName)}
-                          className="rounded-lg border border-white/15 bg-white/10 px-3 py-2 text-xs font-bold text-neutral-200 hover:bg-white/20 transition"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-white/10 text-neutral-100 hover:bg-[#2563EB] hover:border-[#2563EB] transition"
+                          title="Open in Drive-style Viewer"
+                          aria-label="Open PDF Viewer"
                         >
-                          View
+                          <Eye className="h-4 w-4" />
                         </button>
+                        <a
+                          href={buildPdfProxyUrl(rawHref, fileName, false)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-white/10 text-neutral-100 hover:bg-white/20 transition"
+                          title="Open File in New Tab"
+                          aria-label="Open File Externally"
+                        >
+                          <ExternalLink className="h-4 w-4" />
+                        </a>
                         <button
                           type="button"
                           disabled={isDownloading}
@@ -1605,16 +1632,17 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                               setDownloadingAttIdx(null);
                             }
                           }}
-                          className="flex items-center gap-1 rounded-lg bg-[#2563EB] px-3 py-2 text-xs font-bold text-white hover:bg-[#3B82F6] disabled:opacity-60 transition"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#2563EB] text-white hover:bg-[#3B82F6] disabled:opacity-60 transition"
+                          title={isDone ? 'Saved' : 'Download File'}
+                          aria-label="Download File"
                         >
                           {isDownloading ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            <Loader2 className="h-4 w-4 animate-spin" />
                           ) : isDone ? (
-                            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-300" />
+                            <CheckCircle2 className="h-4 w-4 text-emerald-300" />
                           ) : (
-                            <Download className="h-3.5 w-3.5" />
+                            <Download className="h-4 w-4" />
                           )}
-                          <span>{isDone ? 'Saved' : 'PDF'}</span>
                         </button>
                       </div>
                     </div>

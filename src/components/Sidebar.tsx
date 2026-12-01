@@ -24,9 +24,11 @@ import {
   Bell,
   User,
   Shield,
+  Send,
 } from 'lucide-react';
 import { NavTab, ThemeId } from '../types';
 import { useAuth } from '../contexts/AuthContext';
+import { STUDY_CLOUD_TELEGRAM_URL } from '../services/batchService';
 import studyCloudLogoImg from '../assets/images/study_cloud_logo_1796016886832.jpg';
 
 export const STUDY_CLOUD_LOGO = studyCloudLogoImg;
@@ -236,6 +238,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </button>
             );
           })}
+
+          {/* Official Telegram Channel */}
+          <a
+            href={STUDY_CLOUD_TELEGRAM_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={onCloseMobile}
+            title={compact ? 'Join Telegram' : undefined}
+            className={`group flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-[var(--text-primary)] hover:bg-[#229ED9]/10 hover:text-[#229ED9] transition ${
+              compact ? 'justify-center px-2' : ''
+            }`}
+          >
+            <Send className="h-4 w-4 shrink-0 text-[#229ED9]" />
+            {!compact && (
+              <div className="min-w-0 flex-1 flex items-center justify-between gap-2">
+                <span className="text-[13px] font-semibold whitespace-nowrap">Join Telegram</span>
+                <span className="text-[10px] font-extrabold tracking-wide text-[#229ED9]">
+                  @study_cloud
+                </span>
+              </div>
+            )}
+          </a>
 
           {/* Share & Promote Website Trigger */}
           {onOpenShare && (
