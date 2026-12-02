@@ -4,7 +4,20 @@ import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-const app = initializeApp(firebaseConfig);
+const customAuthDomain = import.meta.env.VITE_FIREBASE_AUTH_DOMAIN?.trim();
+const runtimeHostAuthDomain =
+  typeof window !== 'undefined' &&
+  (window.location.hostname === 'studycloud.in' ||
+    window.location.hostname === 'www.studycloud.in')
+    ? window.location.host
+    : '';
+
+const resolvedFirebaseConfig = {
+  ...firebaseConfig,
+  authDomain: customAuthDomain || runtimeHostAuthDomain || firebaseConfig.authDomain,
+};
+
+const app = initializeApp(resolvedFirebaseConfig);
 
 // CRITICAL: Pass firestoreDatabaseId for named Enterprise Firestore database
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);

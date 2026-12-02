@@ -9,7 +9,6 @@ import {
   ClipboardCheck,
   Sparkles,
   ArrowRight,
-  Clock,
   GraduationCap,
   LogIn,
 } from 'lucide-react';
@@ -23,6 +22,7 @@ import {
 } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 import { getAdventureMetrics } from '../services/adventureService';
+import { UpcomingClassCard } from './batch/UpcomingClassCard';
 
 interface DashboardViewProps {
   adventureState: AdventureState;
@@ -217,46 +217,28 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
-          <div className="space-y-2.5">
-            {liveClasses.map((cls) => (
-              <div
-                key={cls.classId}
-                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4"
-              >
-                <div className="space-y-1 min-w-0">
-                  <div className="flex items-center gap-2 text-[11px] font-bold">
-                    <span
-                      className={`rounded-md px-2 py-0.5 uppercase ${
-                        cls.status === 'live'
-                          ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
-                          : 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
-                      }`}
-                    >
-                      {cls.status === 'live' ? 'LIVE NOW' : 'UPCOMING'}
-                    </span>
-                    <span className="text-[var(--text-secondary)]">{cls.subject}</span>
-                  </div>
-                  <div className="font-['Sora'] text-sm font-bold text-[var(--text-primary)] truncate">
-                    {cls.title}
-                  </div>
-                  <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
-                    <span>By {cls.teacherName}</span>
-                    <span>·</span>
-                    <span className="flex items-center gap-1 font-mono">
-                      <Clock className="h-3 w-3" />
-                      {new Date(cls.scheduledAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                    </span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onNavigateTab('live')}
-                  className="shrink-0 rounded-xl bg-[#16A34A] hover:bg-[#22C55E] px-4 py-2 text-xs font-bold text-white transition"
-                >
-                  {cls.status === 'live' ? 'Join Live' : 'Set Reminder'}
-                </button>
-              </div>
-            ))}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            {liveClasses.map((cls) => {
+              const liveStatus =
+                cls.status === 'live'
+                  ? 'LIVE'
+                  : cls.status === 'scheduled'
+                    ? 'UPCOMING'
+                    : 'COMPLETED';
+              return (
+                <UpcomingClassCard
+                  key={cls.classId}
+                  title={cls.title}
+                  subjectName={cls.subject}
+                  teacherName={cls.teacherName}
+                  teacherImage={cls.teacherImage}
+                  startTime={cls.scheduledAt}
+                  endTime={cls.endTime}
+                  liveStatus={liveStatus}
+                  onCardClick={() => onNavigateTab('live')}
+                />
+              );
+            })}
           </div>
         </section>
 

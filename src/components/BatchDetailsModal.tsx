@@ -140,6 +140,14 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
   const [weeklyError, setWeeklyError] = useState<string | null>(null);
   const [scheduleSubjectFilter, setScheduleSubjectFilter] = useState<string>('all');
   const [scheduleNoticeMsg, setScheduleNoticeMsg] = useState<string | null>(null);
+  const [reminderClassIds, setReminderClassIds] = useState<Record<string, boolean>>(() => {
+    try {
+      const raw = localStorage.getItem('studycloud_class_reminders_v1');
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
 
   // PDF Download Status & Notice Image Lightbox
   const [downloadingPdfKey, setDownloadingPdfKey] = useState<string | null>(null);
@@ -443,11 +451,35 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
     }
   };
 
+  const handleToggleScheduledReminder = async (cls: ScheduledClassItem) => {
+    const nextVal = !reminderClassIds[cls._id];
+    const nextMap = { ...reminderClassIds, [cls._id]: nextVal };
+    setReminderClassIds(nextMap);
+    try {
+      localStorage.setItem('studycloud_class_reminders_v1', JSON.stringify(nextMap));
+    } catch {
+      // ignore storage failure
+    }
+    if (nextVal && 'Notification' in window) {
+      if (Notification.permission === 'default') {
+        await Notification.requestPermission().catch(() => 'default');
+      }
+      if (Notification.permission === 'granted') {
+        new Notification('Study Cloud Class Reminder', {
+          body: `${cls.topic} (${cls.subjectName || 'Class'}) at ${formatTimeRangeIst(cls.startTime, cls.endTime)} IST`,
+        });
+      }
+    }
+    setScheduleNoticeMsg(
+      nextVal
+        ? `Reminder set for ${cls.topic} (${formatTimeRangeIst(cls.startTime, cls.endTime)} IST).`
+        : `Reminder removed for ${cls.topic}.`
+    );
+  };
+
   const handlePlayScheduledClass = (cls: ScheduledClassItem) => {
     if (cls.liveStatus === 'UPCOMING') {
-      setScheduleNoticeMsg(
-        `${cls.topic} (${cls.subjectName || 'Class'}) starts at ${formatTimeRangeIst(cls.startTime, cls.endTime)} IST.`
-      );
+      void handleToggleScheduledReminder(cls);
       return;
     }
     setScheduleNoticeMsg(null);
@@ -941,6 +973,8 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
               onOpenScheduleTab={() => setActiveTopTab('schedule')}
               onPlayLecture={triggerPlayVideo}
               onPlayScheduledClass={handlePlayScheduledClass}
+              reminderClassIds={reminderClassIds}
+              onToggleReminder={(cls) => void handleToggleScheduledReminder(cls)}
               onToggleLectureComplete={onToggleLectureComplete}
               onSelectSubBatch={onSelectSubBatch}
               downloadingPdfKey={downloadingPdfKey}
@@ -1007,6 +1041,8 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
               scheduleNoticeMsg={scheduleNoticeMsg}
               onClearNoticeMsg={() => setScheduleNoticeMsg(null)}
               subjects={subjects}
+              reminderClassIds={reminderClassIds}
+              onToggleReminder={(cls) => void handleToggleScheduledReminder(cls)}
               onPlayScheduledClass={handlePlayScheduledClass}
               onPrefetchScheduledClass={handlePrefetchScheduledClass}
               onDownloadPdf={(itemKey, rawUrl, fileName) =>

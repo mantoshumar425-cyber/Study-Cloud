@@ -8,12 +8,12 @@ import {
   Send,
   BellRing,
   CheckCircle2,
-  Clock,
   Volume2,
   Video,
 } from 'lucide-react';
 import { LiveChatMessage, LiveClassSession } from '../types';
 import { useAuth } from '../contexts/AuthContext';
+import { UpcomingClassCard } from './batch/UpcomingClassCard';
 
 export const LiveClassView: React.FC = () => {
   const { user, profile, isAdmin, getIdToken, openAuthModal } = useAuth();
@@ -504,64 +504,36 @@ export const LiveClassView: React.FC = () => {
       )}
 
       {/* Full Class Schedule List */}
-      <div className="space-y-2.5">
-        <h3 className="font-['Sora'] text-sm sm:text-base font-extrabold">Class Schedule</h3>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+      <div className="space-y-3">
+        <h3 className="font-['Sora'] text-sm sm:text-base font-extrabold text-[var(--text-primary)]">
+          Today&apos;s &amp; Upcoming Class Schedule
+        </h3>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {classes.map((cls) => {
-            const isSelected = activeClass?.classId === cls.classId;
+            const liveStatus =
+              cls.status === 'live'
+                ? 'LIVE'
+                : cls.status === 'scheduled'
+                  ? 'UPCOMING'
+                  : 'COMPLETED';
             return (
-              <div
+              <UpcomingClassCard
                 key={cls.classId}
-                className={`rounded-2xl border p-4 space-y-2 transition ${
-                  isSelected
-                    ? 'border-[#22C55E] bg-[#16A34A]/10'
-                    : 'border-[var(--card-border)] bg-[var(--card-bg)]'
-                }`}
-              >
-                <div className="flex items-center justify-between text-[11px] font-bold">
-                  <span
-                    className={
-                      cls.status === 'live'
-                        ? 'text-rose-400'
-                        : cls.status === 'scheduled'
-                        ? 'text-amber-400'
-                        : 'text-[var(--text-secondary)]'
-                    }
-                  >
-                    {cls.status.toUpperCase()}
-                  </span>
-                  <span className="font-mono text-[var(--text-secondary)]">
-                    <Clock className="inline h-3 w-3 mr-1" />
-                    {new Date(cls.scheduledAt).toLocaleString([], {
-                      month: 'short',
-                      day: 'numeric',
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
-                  </span>
-                </div>
-                <div className="font-['Sora'] text-sm font-bold text-[var(--text-primary)]">{cls.title}</div>
-                <div className="text-xs text-[var(--text-secondary)]">
-                  {cls.subject} · {cls.teacherName}
-                </div>
-                <div className="pt-1 flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setActiveClass(cls)}
-                    className="flex-1 rounded-xl bg-[#16A34A] hover:bg-[#22C55E] py-1.5 text-xs font-bold text-white transition"
-                  >
-                    {isSelected ? 'Watching' : 'Enter Classroom'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void toggleClassReminder(cls)}
-                    className="rounded-xl border border-[var(--card-border)] px-2.5 py-1.5 text-xs font-bold hover:border-[#22C55E]"
-                    title="Toggle Reminder"
-                  >
-                    <BellRing className={`h-3.5 w-3.5 ${reminders[cls.classId] ? 'text-emerald-400' : ''}`} />
-                  </button>
-                </div>
-              </div>
+                title={cls.title}
+                subjectName={cls.subject}
+                teacherName={cls.teacherName}
+                teacherImage={cls.teacherImage}
+                startTime={cls.scheduledAt}
+                endTime={cls.endTime}
+                liveStatus={liveStatus}
+                isReminderActive={Boolean(reminders[cls.classId])}
+                onCardClick={() => setActiveClass(cls)}
+                onToggleReminder={
+                  liveStatus === 'UPCOMING'
+                    ? () => void toggleClassReminder(cls)
+                    : undefined
+                }
+              />
             );
           })}
         </div>

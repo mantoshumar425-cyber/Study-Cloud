@@ -60,6 +60,10 @@ export const AuthModal: React.FC = () => {
     if (code.includes('popup-closed-by-user')) {
       return 'Google sign-in popup was closed before completing login.';
     }
+    if (code.includes('unauthorized-domain')) {
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+      return `Domain "${host}" is not yet authorized in Firebase Console (${FIREBASE_PROJECT_ID} -> Authentication -> Settings -> Authorized domains).`;
+    }
     return raw;
   };
 
@@ -113,9 +117,9 @@ export const AuthModal: React.FC = () => {
               className="h-9 w-9 rounded-xl object-cover ring-1 ring-slate-200 dark:ring-white/15"
             />
             <div>
-              <h3 className="font-['Sora'] text-base font-extrabold">Study Cloud Student Portal</h3>
+              <h3 className="font-['Sora'] text-base font-extrabold">Study Cloud.in Student Portal</h3>
               <p className="text-[11px] text-[var(--text-secondary)]">
-                Firebase Verified Authentication &amp; Cloud Sync
+                Verified Sign-In &amp; Cloud Sync · Study Cloud.in
               </p>
             </div>
           </div>
@@ -362,9 +366,9 @@ export const AuthModal: React.FC = () => {
               ) : null}
               <span>
                 {mode === 'login'
-                  ? 'Sign In to Study Cloud'
+                  ? 'Sign In to Study Cloud.in'
                   : mode === 'signup'
-                  ? 'Create Student Account'
+                  ? 'Create Study Cloud.in Account'
                   : 'Send Password Reset Email'}
               </span>
             </button>

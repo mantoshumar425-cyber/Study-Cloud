@@ -31,22 +31,18 @@ import {
   BatchVideoItem,
   ScheduledClassItem,
 } from '../../types';
-import {
-  openPdfViewer,
-  prefetchVideoStream,
-  resolveAttachmentUrl,
-} from '../../services/batchService';
+import { resolveAttachmentUrl, openPdfViewer, prefetchVideoStream } from '../../services/batchService';
 import { getAdventureMetrics, isLectureCompleted } from '../../services/adventureService';
 import { openLectureDownloadModal } from '../../services/lectureDownloadManager';
 import { SubjectIconBadge } from '../SubjectIconBadge';
 import {
   ChapterContentTab,
-  formatTimeRangeIst,
   getSubjectCompletedCount,
   getSubjectSlugOrId,
   getTeacherNamesLine,
   resolveScheduledTeacherVisual,
 } from './batchHelpers';
+import { UpcomingClassCard } from './UpcomingClassCard';
 
 interface BatchCourseFolderExplorerProps {
   batch: BatchItem;
@@ -91,6 +87,8 @@ interface BatchCourseFolderExplorerProps {
   onOpenScheduleTab: () => void;
   onPlayLecture: (vid: BatchVideoItem, isDpp?: boolean) => void;
   onPlayScheduledClass: (cls: ScheduledClassItem) => void;
+  reminderClassIds?: Record<string, boolean>;
+  onToggleReminder?: (cls: ScheduledClassItem) => void;
   onToggleLectureComplete: (params: {
     batchId: string;
     subjectId: string;
@@ -142,6 +140,8 @@ export const BatchCourseFolderExplorer: React.FC<BatchCourseFolderExplorerProps>
   onOpenScheduleTab,
   onPlayLecture,
   onPlayScheduledClass,
+  reminderClassIds = {},
+  onToggleReminder,
   onToggleLectureComplete,
   onSelectSubBatch,
   downloadingPdfKey,
@@ -1148,30 +1148,118 @@ export const BatchCourseFolderExplorer: React.FC<BatchCourseFolderExplorerProps>
   }
 
   // =========================================================================
-  // LEVEL 1: ALL CLASSES ROOT (Notices + Subject Folders + Today + Mahapack)
+  // LEVEL 1: ALL CLASSES ROOT (Notices + Today's Upcoming Cards + Subjects + Mahapack)
   // =========================================================================
   return (
     <div className="space-y-4">
-      <div className="space-y-2.5">
-        {/* Notices Folder Row */}
-        <button
-          type="button"
-          onClick={onOpenNotices}
-          className="group flex w-full items-center gap-3.5 rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-3.5 sm:p-4 text-left shadow-sm transition hover:border-[var(--primary-color)]/60"
-        >
-          <SubjectIconBadge subjectName="Notices" size="md" />
-          <div className="min-w-0 flex-1">
-            <h4 className="font-['Sora'] text-sm sm:text-base font-extrabold text-[var(--text-primary)] group-hover:text-[var(--primary-color)] transition">
-              Notices
-            </h4>
-            <p className="text-xs text-[var(--text-secondary)] mt-0.5 tabular-nums">
-              {announcements.length} {announcements.length === 1 ? 'Update' : 'Updates'}
-            </p>
-          </div>
-          <ChevronRight className="h-5 w-5 shrink-0 text-[var(--text-secondary)] group-hover:translate-x-0.5 transition" />
-        </button>
+      {/* Notices Folder Row */}
+      <button
+        type="button"
+        onClick={onOpenNotices}
+        className="group flex w-full items-center gap-3.5 rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-3.5 sm:p-4 text-left shadow-sm transition hover:border-[var(--primary-color)]/60"
+      >
+        <SubjectIconBadge subjectName="Notices" size="md" />
+        <div className="min-w-0 flex-1">
+          <h4 className="font-['Sora'] text-sm sm:text-base font-extrabold text-[var(--text-primary)] group-hover:text-[var(--primary-color)] transition">
+            Notices &amp; Announcements
+          </h4>
+          <p className="text-xs text-[var(--text-secondary)] mt-0.5 tabular-nums">
+            {announcements.length} {announcements.length === 1 ? 'Update' : 'Updates'}
+          </p>
+        </div>
+        <ChevronRight className="h-5 w-5 shrink-0 text-[var(--text-secondary)] group-hover:translate-x-0.5 transition" />
+      </button>
 
-        {/* All Subject Folders */}
+      {/* PW-Style Today's & Upcoming Classes Section (Prominent above Subjects) */}
+      <div className="rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4 sm:p-5 space-y-3.5 shadow-sm">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <CalendarDays className="h-4 w-4 text-[var(--primary-color)]" />
+            <span className="font-['Sora'] text-sm sm:text-base font-extrabold text-[var(--text-primary)]">
+              Today&apos;s &amp; Upcoming Classes ({todayClasses.length})
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenScheduleTab}
+            className="flex items-center gap-1 text-xs font-bold text-[var(--primary-color)] hover:underline whitespace-nowrap"
+          >
+            <span>Weekly Timetable</span>
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        {loadingToday ? (
+          <div className="flex items-center gap-2 py-3 text-xs text-[var(--text-secondary)]">
+            <Loader2 className="h-4 w-4 animate-spin text-[var(--primary-color)]" />
+            <span>Loading today&apos;s teachers &amp; class timings...</span>
+          </div>
+        ) : todayClasses.length === 0 ? (
+          <div className="text-xs text-[var(--text-secondary)]">
+            No live or upcoming class scheduled for today — tap any subject folder below to browse chapters, lectures &amp; notes.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            {todayClasses.slice(0, 4).map((cls, idx) => {
+              const { teacherName, teacherImage } = resolveScheduledTeacherVisual(cls, subjects);
+              const firstAtt = cls.homeworkIds?.flatMap((h) => h.attachmentIds || [])[0];
+              const firstAttUrl = firstAtt ? resolveAttachmentUrl(firstAtt) : '';
+              const status = cls.liveStatus || 'UPCOMING';
+
+              return (
+                <UpcomingClassCard
+                  key={`${cls._id}-${idx}`}
+                  title={cls.topic}
+                  subjectName={cls.subjectName || 'Class'}
+                  teacherName={teacherName}
+                  teacherImage={teacherImage}
+                  startTime={cls.startTime || cls.date}
+                  endTime={cls.endTime}
+                  liveStatus={status}
+                  hasNotes={Boolean(firstAttUrl && firstAtt)}
+                  isReminderActive={Boolean(reminderClassIds[cls._id])}
+                  onHoverPrefetch={() => {
+                    if (cls.liveStatus === 'UPCOMING' || (cls.urlType || '').toLowerCase() === 'youtube') return;
+                    prefetchVideoStream({
+                      batchId: batch.batch_id,
+                      subjectId: cls.subjectSlug || cls.batchSubjectId || 'subject',
+                      topicId: cls.topicId || cls.tags?.[0]?._id || cls._id,
+                      videoId: cls._id,
+                      findKey: cls.videoDetails?.findKey,
+                      videoDetailsId: cls.videoDetails?.id || cls.videoDetails?._id,
+                      typeId: cls.typeId,
+                      videoName: cls.topic || cls.videoDetails?.name || 'Scheduled Lecture',
+                      videoImg: cls.videoDetails?.image || '',
+                      videoType: 'new',
+                      playType: cls.isDPPVideos ? 'solutions' : 'Lecture',
+                      videoUrl: cls.videoDetails?.embedCode || cls.videoDetails?.videoUrl || cls.url || '',
+                    });
+                  }}
+                  onCardClick={() => onPlayScheduledClass(cls)}
+                  onDownloadNotes={
+                    firstAttUrl && firstAtt
+                      ? () =>
+                          onDownloadPdf(
+                            `today-${cls._id}`,
+                            firstAttUrl,
+                            firstAtt.name || `${cls.topic}.pdf`
+                          )
+                      : undefined
+                  }
+                  onToggleReminder={
+                    status === 'UPCOMING' && onToggleReminder
+                      ? () => onToggleReminder(cls)
+                      : undefined
+                  }
+                />
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* All Subject Folders */}
+      <div className="space-y-2.5">
         {subjects.map((subj, idx) => {
           const imgUrl =
             subj.imageId?.baseUrl && subj.imageId?.key
@@ -1252,115 +1340,6 @@ export const BatchCourseFolderExplorer: React.FC<BatchCourseFolderExplorerProps>
             </div>
           );
         })}
-      </div>
-
-      {/* Today's Classes Quick Card */}
-      <div className="rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4">
-        <div className="flex items-center justify-between gap-2 mb-3">
-          <div className="flex items-center gap-2">
-            <CalendarDays className="h-4 w-4 text-[var(--primary-color)]" />
-            <span className="font-['Sora'] text-xs sm:text-sm font-extrabold text-[var(--text-primary)]">
-              Today&apos;s Classes ({todayClasses.length})
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={onOpenScheduleTab}
-            className="flex items-center gap-1 text-xs font-bold text-[var(--primary-color)] hover:underline whitespace-nowrap"
-          >
-            <span>Weekly Timetable</span>
-            <ChevronRight className="h-3.5 w-3.5" />
-          </button>
-        </div>
-
-        {loadingToday ? (
-          <div className="flex items-center gap-2 py-2 text-xs text-[var(--text-secondary)]">
-            <Loader2 className="h-4 w-4 animate-spin text-[var(--primary-color)]" />
-            <span>Checking today&apos;s timetable...</span>
-          </div>
-        ) : todayClasses.length === 0 ? (
-          <div className="text-xs text-[var(--text-secondary)]">
-            No live class listed for today — tap any subject folder above to browse chapters, lectures &amp; notes.
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            {todayClasses.slice(0, 4).map((cls, idx) => {
-              const { teacherName, teacherImage } = resolveScheduledTeacherVisual(cls, subjects);
-              const timeStr = formatTimeRangeIst(cls.startTime, cls.endTime);
-              const subjLabel = cls.subjectName || 'Class';
-              const initials = (teacherName || subjLabel)
-                .split(/\s+/)
-                .filter(Boolean)
-                .slice(0, 2)
-                .map((w) => w[0]?.toUpperCase() || '')
-                .join('');
-
-              return (
-                <button
-                  key={`${cls._id}-${idx}`}
-                  type="button"
-                  onMouseEnter={() => {
-                    if (cls.liveStatus === 'UPCOMING' || (cls.urlType || '').toLowerCase() === 'youtube') return;
-                    prefetchVideoStream({
-                      batchId: batch.batch_id,
-                      subjectId: cls.subjectSlug || cls.batchSubjectId || 'subject',
-                      topicId: cls.topicId || cls.tags?.[0]?._id || cls._id,
-                      videoId: cls._id,
-                      findKey: cls.videoDetails?.findKey,
-                      videoDetailsId: cls.videoDetails?.id || cls.videoDetails?._id,
-                      typeId: cls.typeId,
-                      videoName: cls.topic || cls.videoDetails?.name || 'Scheduled Lecture',
-                      videoImg: cls.videoDetails?.image || '',
-                      videoType: 'new',
-                      playType: cls.isDPPVideos ? 'solutions' : 'Lecture',
-                      videoUrl: cls.videoDetails?.embedCode || cls.videoDetails?.videoUrl || cls.url || '',
-                    });
-                  }}
-                  onClick={() => onPlayScheduledClass(cls)}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-3 text-left hover:border-[var(--primary-color)] transition"
-                >
-                  <div className="flex items-center gap-3 min-w-0 flex-1">
-                    {teacherImage ? (
-                      <img
-                        src={teacherImage}
-                        alt={teacherName || subjLabel}
-                        referrerPolicy="no-referrer"
-                        className="h-12 w-12 shrink-0 rounded-full object-cover border-2 border-[var(--primary-color)]/35 bg-[var(--bg-tertiary)] shadow-sm"
-                      />
-                    ) : (
-                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--primary-color)]/15 border border-[var(--primary-color)]/30 font-['Sora'] text-xs font-extrabold text-[var(--primary-color)]">
-                        {initials || 'CL'}
-                      </div>
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--primary-color)] truncate">
-                        <span className="truncate">{subjLabel}</span>
-                        {teacherName && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span className="truncate text-[var(--text-secondary)] font-semibold">
-                              {teacherName}
-                            </span>
-                          </>
-                        )}
-                      </div>
-                      <div className="text-xs font-bold text-[var(--text-primary)] truncate mt-0.5">
-                        {cls.topic}
-                      </div>
-                      <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-[var(--text-secondary)] tabular-nums">
-                        <Clock className="h-3 w-3 text-[var(--primary-color)] shrink-0" />
-                        <span className="truncate">{timeStr}</span>
-                      </div>
-                    </div>
-                  </div>
-                  <span className="sc-play-orb h-8 w-8 shrink-0">
-                    <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
       </div>
 
       {/* Included Mahapack Batches if applicable */}

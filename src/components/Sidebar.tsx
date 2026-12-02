@@ -113,7 +113,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const renderSidebarInner = (compact: boolean) => (
     <div className="flex h-full flex-col bg-[var(--bg-secondary)] text-[var(--text-primary)] select-none">
       {/* Brand Header */}
-      <div className="flex h-[58px] shrink-0 items-center justify-between border-b border-[var(--card-border)] px-3">
+      <div className="flex h-[62px] shrink-0 items-center justify-between border-b border-[var(--card-border)] px-3">
         <button
           type="button"
           onClick={() => {
@@ -172,7 +172,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 title={compact ? item.label : undefined}
                 className={`group flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-all ${
                   isActive
-                    ? 'bg-gradient-to-r from-[var(--primary-color)] to-[var(--accent-color)] text-white shadow-md shadow-indigo-500/20'
+                    ? 'bg-[var(--primary-color)] text-white shadow-sm'
                     : 'text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)]'
                 } ${compact ? 'justify-center px-2' : ''}`}
               >

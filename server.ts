@@ -444,6 +444,20 @@ function buildTeacherImageUrl(t: any): string {
   return '';
 }
 
+function normalizeSubjectKey(raw: string): string {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return '';
+  if (s === 'math' || s === 'maths' || s.includes('mathematic')) return 'mathematics';
+  if (s === 'phy' || s.includes('physics')) return 'physics';
+  if (s === 'chem' || s.includes('chemistry')) return 'chemistry';
+  if (s === 'bio' || s.includes('biology')) return 'biology';
+  if (s.includes('botany')) return 'botany';
+  if (s.includes('zoology')) return 'zoology';
+  if (s === 'eng' || s.includes('english')) return 'english';
+  if (s === 'sst' || s.includes('social')) return 'social science';
+  return s;
+}
+
 function buildTeacherAndSubjectMaps(details: any) {
   const teacherMap = new Map<string, string>();
   const teacherImageMap = new Map<string, string>();
@@ -456,6 +470,20 @@ function buildTeacherAndSubjectMaps(details: any) {
     string,
     { name: string; slug: string; teacherNames: string[]; teacherImages: string[] }
   >();
+
+  const topTeachers = [
+    ...(Array.isArray(details?.teachers) ? details.teachers : []),
+    ...(Array.isArray(details?.teacherIds) ? details.teacherIds : []),
+  ];
+  for (const t of topTeachers) {
+    if (!t || typeof t !== 'object') continue;
+    const fullName = [t?.firstName, t?.lastName].filter(Boolean).join(' ').trim() || t?.name || '';
+    const imgUrl = buildTeacherImageUrl(t);
+    if (t?._id) {
+      if (fullName) teacherMap.set(String(t._id), fullName);
+      if (imgUrl) teacherImageMap.set(String(t._id), imgUrl);
+    }
+  }
 
   const subjects = Array.isArray(details?.subjects) ? details.subjects : [];
   for (const subj of subjects) {
@@ -486,6 +514,10 @@ function buildTeacherAndSubjectMaps(details: any) {
     }
     if (meta.name) {
       subjectBySlugOrName.set(String(meta.name).toLowerCase(), meta);
+      const normKey = normalizeSubjectKey(meta.name);
+      if (normKey && !subjectBySlugOrName.has(normKey)) {
+        subjectBySlugOrName.set(normKey, meta);
+      }
     }
   }
   return { teacherMap, teacherImageMap, subjectById, subjectBySlugOrName };
@@ -520,19 +552,27 @@ function enrichScheduleItems(items: any[], details: any): any[] {
         }
       : rawItem;
 
+    const rawSubjStr = typeof item?.subjectId === 'string' ? item.subjectId : '';
+    const rawSubjText = String(item?.subjectId?.name || item?.subjectName || item?.subject || '').trim();
     const subjMeta =
       (item?.batchSubjectId && subjectById.get(String(item.batchSubjectId))) ||
+      (rawSubjStr && subjectById.get(rawSubjStr)) ||
       (item?.subjectId?._id && subjectById.get(String(item.subjectId._id))) ||
       (item?.subjectId?.slug && subjectBySlugOrName.get(String(item.subjectId.slug).toLowerCase())) ||
-      (item?.subjectId?.name && subjectBySlugOrName.get(String(item.subjectId.name).toLowerCase())) ||
+      (rawSubjText && subjectBySlugOrName.get(rawSubjText.toLowerCase())) ||
+      (rawSubjText && subjectBySlugOrName.get(normalizeSubjectKey(rawSubjText))) ||
       null;
-    const subjectName = item?.subjectId?.name || subjMeta?.name || 'General';
-    const subjectSlug = item?.subjectId?.slug || subjMeta?.slug || String(item?.batchSubjectId || '');
+    const subjectName = rawSubjText || subjMeta?.name || 'General';
+    const subjectSlug = item?.subjectId?.slug || subjMeta?.slug || String(item?.batchSubjectId || rawSubjStr || '');
 
-    const rawTeachers = Array.isArray(item?.teachers)
+    const rawTeachers = Array.isArray(item?.teachers) && item.teachers.length > 0
       ? item.teachers
-      : Array.isArray(item?.teacherIds)
+      : Array.isArray(item?.teacherIds) && item.teacherIds.length > 0
       ? item.teacherIds
+      : item?.teacherId
+      ? [item.teacherId]
+      : Array.isArray(item?.videoDetails?.teachers)
+      ? item.videoDetails.teachers
       : [];
     const parsedTeacherNames = rawTeachers
       .map((t: any) => {
@@ -1773,11 +1813,39 @@ export function createApiApp(): express.Express {
               })()
             : Promise.resolve(null);
 
+        const firstNonNull = <T,>(promises: Array<Promise<T | null>>): Promise<T | null> => {
+          if (promises.length === 0) return Promise.resolve(null);
+          return new Promise((resolve) => {
+            let remaining = promises.length;
+            let settled = false;
+            for (const p of promises) {
+              Promise.resolve(p)
+                .then((val) => {
+                  if (!settled && val !== null && val !== undefined) {
+                    settled = true;
+                    resolve(val);
+                    return;
+                  }
+                  remaining -= 1;
+                  if (!settled && remaining <= 0) {
+                    resolve(null);
+                  }
+                })
+                .catch(() => {
+                  remaining -= 1;
+                  if (!settled && remaining <= 0) {
+                    resolve(null);
+                  }
+                });
+            }
+          });
+        };
+
         // Kick off primary StudyParcham /api/video/ resolution IMMEDIATELY in parallel
         const spTargets = Array.from(new Set([effectiveParentBatch, programId].filter(Boolean)));
         const spParallelPromise =
           spTargets.length > 0 && candidateIds.length > 0
-            ? Promise.any(
+            ? firstNonNull(
                 spTargets.map((targetBatch) =>
                   resolveStudyParchamVideoStream({
                     batchId: targetBatch,
@@ -1786,12 +1854,11 @@ export function createApiApp(): express.Express {
                     findKey: candidateIds[1] || findKey,
                     videoDetailsId: candidateIds[2] || videoDetailsId,
                     extraIds: candidateIds,
-                  }).then((r) => {
-                    if (r.ok && r.url) return r;
-                    throw new Error('No SP stream');
                   })
+                    .then((r) => (r.ok && r.url ? r : null))
+                    .catch(() => null)
                 )
-              ).catch(() => null)
+              )
             : Promise.resolve(null);
 
         type StreamCandidateResult = {
@@ -1813,46 +1880,47 @@ export function createApiApp(): express.Express {
             container: string,
             parentBatch: string,
             cid: string
-          ): Promise<StreamCandidateResult> => {
-            const qs = new URLSearchParams({
-              type: rType,
-              videoContainerType: container,
-              reqType: 'query',
-              childId: cid,
-              parentId: parentBatch,
-            });
-            const r = await Promise.race([
-              fetchPenPencilWithToken(
-                PENPENCIL_API_BASE,
-                `/v1/videos/video-url-details?${qs.toString()}`,
-                activeToken
-              ),
-              new Promise<any>((resolve) => setTimeout(() => resolve({ ok: false }), 4500)),
-            ]);
-            const urlPart = r.data?.data?.url || '';
-            const signedPart = r.data?.data?.signedUrl || '';
-            if (r.ok && urlPart) {
-              const drm = r.data?.data?.drmDetails || {};
-              return {
-                url: `${urlPart}${signedPart}`,
-                drmType: String(r.data?.data?.drmType || drm?.type || ''),
-                keyIdB64: String(r.data?.data?.keyId || drm?.kid || drm?.keyId || ''),
-                keyValB64: String(r.data?.data?.key || drm?.key || drm?.keyValue || ''),
-              };
+          ): Promise<StreamCandidateResult | null> => {
+            try {
+              const qs = new URLSearchParams({
+                type: rType,
+                videoContainerType: container,
+                reqType: 'query',
+                childId: cid,
+                parentId: parentBatch,
+              });
+              const r = await Promise.race([
+                fetchPenPencilWithToken(
+                  PENPENCIL_API_BASE,
+                  `/v1/videos/video-url-details?${qs.toString()}`,
+                  activeToken
+                ),
+                new Promise<any>((resolve) => setTimeout(() => resolve({ ok: false }), 4500)),
+              ]);
+              const urlPart = r.data?.data?.url || '';
+              const signedPart = r.data?.data?.signedUrl || '';
+              if (r.ok && urlPart) {
+                const drm = r.data?.data?.drmDetails || {};
+                return {
+                  url: `${urlPart}${signedPart}`,
+                  drmType: String(r.data?.data?.drmType || drm?.type || ''),
+                  keyIdB64: String(r.data?.data?.keyId || drm?.kid || drm?.keyId || ''),
+                  keyValB64: String(r.data?.data?.key || drm?.key || drm?.keyValue || ''),
+                };
+              }
+              return null;
+            } catch {
+              return null;
             }
-            throw new Error('miss');
           };
 
           const primaryParent = parentIds[0];
-          try {
-            return await Promise.any(
-              candidateIds.map((cid) => tryOne(reqTypes[0], 'HLS', primaryParent, cid))
-            );
-          } catch {
-            // Try fallback combinations in a single bounded parallel wave
-          }
+          const primaryHit = await firstNonNull(
+            candidateIds.map((cid) => tryOne(reqTypes[0], 'HLS', primaryParent, cid))
+          );
+          if (primaryHit) return primaryHit;
 
-          const tasks: Array<Promise<StreamCandidateResult>> = [];
+          const fallbackCombos: Array<{ rType: string; container: string; parentBatch: string; cid: string }> = [];
           for (const rType of reqTypes) {
             for (const container of ['HLS', 'DASH']) {
               for (const parentBatch of parentIds) {
@@ -1860,38 +1928,36 @@ export function createApiApp(): express.Express {
                   if (rType === reqTypes[0] && container === 'HLS' && parentBatch === primaryParent) {
                     continue;
                   }
-                  tasks.push(tryOne(rType, container, parentBatch, cid));
+                  fallbackCombos.push({ rType, container, parentBatch, cid });
+                  if (fallbackCombos.length >= 8) break;
                 }
+                if (fallbackCombos.length >= 8) break;
               }
+              if (fallbackCombos.length >= 8) break;
             }
+            if (fallbackCombos.length >= 8) break;
           }
-          if (tasks.length === 0) return null;
-          try {
-            return await Promise.any(tasks.slice(0, 8));
-          } catch {
-            return null;
-          }
+          if (fallbackCombos.length === 0) return null;
+          return firstNonNull(
+            fallbackCombos.map((c) => tryOne(c.rType, c.container, c.parentBatch, c.cid))
+          );
         };
 
         // 5.0 Race official PenPencil token (if signed in) + StudyParcham /api/video/ without blocking on pw_sch_dtl!
         if (userToken) {
-          const raceWinner = await Promise.any([
-            tryPenPencilVideoDetails(userToken).then((r) => {
-              if (r?.url) return r;
-              throw new Error('PW miss');
-            }),
-            spParallelPromise.then((r) => {
-              if (r?.ok && r.url) {
-                return {
-                  url: r.url,
-                  drmType: r.drmType || '',
-                  keyIdB64: r.keyIdB64 || '',
-                  keyValB64: r.keyValB64 || '',
-                };
-              }
-              throw new Error('SP miss');
-            }),
-          ]).catch(() => null);
+          const raceWinner = await firstNonNull<StreamCandidateResult>([
+            tryPenPencilVideoDetails(userToken),
+            spParallelPromise.then((r) =>
+              r?.ok && r.url
+                ? {
+                    url: r.url,
+                    drmType: r.drmType || '',
+                    keyIdB64: r.keyIdB64 || '',
+                    keyValB64: r.keyValB64 || '',
+                  }
+                : null
+            ),
+          ]);
 
           if (raceWinner?.url) {
             resolvedUrl = raceWinner.url;
@@ -3127,6 +3193,54 @@ export function createApiApp(): express.Express {
   (app as any).__setWsHub = (hub: PlatformWsHub) => {
     activeWsHub = hub;
   };
+
+  // Transparent reverse proxy for Firebase Auth handler (/__/auth/*) & init (/__/firebase/*)
+  // Enables custom authDomain (e.g. studycloud.in) to serve Firebase OAuth popups directly.
+  app.all(['/__/auth/*', '/__/firebase/*'], async (req, res) => {
+    try {
+      const targetUrl = `https://metal-cycling-v0z9n.firebaseapp.com${req.originalUrl}`;
+      const fwdHeaders: Record<string, string> = {};
+      if (req.headers['user-agent']) fwdHeaders['user-agent'] = String(req.headers['user-agent']);
+      if (req.headers['accept']) fwdHeaders['accept'] = String(req.headers['accept']);
+      if (req.headers['accept-language']) {
+        fwdHeaders['accept-language'] = String(req.headers['accept-language']);
+      }
+      if (req.headers['cookie']) fwdHeaders['cookie'] = String(req.headers['cookie']);
+      if (req.headers['content-type']) fwdHeaders['content-type'] = String(req.headers['content-type']);
+
+      const hasBody = !['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase());
+      const bodyPayload =
+        hasBody && req.body && Object.keys(req.body).length > 0
+          ? JSON.stringify(req.body)
+          : undefined;
+
+      const upstream = await fetch(targetUrl, {
+        method: req.method,
+        headers: fwdHeaders,
+        body: bodyPayload,
+        redirect: 'manual',
+      });
+
+      res.status(upstream.status);
+      upstream.headers.forEach((value, key) => {
+        const lower = key.toLowerCase();
+        if (
+          lower === 'transfer-encoding' ||
+          lower === 'content-encoding' ||
+          lower === 'content-length' ||
+          lower === 'connection'
+        ) {
+          return;
+        }
+        res.setHeader(key, value);
+      });
+
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      res.send(buf);
+    } catch {
+      res.status(502).send('Auth proxy unavailable');
+    }
+  });
 
   return app;
 }

@@ -425,8 +425,10 @@ export interface LiveClassSession {
   title: string;
   subject: string;
   teacherName: string;
+  teacherImage?: string;
   streamUrl: string;
   scheduledAt: string;
+  endTime?: string;
   status: 'scheduled' | 'live' | 'ended';
   published: boolean;
   attendeeCount?: number;

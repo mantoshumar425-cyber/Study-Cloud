@@ -4,19 +4,19 @@
 :root {
   --font-rounded: 'Arial Rounded MT Bold', 'Arial Rounded MT', 'Arial Rounded', 'Nunito', 'Varela Round', ui-rounded, 'SF Pro Rounded', Arial, sans-serif;
   --app-font-size: 16px;
-  --primary-color: #2563eb;
-  --primary-color-rgb: 37, 99, 235;
-  --secondary-color: #4f46e5;
+  --primary-color: #5a4bda;
+  --primary-color-rgb: 90, 75, 218;
+  --secondary-color: #4338ca;
   --accent-color: #f59e0b;
   --bg-primary: #ffffff;
-  --bg-secondary: #f8fafc;
-  --bg-tertiary: #f1f5f9;
+  --bg-secondary: #f8f8fc;
+  --bg-tertiary: #f1f0fa;
   --card-bg: #ffffff;
-  --card-border: #e2e8f0;
-  --text-primary: #0f172a;
-  --text-secondary: #475569;
-  --text-tertiary: #64748b;
-  --card-shadow: 0 4px 16px -2px rgba(15, 23, 42, 0.06), 0 2px 6px -2px rgba(15, 23, 42, 0.04);
+  --card-border: #e4e4f0;
+  --text-primary: #1b2124;
+  --text-secondary: #4b5563;
+  --text-tertiary: #6b7280;
+  --card-shadow: 0 4px 18px -2px rgba(27, 33, 36, 0.05), 0 2px 6px -2px rgba(90, 75, 218, 0.04);
 }
 
 :root[data-font-style='arial-rounded'] {
@@ -80,16 +80,16 @@ h1, h2, h3, h4, h5, h6, .font-display, .font-\[\'Sora\'\] {
 
 /* Themes */
 body.dark {
-  --primary-color: #6366f1;
-  --primary-color-rgb: 99, 102, 241;
-  --secondary-color: #8b5cf6;
-  --bg-primary: #09090f;
-  --bg-secondary: #12121a;
-  --bg-tertiary: #1c1c28;
-  --card-bg: #12121a;
-  --card-border: #232332;
+  --primary-color: #7c6ff6;
+  --primary-color-rgb: 124, 111, 246;
+  --secondary-color: #5a4bda;
+  --bg-primary: #0b0b12;
+  --bg-secondary: #13131f;
+  --bg-tertiary: #1c1c2d;
+  --card-bg: #13131f;
+  --card-border: #26263a;
   --text-primary: #f8fafc;
-  --text-secondary: #94a3b8;
+  --text-secondary: #a1a7b8;
 }
 
 body.sandalwood {
@@ -184,123 +184,62 @@ body.cyberpunk-neon {
 }
 
 body.light {
-  --primary-color: #2563eb;
-  --primary-color-rgb: 37, 99, 235;
-  --secondary-color: #4f46e5;
+  --primary-color: #5a4bda;
+  --primary-color-rgb: 90, 75, 218;
+  --secondary-color: #4338ca;
   --bg-primary: #ffffff;
-  --bg-secondary: #f8fafc;
-  --bg-tertiary: #f1f5f9;
+  --bg-secondary: #f8f8fc;
+  --bg-tertiary: #f1f0fa;
   --card-bg: #ffffff;
-  --card-border: #e2e8f0;
-  --text-primary: #0f172a;
-  --text-secondary: #475569;
-  --text-tertiary: #64748b;
-  --card-shadow: 0 4px 16px -2px rgba(15, 23, 42, 0.06), 0 2px 6px -2px rgba(15, 23, 42, 0.04);
+  --card-border: #e4e4f0;
+  --text-primary: #1b2124;
+  --text-secondary: #4b5563;
+  --text-tertiary: #6b7280;
+  --card-shadow: 0 4px 18px -2px rgba(27, 33, 36, 0.05), 0 2px 6px -2px rgba(90, 75, 218, 0.04);
 }
 
-/* PW-Style Hero Sunburst & Improved 3D Text Art */
-.sc-hero-sunburst {
-  background-color: #fffbeb;
+/* PW Website Signature Hero & Structural Bands */
+.pw-hero-backdrop {
+  background-color: #f6f5ff;
   background-image:
-    radial-gradient(circle at 50% 42%, rgba(254, 240, 138, 0.78) 0%, rgba(255, 251, 235, 0.94) 60%, #ffffff 100%),
-    repeating-conic-gradient(
-      from 0deg at 50% 44%,
-      rgba(251, 191, 36, 0.16) 0deg 9deg,
-      transparent 9deg 18deg
-    );
+    radial-gradient(circle at 82% 20%, rgba(90, 75, 218, 0.1) 0%, transparent 48%),
+    radial-gradient(circle at 12% 78%, rgba(245, 158, 11, 0.08) 0%, transparent 45%),
+    linear-gradient(180deg, #f4f3ff 0%, #ffffff 100%);
 }
 
-body.dark-mode .sc-hero-sunburst {
-  background-color: var(--card-bg);
+body.dark-mode .pw-hero-backdrop {
+  background-color: var(--bg-primary);
   background-image:
-    radial-gradient(circle at 50% 42%, rgba(245, 158, 11, 0.18) 0%, rgba(var(--primary-color-rgb), 0.1) 60%, transparent 100%),
-    repeating-conic-gradient(
-      from 0deg at 50% 44%,
-      rgba(251, 191, 36, 0.06) 0deg 9deg,
-      transparent 9deg 18deg
-    );
+    radial-gradient(circle at 82% 20%, rgba(var(--primary-color-rgb), 0.16) 0%, transparent 50%),
+    radial-gradient(circle at 12% 78%, rgba(var(--primary-color-rgb), 0.08) 0%, transparent 45%);
 }
 
-.sc-text-art {
-  font-family: var(--font-rounded);
-  letter-spacing: -0.02em;
-  background: linear-gradient(180deg, #ff9900 0%, #ff5a00 54%, #c2410c 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  -webkit-text-stroke: 0.75px rgba(124, 45, 18, 0.45);
-  filter:
-    drop-shadow(0 2px 0 #9a3412)
-    drop-shadow(0 4px 0 rgba(124, 45, 18, 0.45))
-    drop-shadow(0 10px 22px rgba(234, 88, 12, 0.25));
-}
-
-body.dark-mode .sc-text-art {
-  background: linear-gradient(180deg, #fef08a 0%, #fb923c 55%, #ea580c 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  -webkit-text-stroke: 0.75px rgba(254, 240, 138, 0.25);
-  filter:
-    drop-shadow(0 2px 0 #7c2d12)
-    drop-shadow(0 4px 0 rgba(0, 0, 0, 0.55))
-    drop-shadow(0 10px 24px rgba(251, 146, 60, 0.3));
-}
-
-.sc-warm-band {
-  background: linear-gradient(180deg, #ffe7ba 0%, #ffefd2 45%, #ffffff 100%);
-}
-
-body.dark-mode .sc-warm-band {
-  background: linear-gradient(180deg, rgba(245, 158, 11, 0.14) 0%, rgba(245, 158, 11, 0.05) 55%, transparent 100%);
+.pw-section-band {
+  background-color: var(--bg-secondary);
 }
 
 .sc-card-cta {
-  background-color: #0f172a;
-  color: #ffffff;
-}
-
-.sc-card-cta:hover {
-  background-color: #1e293b;
-}
-
-body.dark-mode .sc-card-cta {
   background-color: var(--primary-color);
   color: #ffffff;
 }
 
-body.dark-mode .sc-card-cta:hover {
-  filter: brightness(1.08);
+.sc-card-cta:hover {
+  filter: brightness(0.94);
 }
 
-.sc-spotlight-card {
-  background-color: #fff7d6;
-  border: 2px solid #0f172a;
-  box-shadow: 0 6px 0 rgba(15, 23, 42, 0.88);
-  color: #0f172a;
+body.cyberpunk-neon .sc-card-cta {
+  color: #071018;
 }
 
-.sc-spotlight-sub {
-  color: #334155;
-}
-
-body.dark-mode .sc-spotlight-card {
+.pw-spotlight-card {
   background-color: var(--card-bg);
-  border: 2px solid var(--card-border);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--card-border);
+  box-shadow: 0 10px 28px -8px rgba(var(--primary-color-rgb), 0.16);
   color: var(--text-primary);
 }
 
-body.dark-mode .sc-spotlight-sub {
+.sc-spotlight-sub {
   color: var(--text-secondary);
-}
-
-.sc-wave-fill {
-  fill: #ffe7ba;
-}
-
-body.dark-mode .sc-wave-fill {
-  fill: rgba(245, 158, 11, 0.14);
 }
 
 /* Signature Video Play Buttons & Orbs */

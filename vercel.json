@@ -32,11 +32,19 @@
   ],
   "rewrites": [
     {
+      "source": "/__/auth/(.*)",
+      "destination": "https://metal-cycling-v0z9n.firebaseapp.com/__/auth/$1"
+    },
+    {
+      "source": "/__/firebase/(.*)",
+      "destination": "https://metal-cycling-v0z9n.firebaseapp.com/__/firebase/$1"
+    },
+    {
       "source": "/api/(.*)",
       "destination": "/api"
     },
     {
-      "source": "/((?!api/|assets/|pdfjs/|robots\\.txt$|sitemap\\.xml$|manifest\\.webmanifest$|sw\\.js$|workbox-|.*\\.(?:png|jpg|jpeg|svg|ico|webp|woff2?|css|js|json|xml|txt|wasm|bcmap|pfb|icc)$).*)",
+      "source": "/((?!api/|__/|assets/|pdfjs/|robots\\.txt$|sitemap\\.xml$|manifest\\.webmanifest$|sw\\.js$|workbox-|.*\\.(?:png|jpg|jpeg|svg|ico|webp|woff2?|css|js|json|xml|txt|wasm|bcmap|pfb|icc)$).*)",
       "destination": "/index.html"
     }
   ]

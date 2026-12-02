@@ -3,19 +3,15 @@ import {
   CalendarDays,
   ChevronLeft,
   ChevronRight,
-  Clock,
-  Download,
   Loader2,
-  Play,
-  Radio,
 } from 'lucide-react';
 import { BatchSubject, ScheduledClassItem, WeeklyRoutineSlot } from '../../types';
 import { resolveAttachmentUrl } from '../../services/batchService';
 import {
-  formatTimeRangeIst,
   getWeekBoundsMonToSun,
   resolveScheduledTeacherVisual,
 } from './batchHelpers';
+import { UpcomingClassCard } from './UpcomingClassCard';
 
 interface BatchScheduleTabProps {
   todayStr: string;
@@ -31,6 +27,8 @@ interface BatchScheduleTabProps {
   scheduleNoticeMsg: string | null;
   onClearNoticeMsg: () => void;
   subjects: BatchSubject[];
+  reminderClassIds?: Record<string, boolean>;
+  onToggleReminder?: (cls: ScheduledClassItem) => void;
   onPlayScheduledClass: (cls: ScheduledClassItem) => void;
   onPrefetchScheduledClass?: (cls: ScheduledClassItem) => void;
   onDownloadPdf: (itemKey: string, rawUrl: string, fileName: string) => void;
@@ -51,6 +49,8 @@ export const BatchScheduleTab: React.FC<BatchScheduleTabProps> = ({
   scheduleNoticeMsg,
   onClearNoticeMsg,
   subjects,
+  reminderClassIds = {},
+  onToggleReminder,
   onPlayScheduledClass,
   onPrefetchScheduledClass,
   onDownloadPdf,
@@ -96,7 +96,7 @@ export const BatchScheduleTab: React.FC<BatchScheduleTabProps> = ({
             <CalendarDays className="h-5 w-5 text-[var(--primary-color)]" />
             <span>
               {selectedScheduleDate === todayStr
-                ? "Today's Classes"
+                ? "Today's & Upcoming Classes"
                 : new Date(`${selectedScheduleDate}T00:00:00Z`).toLocaleDateString('en-IN', {
                     timeZone: 'UTC',
                     weekday: 'long',
@@ -185,7 +185,7 @@ export const BatchScheduleTab: React.FC<BatchScheduleTabProps> = ({
                   dayCount > 0
                     ? isSelected
                       ? 'text-white/90'
-                      : 'text-emerald-400'
+                      : 'text-emerald-500'
                     : 'text-transparent'
                 }`}
               >
@@ -201,7 +201,7 @@ export const BatchScheduleTab: React.FC<BatchScheduleTabProps> = ({
           <button
             type="button"
             onClick={() => onChangeSubjectFilter('all')}
-            className={`shrink-0 rounded-2xl px-4 py-2 text-xs font-bold transition whitespace-nowrap ${
+            className={`shrink-0 rounded-xl px-4 py-2 text-xs font-bold transition whitespace-nowrap ${
               scheduleSubjectFilter === 'all'
                 ? 'bg-[var(--primary-color)] text-white'
                 : 'border border-[var(--card-border)] bg-[var(--card-bg)] text-[var(--text-secondary)]'
@@ -214,7 +214,7 @@ export const BatchScheduleTab: React.FC<BatchScheduleTabProps> = ({
               key={sName}
               type="button"
               onClick={() => onChangeSubjectFilter(sName)}
-              className={`shrink-0 rounded-2xl px-4 py-2 text-xs font-bold transition whitespace-nowrap ${
+              className={`shrink-0 rounded-xl px-4 py-2 text-xs font-bold transition whitespace-nowrap ${
                 scheduleSubjectFilter === sName
                   ? 'bg-[var(--primary-color)] text-white'
                   : 'border border-[var(--card-border)] bg-[var(--card-bg)] text-[var(--text-secondary)]'
@@ -227,7 +227,7 @@ export const BatchScheduleTab: React.FC<BatchScheduleTabProps> = ({
       )}
 
       {scheduleNoticeMsg && (
-        <div className="rounded-2xl border border-sky-500/30 bg-sky-500/10 px-4 py-3 text-xs sm:text-sm text-sky-300">
+        <div className="rounded-2xl border border-indigo-500/30 bg-indigo-500/10 px-4 py-3 text-xs sm:text-sm font-semibold text-[var(--primary-color)]">
           {scheduleNoticeMsg}
         </div>
       )}
@@ -238,7 +238,7 @@ export const BatchScheduleTab: React.FC<BatchScheduleTabProps> = ({
           <span>Loading weekly schedule...</span>
         </div>
       ) : weeklyError ? (
-        <div className="rounded-2xl border border-red-500/30 bg-red-500/10 p-6 text-center text-sm text-red-300">
+        <div className="rounded-2xl border border-red-500/30 bg-red-500/10 p-6 text-center text-sm text-red-400">
           {weeklyError}
         </div>
       ) : (
@@ -249,138 +249,63 @@ export const BatchScheduleTab: React.FC<BatchScheduleTabProps> = ({
               {dayRoutine.length > 0 && ' Check typical subject slots for this weekday below.'}
             </div>
           ) : (
-            <div className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {dayClasses.map((cls, idx) => {
                 const status = cls.liveStatus || 'COMPLETED';
-                const statusColor =
-                  status === 'LIVE'
-                    ? 'text-red-400'
-                    : status === 'UPCOMING'
-                      ? 'text-sky-400'
-                      : 'text-emerald-400';
-
                 const firstAtt = cls.homeworkIds?.flatMap((h) => h.attachmentIds || [])[0];
                 const firstAttUrl = firstAtt ? resolveAttachmentUrl(firstAtt) : '';
                 const { teacherName, teacherImage } = resolveScheduledTeacherVisual(cls, subjects);
-                const initials = (teacherName || cls.subjectName || 'C')
-                  .split(/\s+/)
-                  .filter(Boolean)
-                  .slice(0, 2)
-                  .map((w) => w[0]?.toUpperCase() || '')
-                  .join('');
 
                 return (
-                  <div
+                  <UpcomingClassCard
                     key={`${cls._id}-${idx}`}
-                    onMouseEnter={() => onPrefetchScheduledClass?.(cls)}
-                    onTouchStart={() => onPrefetchScheduledClass?.(cls)}
-                    onClick={() => onPlayScheduledClass(cls)}
-                    className="group flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4 sm:p-5 cursor-pointer transition hover:border-[var(--primary-color)]/60"
-                  >
-                    <div className="flex items-center gap-3.5 min-w-0 flex-1">
-                      {teacherImage ? (
-                        <img
-                          src={teacherImage}
-                          alt={teacherName || cls.subjectName || 'Faculty'}
-                          referrerPolicy="no-referrer"
-                          className="h-14 w-14 shrink-0 rounded-full object-cover border-2 border-[var(--primary-color)]/35 bg-[var(--bg-tertiary)] shadow-sm"
-                        />
-                      ) : (
-                        <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-[var(--primary-color)]/15 border border-[var(--primary-color)]/30 font-['Sora'] text-sm font-extrabold text-[var(--primary-color)]">
-                          {initials || 'CL'}
-                        </div>
-                      )}
-
-                      <div className="space-y-1 min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2 text-xs">
-                          <span className={`inline-flex items-center gap-1 font-bold ${statusColor}`}>
-                            {status === 'LIVE' && <Radio className="h-3 w-3 animate-pulse" />}
-                            {status === 'LIVE'
-                              ? 'LIVE'
-                              : status === 'UPCOMING'
-                                ? 'Upcoming'
-                                : 'Completed'}
-                          </span>
-                          <span aria-hidden="true" className="text-[var(--text-secondary)]">
-                            ·
-                          </span>
-                          <span className="font-bold text-[var(--primary-color)]">
-                            {cls.subjectName || 'General'}
-                          </span>
-                          {teacherName && (
-                            <>
-                              <span aria-hidden="true" className="text-[var(--text-secondary)]">
-                                ·
-                              </span>
-                              <span className="font-semibold text-[var(--text-primary)]">
-                                {teacherName}
-                              </span>
-                            </>
-                          )}
-                        </div>
-                        <h4 className="font-['Sora'] text-sm sm:text-base font-extrabold text-[var(--text-primary)] line-clamp-2">
-                          {cls.topic}
-                        </h4>
-                        <div className="flex items-center gap-1.5 text-xs font-mono font-semibold tabular-nums text-[var(--text-secondary)]">
-                          <Clock className="h-3.5 w-3.5 text-[var(--primary-color)]" />
-                          <span>{formatTimeRangeIst(cls.startTime, cls.endTime)}</span>
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      {firstAttUrl && firstAtt && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
+                    title={cls.topic}
+                    subjectName={cls.subjectName || 'General'}
+                    teacherName={teacherName}
+                    teacherImage={teacherImage}
+                    startTime={cls.startTime || cls.date}
+                    endTime={cls.endTime}
+                    liveStatus={status}
+                    hasNotes={Boolean(firstAttUrl && firstAtt)}
+                    isReminderActive={Boolean(reminderClassIds[cls._id])}
+                    onCardClick={() => onPlayScheduledClass(cls)}
+                    onHoverPrefetch={() => onPrefetchScheduledClass?.(cls)}
+                    onDownloadNotes={
+                      firstAttUrl && firstAtt
+                        ? () =>
                             onDownloadPdf(
                               `ws-${cls._id}`,
                               firstAttUrl,
                               firstAtt.name || `${cls.topic}.pdf`
-                            );
-                          }}
-                          className="flex items-center gap-1.5 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-3.5 py-2 text-xs font-bold text-[var(--text-primary)] hover:border-[var(--primary-color)] transition whitespace-nowrap"
-                        >
-                          <Download className="h-3.5 w-3.5 text-emerald-400" />
-                          <span>Notes</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onPlayScheduledClass(cls);
-                        }}
-                        className="sc-play-btn px-4 py-2 text-xs whitespace-nowrap"
-                      >
-                        <span className="sc-play-btn-badge h-5 w-5">
-                          <Play className="h-3 w-3 fill-current ml-0.5" />
-                        </span>
-                        <span>{status === 'UPCOMING' ? 'Timing' : 'Watch'}</span>
-                      </button>
-                    </div>
-                  </div>
+                            )
+                        : undefined
+                    }
+                    onToggleReminder={
+                      status === 'UPCOMING' && onToggleReminder
+                        ? () => onToggleReminder(cls)
+                        : undefined
+                    }
+                  />
                 );
               })}
             </div>
           )}
 
           {dayClasses.length === 0 && dayRoutine.length > 0 && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {dayRoutine.map((slot, idx) => {
                 const { teacherName, teacherImage } = resolveScheduledTeacherVisual(slot, subjects);
-                const initials = (teacherName || slot.subjectName || 'S')
-                  .split(/\s+/)
-                  .filter(Boolean)
-                  .slice(0, 2)
-                  .map((w) => w[0]?.toUpperCase() || '')
-                  .join('');
-
                 return (
-                  <button
+                  <UpcomingClassCard
                     key={`${slot.weekday}-${slot.subjectName}-${idx}`}
-                    type="button"
-                    onClick={() => {
+                    title={slot.sampleTopic || `${slot.subjectName} Scheduled Class`}
+                    subjectName={slot.subjectName}
+                    teacherName={teacherName}
+                    teacherImage={teacherImage}
+                    startTime={slot.startTime}
+                    endTime={slot.endTime}
+                    liveStatus="UPCOMING"
+                    onCardClick={() => {
                       const matchedSubj = subjects.find(
                         (s) =>
                           s.slug === slot.subjectSlug ||
@@ -389,34 +314,7 @@ export const BatchScheduleTab: React.FC<BatchScheduleTabProps> = ({
                       );
                       if (matchedSubj) onOpenSubjectFromRoutine(matchedSubj);
                     }}
-                    className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4 text-left hover:border-[var(--primary-color)] transition"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      {teacherImage ? (
-                        <img
-                          src={teacherImage}
-                          alt={teacherName || slot.subjectName}
-                          referrerPolicy="no-referrer"
-                          className="h-12 w-12 shrink-0 rounded-full object-cover border-2 border-[var(--primary-color)]/35 bg-[var(--bg-tertiary)] shadow-sm"
-                        />
-                      ) : (
-                        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--primary-color)]/15 border border-[var(--primary-color)]/30 font-['Sora'] text-xs font-extrabold text-[var(--primary-color)]">
-                          {initials || 'CL'}
-                        </div>
-                      )}
-                      <div className="min-w-0">
-                        <div className="text-sm font-bold text-[var(--primary-color)] truncate">
-                          {slot.subjectName}
-                          {teacherName ? ` · ${teacherName}` : ''}
-                        </div>
-                        <div className="mt-0.5 flex items-center gap-1 text-xs font-mono font-semibold text-[var(--text-secondary)] truncate tabular-nums">
-                          <Clock className="h-3 w-3 text-[var(--primary-color)] shrink-0" />
-                          <span>{formatTimeRangeIst(slot.startTime, slot.endTime)}</span>
-                        </div>
-                      </div>
-                    </div>
-                    <ChevronRight className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
-                  </button>
+                  />
                 );
               })}
             </div>

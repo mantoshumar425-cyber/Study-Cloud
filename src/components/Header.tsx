@@ -51,13 +51,13 @@ export const Header: React.FC<HeaderProps> = ({
   const { user, profile, openAuthModal } = useAuth();
 
   const quickNavLinks: Array<{ id: NavTab; label: string }> = [
-    { id: 'dashboard', label: 'Dashboard' },
-    { id: 'batches', label: 'Batches' },
+    { id: 'batches', label: 'All Batches' },
+    { id: 'khazana', label: 'Khazana' },
+    { id: 'pi', label: 'Pi OTT' },
+    { id: 'test', label: 'Test Series' },
     { id: 'live', label: 'Live' },
     { id: 'dpp', label: 'DPP' },
-    { id: 'test', label: 'Test' },
     { id: 'doubts', label: 'Doubts' },
-    { id: 'leaderboard', label: 'Rank' },
   ];
 
   const initials = (profile?.displayName || user?.displayName || 'S')
@@ -66,8 +66,8 @@ export const Header: React.FC<HeaderProps> = ({
     .toUpperCase();
 
   return (
-    <header className="sticky top-0 z-30 w-full border-b border-[var(--card-border)] bg-[var(--bg-primary)]/85 backdrop-blur-xl shadow-sm transition-colors">
-      <div className="flex h-[58px] items-center justify-between gap-2 sm:gap-4 px-3 sm:px-5">
+    <header className="sticky top-0 z-30 w-full border-b border-[var(--card-border)] bg-[var(--bg-primary)]/95 backdrop-blur-xl transition-colors">
+      <div className="flex h-[62px] items-center justify-between gap-2 sm:gap-4 px-3 sm:px-6">
         {/* Zone 1: Slidebar Toggle + Study Cloud Brand */}
         <div className="flex items-center gap-2 shrink-0">
           <button
@@ -275,11 +275,11 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               onClick={openAuthModal}
-              className="flex h-9 items-center gap-1.5 rounded-xl bg-[var(--primary-color)] hover:opacity-90 px-3 text-xs font-bold text-white shadow-sm transition shrink-0"
-              title="Student Login / Sign Up"
+              className="flex h-9 items-center gap-1.5 rounded-lg bg-[var(--primary-color)] hover:opacity-95 px-3.5 text-xs font-bold text-white shadow-sm transition whitespace-nowrap shrink-0"
+              title="Login / Register on Study Cloud"
             >
               <LogIn className="h-3.5 w-3.5" />
-              <span>Login</span>
+              <span>Login / Register</span>
             </button>
           )}
         </div>
