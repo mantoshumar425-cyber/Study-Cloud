@@ -53,6 +53,7 @@ import { isLectureCompleted } from '../services/adventureService';
 import { openLectureDownloadModal } from '../services/lectureDownloadManager';
 import type { PlayLecturePayload } from './BatchDetailsModal';
 import { SubjectIconBadge } from './SubjectIconBadge';
+import { upgradeTeacherPhotoHd } from './batch/batchHelpers';
 
 interface KhazanaExplorerProps {
   programId?: string;
@@ -89,19 +90,19 @@ function resolveChapterSubjectName(chapter: KhazanaChapter | null, fallback = 'S
 }
 
 function resolveChapterImage(chapter: KhazanaChapter): string {
-  if (chapter.backgroundImage) return chapter.backgroundImage;
+  if (chapter.backgroundImage) return upgradeTeacherPhotoHd(chapter.backgroundImage);
   if (chapter.imageId?.baseUrl && chapter.imageId?.key) {
-    return `${chapter.imageId.baseUrl}${chapter.imageId.key}`;
+    return upgradeTeacherPhotoHd(`${chapter.imageId.baseUrl}${chapter.imageId.key}`);
   }
   if (chapter.teacher?.imageId?.baseUrl && chapter.teacher?.imageId?.key) {
-    return `${chapter.teacher.imageId.baseUrl}${chapter.teacher.imageId.key}`;
+    return upgradeTeacherPhotoHd(`${chapter.teacher.imageId.baseUrl}${chapter.teacher.imageId.key}`);
   }
   return '';
 }
 
 function resolveTeacherImage(teacher?: { imageId?: { baseUrl?: string; key?: string } }): string {
   if (teacher?.imageId?.baseUrl && teacher?.imageId?.key) {
-    return `${teacher.imageId.baseUrl}${teacher.imageId.key}`;
+    return upgradeTeacherPhotoHd(`${teacher.imageId.baseUrl}${teacher.imageId.key}`);
   }
   return '';
 }
@@ -1105,15 +1106,26 @@ export const KhazanaExplorer: React.FC<KhazanaExplorerProps> = ({
                             onMouseLeave={cancelPrefetch}
                             className="group flex w-64 sm:w-72 shrink-0 flex-col overflow-hidden rounded-2xl border border-[var(--card-border)] bg-[var(--bg-secondary)] text-left transition hover:-translate-y-0.5 hover:border-[var(--primary-color)]/60 hover:shadow-lg"
                           >
-                            <div className="relative h-32 w-full overflow-hidden bg-slate-900">
+                            <div className="relative h-36 w-full overflow-hidden bg-gradient-to-br from-indigo-950 via-slate-900 to-indigo-950">
                               {thumb ? (
-                                <img
-                                  src={thumb}
-                                  alt={chap.name}
-                                  className="h-full w-full object-cover object-top transition duration-300 group-hover:scale-105"
-                                  loading="lazy"
-                                  decoding="async"
-                                />
+                                <>
+                                  <img
+                                    src={thumb}
+                                    alt=""
+                                    aria-hidden="true"
+                                    className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-25 blur-xl"
+                                    loading="lazy"
+                                    decoding="async"
+                                  />
+                                  <img
+                                    src={thumb}
+                                    alt={chap.name}
+                                    referrerPolicy="no-referrer"
+                                    className="relative h-full w-full object-contain object-bottom pt-2 transition duration-300 group-hover:scale-105"
+                                    loading="lazy"
+                                    decoding="async"
+                                  />
+                                </>
                               ) : (
                                 <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-indigo-900 to-slate-900">
                                   <GraduationCap className="h-10 w-10 text-indigo-400/70" />
@@ -1202,17 +1214,18 @@ export const KhazanaExplorer: React.FC<KhazanaExplorerProps> = ({
                           onMouseLeave={cancelPrefetch}
                           className="group flex items-center gap-3.5 rounded-2xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-4 text-left transition hover:-translate-y-0.5 hover:border-[var(--primary-color)]/60 hover:bg-[var(--bg-tertiary)]"
                         >
-                          <div className="h-14 w-14 shrink-0 overflow-hidden rounded-2xl bg-indigo-500/15 border border-[var(--card-border)] flex items-center justify-center">
+                          <div className="h-16 w-16 shrink-0 overflow-hidden rounded-2xl bg-gradient-to-b from-indigo-500/20 to-indigo-950/30 border border-[var(--card-border)] flex items-end justify-center p-0.5">
                             {img ? (
                               <img
                                 src={img}
                                 alt={teacher.name}
-                                className="h-full w-full object-cover object-top"
+                                referrerPolicy="no-referrer"
+                                className="h-full w-full object-contain object-bottom"
                                 loading="lazy"
                                 decoding="async"
                               />
                             ) : (
-                              <span className="font-['Sora'] text-base font-extrabold text-indigo-400">
+                              <span className="m-auto font-['Sora'] text-base font-extrabold text-indigo-400">
                                 {(teacher.name || 'T').slice(0, 2).toUpperCase()}
                               </span>
                             )}
@@ -1315,15 +1328,26 @@ export const KhazanaExplorer: React.FC<KhazanaExplorerProps> = ({
                       onMouseLeave={cancelPrefetch}
                       className="group flex flex-col overflow-hidden rounded-2xl border border-[var(--card-border)] bg-[var(--bg-secondary)] text-left transition hover:-translate-y-0.5 hover:border-[var(--primary-color)]/60 hover:shadow-lg"
                     >
-                      <div className="relative h-36 w-full overflow-hidden bg-slate-900">
+                      <div className="relative h-40 w-full overflow-hidden bg-gradient-to-br from-indigo-950 via-slate-900 to-indigo-950">
                         {thumb ? (
-                          <img
-                            src={thumb}
-                            alt={chap.name}
-                            className="h-full w-full object-cover object-top transition duration-300 group-hover:scale-105"
-                            loading="lazy"
-                            decoding="async"
-                          />
+                          <>
+                            <img
+                              src={thumb}
+                              alt=""
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-25 blur-xl"
+                              loading="lazy"
+                              decoding="async"
+                            />
+                            <img
+                              src={thumb}
+                              alt={chap.name}
+                              referrerPolicy="no-referrer"
+                              className="relative h-full w-full object-contain object-bottom pt-2 transition duration-300 group-hover:scale-105"
+                              loading="lazy"
+                              decoding="async"
+                            />
+                          </>
                         ) : (
                           <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-indigo-900 to-slate-900">
                             <GraduationCap className="h-10 w-10 text-indigo-400/70" />

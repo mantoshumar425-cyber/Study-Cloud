@@ -271,6 +271,54 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
         return;
       }
 
+      if (lecture.batchId.startsWith('nt_')) {
+        const courseId = lecture.batchId.replace(/^nt_/, '');
+        let rawUrl = (lecture.rawVideoUrl || '').trim();
+        let ytEmbed: string | undefined;
+        let isDirectMp4 = false;
+
+        if (!rawUrl && courseId && lecture.videoId) {
+          const ntRes = await fetch(
+            `/api/platform/next-toppers/resolve?courseId=${encodeURIComponent(
+              courseId
+            )}&contentId=${encodeURIComponent(lecture.videoId)}`
+          );
+          const ntData = await ntRes.json().catch(() => ({}));
+          if (!ntRes.ok || !ntData?.success || !ntData?.fileUrl) {
+            throw new Error(ntData?.message || 'Unable to load Next Toppers lecture.');
+          }
+          rawUrl = ntData.fileUrl;
+          if (ntData.isYoutube && ntData.youtubeEmbedUrl) {
+            ytEmbed = ntData.youtubeEmbedUrl;
+          }
+          isDirectMp4 = Boolean(ntData.isDirectMp4);
+        } else if (rawUrl) {
+          const ytMatch = rawUrl.match(
+            /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{6,20})/
+          );
+          if (ytMatch?.[1]) {
+            ytEmbed = `https://www.youtube.com/embed/${ytMatch[1]}?autoplay=1&rel=0&modestbranding=1`;
+          }
+          isDirectMp4 = /\.mp4(\?|$)/i.test(rawUrl);
+        }
+
+        if (!rawUrl) {
+          throw new Error('Next Toppers video URL not found.');
+        }
+
+        setStreamData({
+          success: true,
+          isYoutube: Boolean(ytEmbed),
+          youtubeEmbedUrl: ytEmbed,
+          isDirectMp4,
+          streamUrl: ytEmbed ? rawUrl : `/api/hls-proxy?url=${encodeURIComponent(rawUrl)}`,
+          hlsUrl: rawUrl,
+          rawUrl,
+          attachments: [],
+        });
+        return;
+      }
+
       const data = await resolveVideoStream({
         batchId: lecture.batchId,
         programId: lecture.programId,

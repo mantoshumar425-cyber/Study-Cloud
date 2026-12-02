@@ -433,14 +433,31 @@ function mergeScheduleById(primary: any[], secondary: any[]): any[] {
   });
 }
 
+function normalizeHdImageUrl(raw: string): string {
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(/^https?:\/\/cors\.testfile\.eu\.org\//i, 'https://')
+    .replace(/^http:\/\//i, 'https://');
+  if (!cleaned) return '';
+  try {
+    const u = new URL(cleaned);
+    ['w', 'h', 'width', 'height', 'resize', 'fit', 'q', 'quality', 'tr'].forEach((p) => {
+      if (u.searchParams.has(p)) u.searchParams.delete(p);
+    });
+    return u.toString();
+  } catch {
+    return cleaned;
+  }
+}
+
 function buildTeacherImageUrl(t: any): string {
   if (!t || typeof t !== 'object') return '';
   if (t.imageId?.baseUrl && t.imageId?.key) {
     const base = String(t.imageId.baseUrl);
     const key = String(t.imageId.key).replace(/^\//, '');
-    return `${base.endsWith('/') ? base : `${base}/`}${key}`;
+    return normalizeHdImageUrl(`${base.endsWith('/') ? base : `${base}/`}${key}`);
   }
-  if (typeof t.image === 'string' && t.image) return t.image;
+  if (typeof t.image === 'string' && t.image) return normalizeHdImageUrl(t.image);
   return '';
 }
 

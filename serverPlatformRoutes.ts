@@ -120,6 +120,318 @@ const BOOKMARKS_KEY = 'platform_bookmarks_v1';
 const ORDERS_KEY = 'platform_orders_v1';
 const COUPONS_KEY = 'platform_coupons_v1';
 const NOTIFICATIONS_KEY = 'platform_notifications_v1';
+const AD_CONFIG_KEY = 'platform_ad_config_v1';
+const AD_STATS_KEY = 'platform_ad_stats_v1';
+const INFINITY_UNLOCKS_KEY = 'platform_infinity_unlocks_v1';
+const KEY_SIGNING_SECRET_KEY = 'platform_key_secret_v1';
+
+type AdProviderType = 'smartlink' | 'adsense' | 'custom_banner';
+
+interface PlatformAdConfig {
+  enabled: boolean;
+  provider: AdProviderType;
+  sponsorTitle: string;
+  sponsorSubtitle: string;
+  adClickUrl: string;
+  bannerImageUrl: string;
+  adsenseClientId: string;
+  adsenseSlotId: string;
+  countdownSeconds: number;
+  unlockHours: number;
+  shortenerEnabled: boolean;
+  shortenerUrl: string;
+  shortenerApiUrl: string;
+  customAccessKey: string;
+  updatedAt: number;
+}
+
+interface PlatformAdStats {
+  totalAdStarts: number;
+  totalInfinityUnlocks: number;
+  totalKeyUnlocks: number;
+  lastAdStartAt: number;
+  lastUnlockedAt: number;
+}
+
+function sanitizeSafeHttpUrl(raw: unknown): string {
+  const s = String(raw || '').trim().slice(0, 1024);
+  if (!s) return '';
+  try {
+    const parsed = new URL(s);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    // invalid URL
+  }
+  return '';
+}
+
+function getKeySigningSecret(): string {
+  const stored = readVaultJson<{ secret?: string }>(KEY_SIGNING_SECRET_KEY)?.data?.secret;
+  if (stored && stored.length >= 16) return stored;
+  const generated = crypto.randomBytes(32).toString('hex');
+  writeVaultJson(KEY_SIGNING_SECRET_KEY, { secret: generated });
+  return generated;
+}
+
+function buildSignedAccessKey(dayOffset = 0): { key: string; dayBucket: number } {
+  const dayBucket = Math.floor(Date.now() / (24 * 3600 * 1000)) + dayOffset;
+  const nonce = crypto.randomBytes(4).toString('hex').toUpperCase();
+  const sig = crypto
+    .createHmac('sha256', getKeySigningSecret())
+    .update(`sc_inf:${dayBucket}:${nonce}`)
+    .digest('hex')
+    .slice(0, 10)
+    .toUpperCase();
+  return { key: `SC-${dayBucket}-${nonce}-${sig}`, dayBucket };
+}
+
+function verifySignedAccessKey(rawKey: string): boolean {
+  const cleaned = String(rawKey || '').trim().toUpperCase();
+  const match = cleaned.match(/^SC-(\d+)-([A-F0-9]{8})-([A-F0-9]{10})$/);
+  if (!match) return false;
+  const bucket = Number(match[1]);
+  const nonce = match[2];
+  const providedSig = match[3];
+  const currentBucket = Math.floor(Date.now() / (24 * 3600 * 1000));
+  if (bucket < currentBucket - 1 || bucket > currentBucket + 1) return false;
+  const expectedSig = crypto
+    .createHmac('sha256', getKeySigningSecret())
+    .update(`sc_inf:${bucket}:${nonce}`)
+    .digest('hex')
+    .slice(0, 10)
+    .toUpperCase();
+  try {
+    return crypto.timingSafeEqual(Buffer.from(providedSig), Buffer.from(expectedSig));
+  } catch {
+    return false;
+  }
+}
+
+function getAdConfig(): PlatformAdConfig {
+  const stored = readVaultJson<Partial<PlatformAdConfig>>(AD_CONFIG_KEY)?.data || {};
+  const provider: AdProviderType =
+    stored.provider === 'adsense' || stored.provider === 'custom_banner'
+      ? stored.provider
+      : 'smartlink';
+  return {
+    enabled: stored.enabled !== false,
+    provider,
+    sponsorTitle: String(stored.sponsorTitle || 'Study Cloud Sponsor Ad · Free 24h Infinity Pro').slice(0, 140),
+    sponsorSubtitle: String(
+      stored.sponsorSubtitle ||
+        'Watch a short sponsor ad or verify a free access key to unlock Khazana, Complimentary Batches & Test Pass for 24 hours.'
+    ).slice(0, 280),
+    adClickUrl: sanitizeSafeHttpUrl(stored.adClickUrl),
+    bannerImageUrl: sanitizeSafeHttpUrl(stored.bannerImageUrl),
+    adsenseClientId: /^ca-pub-\d{10,20}$/.test(String(stored.adsenseClientId || '').trim())
+      ? String(stored.adsenseClientId).trim()
+      : '',
+    adsenseSlotId: /^\d{5,20}$/.test(String(stored.adsenseSlotId || '').trim())
+      ? String(stored.adsenseSlotId).trim()
+      : '',
+    countdownSeconds: Math.min(45, Math.max(5, Number(stored.countdownSeconds || 10))),
+    unlockHours: Math.min(168, Math.max(1, Number(stored.unlockHours || 24))),
+    shortenerEnabled: stored.shortenerEnabled !== false,
+    shortenerUrl: sanitizeSafeHttpUrl(stored.shortenerUrl),
+    shortenerApiUrl: sanitizeSafeHttpUrl(stored.shortenerApiUrl),
+    customAccessKey: String(stored.customAccessKey || '').trim().slice(0, 64),
+    updatedAt: Number(stored.updatedAt || Date.now()),
+  };
+}
+
+function sanitizePublicAdConfig(cfg: PlatformAdConfig) {
+  return {
+    enabled: cfg.enabled,
+    provider: cfg.provider,
+    sponsorTitle: cfg.sponsorTitle,
+    sponsorSubtitle: cfg.sponsorSubtitle,
+    adClickUrl: cfg.adClickUrl,
+    bannerImageUrl: cfg.bannerImageUrl,
+    adsenseClientId: cfg.adsenseClientId,
+    adsenseSlotId: cfg.adsenseSlotId,
+    countdownSeconds: cfg.countdownSeconds,
+    unlockHours: cfg.unlockHours,
+    shortenerEnabled: cfg.shortenerEnabled,
+    shortenerUrl: cfg.shortenerUrl,
+    hasShortenerApi: Boolean(cfg.shortenerApiUrl),
+    updatedAt: cfg.updatedAt,
+  };
+}
+
+function getAdStats(): PlatformAdStats {
+  const stored = readVaultJson<Partial<PlatformAdStats>>(AD_STATS_KEY)?.data || {};
+  return {
+    totalAdStarts: Math.max(0, Number(stored.totalAdStarts || 0)),
+    totalInfinityUnlocks: Math.max(0, Number(stored.totalInfinityUnlocks || 0)),
+    totalKeyUnlocks: Math.max(0, Number(stored.totalKeyUnlocks || 0)),
+    lastAdStartAt: Number(stored.lastAdStartAt || 0),
+    lastUnlockedAt: Number(stored.lastUnlockedAt || 0),
+  };
+}
+
+let cachedBooksList: Array<{ id: string; bookName: string; size: string; botLink: string }> | null =
+  null;
+let cachedBooksAt = 0;
+const BOOKS_CACHE_TTL_MS = 15 * 60 * 1000;
+
+async function fetchStudyBooksCatalog(): Promise<
+  Array<{ id: string; bookName: string; size: string; botLink: string }>
+> {
+  if (cachedBooksList && Date.now() - cachedBooksAt < BOOKS_CACHE_TTL_MS) {
+    return cachedBooksList;
+  }
+  try {
+    const res = await fetch(`https://books.studybeepro.site/api.php?nocache=${Date.now()}`, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 StudyCloud/2.0',
+        Accept: 'application/json',
+      },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const json = (await res.json()) as any;
+    const raw = Array.isArray(json?.data) ? json.data : [];
+    const normalized = raw
+      .map((item: any, idx: number) => {
+        const botLink = sanitizeSafeHttpUrl(item?.bot_link);
+        const bookName = String(item?.book_name || '').trim();
+        if (!botLink || !bookName) return null;
+        return {
+          id: String(item?.message_id || idx + 1),
+          bookName,
+          size: String(item?.size || 'PDF').trim(),
+          botLink,
+        };
+      })
+      .filter(Boolean) as Array<{ id: string; bookName: string; size: string; botLink: string }>;
+    if (normalized.length > 0) {
+      cachedBooksList = normalized;
+      cachedBooksAt = Date.now();
+      return normalized;
+    }
+  } catch {
+    // fall through to cached or curated defaults
+  }
+  if (cachedBooksList) return cachedBooksList;
+  return [
+    {
+      id: '3',
+      bookName: 'Tricks of Chemistry — Formula & Reaction Compendium',
+      size: '0.26 MB',
+      botLink: 'https://t.me/Bookstorebee_bot?start=book_3',
+    },
+    {
+      id: '4',
+      bookName: 'Tricks of Chemistry MCQs Practice Set',
+      size: '0.38 MB',
+      botLink: 'https://t.me/Bookstorebee_bot?start=book_4',
+    },
+    {
+      id: '5',
+      bookName: 'Class 10 Endgame Complete Question Bank',
+      size: '94.6 MB',
+      botLink: 'https://t.me/Bookstorebee_bot?start=book_5',
+    },
+    {
+      id: '7',
+      bookName: 'Class 10 English Mock Exam & Grammar Pack',
+      size: '0.34 MB',
+      botLink: 'https://t.me/Bookstorebee_bot?start=book_7',
+    },
+  ];
+}
+
+const NEXT_TOPPERS_BASE = 'https://nt.studybeepro.site';
+let cachedNtBatches: Array<{
+  id: string;
+  title: string;
+  thumbnail: string;
+  category: string;
+}> | null = null;
+let cachedNtBatchesAt = 0;
+const ntGenericCache = new Map<string, { data: any; savedAt: number }>();
+
+function inferNtCategory(title: string): string {
+  const t = title.toLowerCase();
+  if (t.includes('10th') || t.includes('class 10') || /\b10\b/.test(t)) return 'Class 10';
+  if (t.includes('9th') || t.includes('class 9') || /\b9\b/.test(t)) return 'Class 9';
+  if (t.includes('11th') || t.includes('class 11') || /\b11\b/.test(t)) return 'Class 11';
+  if (t.includes('12th') || t.includes('class 12') || /\b12\b/.test(t)) return 'Class 12';
+  if (t.includes('science') || t.includes('pcm') || t.includes('pcb')) return 'Science';
+  if (t.includes('commerce')) return 'Commerce';
+  if (t.includes('humanities')) return 'Humanities';
+  if (t.includes('olymp') || t.includes('cuet')) return 'Competitive';
+  return 'Boards & Foundation';
+}
+
+function extractNtYoutubeEmbed(rawUrl: string): string | null {
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.toLowerCase();
+    let vid = '';
+    if (host.includes('youtu.be')) {
+      vid = u.pathname.replace(/^\/+/, '').split('/')[0] || '';
+    } else if (host.includes('youtube.com')) {
+      if (u.pathname.startsWith('/watch')) {
+        vid = u.searchParams.get('v') || '';
+      } else if (u.pathname.startsWith('/embed/') || u.pathname.startsWith('/live/')) {
+        vid = u.pathname.split('/')[2] || '';
+      } else if (u.pathname.startsWith('/shorts/')) {
+        vid = u.pathname.split('/')[2] || '';
+      }
+    }
+    if (vid && /^[a-zA-Z0-9_-]{6,20}$/.test(vid)) {
+      return `https://www.youtube.com/embed/${vid}?autoplay=1&rel=0&modestbranding=1`;
+    }
+  } catch {
+    // not youtube
+  }
+  return null;
+}
+
+async function fetchNtBatchesCatalog() {
+  if (cachedNtBatches && Date.now() - cachedNtBatchesAt < 15 * 60 * 1000) {
+    return cachedNtBatches;
+  }
+  try {
+    const res = await fetch(`${NEXT_TOPPERS_BASE}/batches.json`, {
+      headers: { 'User-Agent': 'Mozilla/5.0 StudyCloud/2.0', Accept: 'application/json' },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const json = (await res.json()) as any;
+    const rawList = [
+      ...(Array.isArray(json?.new) ? json.new : []),
+      ...(Array.isArray(json?.old) ? json.old : []),
+      ...(Array.isArray(json) ? json : []),
+    ];
+    const seen = new Set<string>();
+    const normalized: Array<{ id: string; title: string; thumbnail: string; category: string }> =
+      [];
+    for (const item of rawList) {
+      const id = String(item?.id || '').trim();
+      const title = String(item?.title || '').trim();
+      if (!id || !/^\d{1,10}$/.test(id) || !title || seen.has(id)) continue;
+      seen.add(id);
+      normalized.push({
+        id,
+        title,
+        thumbnail: sanitizeSafeHttpUrl(item?.thumbnail),
+        category: inferNtCategory(title),
+      });
+    }
+    if (normalized.length > 0) {
+      cachedNtBatches = normalized;
+      cachedNtBatchesAt = Date.now();
+      return normalized;
+    }
+  } catch {
+    // fallback below
+  }
+  return cachedNtBatches || [];
+}
 
 function getSeedCourses() {
   const now = Date.now();
@@ -1491,5 +1803,469 @@ export function registerPlatformRoutes(app: express.Application, wsHub: Platform
     list.unshift(coupon);
     writeVaultJson(COUPONS_KEY, list);
     return res.json({ success: true, coupon });
+  });
+
+  // 10. Infinity Pro Rewarded Ad Gate & Creator Monetization Routes
+  app.get('/api/platform/ads/config', async (req, res) => {
+    const config = getAdConfig();
+    let unlocked = !config.enabled;
+    let expiresAt = 0;
+    const token = extractBearerToken(req);
+    if (token) {
+      const user = await verifyFirebaseIdToken(token);
+      if (user) {
+        const unlocks = readVaultJson<Record<string, number>>(INFINITY_UNLOCKS_KEY)?.data || {};
+        const exp = Number(unlocks[user.uid] || 0);
+        if (exp > Date.now()) {
+          unlocked = true;
+          expiresAt = exp;
+        }
+      }
+    }
+    return res.json({
+      success: true,
+      config: sanitizePublicAdConfig(config),
+      unlockStatus: { unlocked, expiresAt },
+    });
+  });
+
+  app.post('/api/platform/ads/start', (_req, res) => {
+    const stats = getAdStats();
+    stats.totalAdStarts += 1;
+    stats.lastAdStartAt = Date.now();
+    writeVaultJson(AD_STATS_KEY, stats);
+    return res.json({
+      success: true,
+      startedAt: stats.lastAdStartAt,
+    });
+  });
+
+  app.post('/api/platform/infinity/unlock', async (req, res) => {
+    const config = getAdConfig();
+    const watchedSeconds = Number(req.body?.watchedSeconds || 0);
+    if (config.enabled && watchedSeconds < Math.max(3, config.countdownSeconds - 1)) {
+      return res.status(400).json({
+        success: false,
+        message: `Please watch the full ${config.countdownSeconds}s ad to unlock Infinity Pro.`,
+      });
+    }
+
+    const stats = getAdStats();
+    stats.totalInfinityUnlocks += 1;
+    stats.lastUnlockedAt = Date.now();
+    writeVaultJson(AD_STATS_KEY, stats);
+
+    const expiresAt = Date.now() + config.unlockHours * 3600 * 1000;
+    const token = extractBearerToken(req);
+    if (token) {
+      const user = await verifyFirebaseIdToken(token);
+      if (user) {
+        const unlocks = readVaultJson<Record<string, number>>(INFINITY_UNLOCKS_KEY)?.data || {};
+        const now = Date.now();
+        const pruned: Record<string, number> = {};
+        for (const [k, v] of Object.entries(unlocks)) {
+          if (typeof v === 'number' && v > now) pruned[k] = v;
+        }
+        pruned[user.uid] = expiresAt;
+        writeVaultJson(INFINITY_UNLOCKS_KEY, pruned);
+      }
+    }
+
+    return res.json({
+      success: true,
+      unlocked: true,
+      expiresAt,
+      unlockHours: config.unlockHours,
+    });
+  });
+
+  // Shortener / DeltaStudy-style Key Generation & Verification
+  app.post('/api/platform/infinity/generate-key-link', async (req, res) => {
+    const config = getAdConfig();
+    const rawOrigin = sanitizeSafeHttpUrl(req.body?.origin || req.headers.origin);
+    const fallbackOrigin = `${req.protocol}://${req.get('host') || 'localhost:3000'}`;
+    const baseOrigin = (rawOrigin || fallbackOrigin).replace(/\/$/, '');
+    const { key } = buildSignedAccessKey(0);
+    const callbackUrl = `${baseOrigin}/?sc_verify_key=${encodeURIComponent(key)}`;
+
+    let verifyUrl = callbackUrl;
+    let usedExternalShortener = false;
+
+    if (config.shortenerApiUrl) {
+      try {
+        const apiTemplate = config.shortenerApiUrl.includes('{URL}')
+          ? config.shortenerApiUrl.replace(/\{URL\}/g, encodeURIComponent(callbackUrl))
+          : `${config.shortenerApiUrl}${config.shortenerApiUrl.includes('?') ? '&' : '?'}url=${encodeURIComponent(callbackUrl)}`;
+        const apiRes = await fetch(apiTemplate, { signal: AbortSignal.timeout(8000) });
+        const apiJson = (await apiRes.json().catch(() => ({}))) as any;
+        const candidate = sanitizeSafeHttpUrl(
+          apiJson?.shortenedUrl || apiJson?.short_url || apiJson?.url || apiJson?.link
+        );
+        if (candidate) {
+          verifyUrl = candidate;
+          usedExternalShortener = true;
+        }
+      } catch {
+        // fallback cleanly to configured shortenerUrl or callbackUrl
+      }
+    }
+
+    if (!usedExternalShortener && config.shortenerUrl) {
+      verifyUrl = config.shortenerUrl;
+      usedExternalShortener = true;
+    }
+
+    return res.json({
+      success: true,
+      verifyUrl,
+      callbackUrl,
+      usedExternalShortener,
+      sampleKey: usedExternalShortener ? undefined : key,
+      unlockHours: config.unlockHours,
+    });
+  });
+
+  app.post('/api/platform/infinity/verify-key', async (req, res) => {
+    const config = getAdConfig();
+    const submittedKey = String(req.body?.key || '').trim();
+    if (!submittedKey) {
+      return res.status(400).json({ success: false, message: 'Please enter a valid access key.' });
+    }
+
+    let valid = verifySignedAccessKey(submittedKey);
+    if (!valid && config.customAccessKey) {
+      const a = Buffer.from(submittedKey.toUpperCase());
+      const b = Buffer.from(config.customAccessKey.toUpperCase());
+      if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+        valid = true;
+      }
+    }
+
+    if (!valid) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid or expired Access Key. Generate a fresh verification key and try again.',
+      });
+    }
+
+    const stats = getAdStats();
+    stats.totalKeyUnlocks += 1;
+    stats.totalInfinityUnlocks += 1;
+    stats.lastUnlockedAt = Date.now();
+    writeVaultJson(AD_STATS_KEY, stats);
+
+    const expiresAt = Date.now() + config.unlockHours * 3600 * 1000;
+    const token = extractBearerToken(req);
+    if (token) {
+      const user = await verifyFirebaseIdToken(token);
+      if (user) {
+        const unlocks = readVaultJson<Record<string, number>>(INFINITY_UNLOCKS_KEY)?.data || {};
+        const now = Date.now();
+        const pruned: Record<string, number> = {};
+        for (const [k, v] of Object.entries(unlocks)) {
+          if (typeof v === 'number' && v > now) pruned[k] = v;
+        }
+        pruned[user.uid] = expiresAt;
+        writeVaultJson(INFINITY_UNLOCKS_KEY, pruned);
+      }
+    }
+
+    return res.json({
+      success: true,
+      unlocked: true,
+      expiresAt,
+      unlockHours: config.unlockHours,
+    });
+  });
+
+  // 11. Free Study Books Catalog Proxy (4,700+ Study Books from StudyBeePro)
+  app.get('/api/platform/books', async (_req, res) => {
+    const books = await fetchStudyBooksCatalog();
+    return res.json({
+      success: true,
+      total: books.length,
+      books,
+    });
+  });
+
+  // 12. Next Toppers In-App Integration Routes
+  app.get('/api/platform/next-toppers/batches', async (_req, res) => {
+    const batches = await fetchNtBatchesCatalog();
+    return res.json({
+      success: true,
+      total: batches.length,
+      batches,
+    });
+  });
+
+  app.get('/api/platform/next-toppers/course/:courseId/overview', async (req, res) => {
+    const courseId = String(req.params.courseId || '').trim();
+    if (!/^\d{1,10}$/.test(courseId)) {
+      return res.status(400).json({ success: false, message: 'Invalid courseId.' });
+    }
+    const cacheKey = `ov:${courseId}`;
+    const cached = ntGenericCache.get(cacheKey);
+    if (cached && Date.now() - cached.savedAt < 10 * 60 * 1000) {
+      return res.json(cached.data);
+    }
+
+    try {
+      const upstream = await fetch(
+        `${NEXT_TOPPERS_BASE}/api.php?action=overview&course_id=${encodeURIComponent(courseId)}`,
+        {
+          headers: { 'User-Agent': 'Mozilla/5.0 StudyCloud/2.0', Accept: 'application/json' },
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+      const json = (await upstream.json()) as any;
+      if (!upstream.ok || !json?.success || !Array.isArray(json?.data)) {
+        return res.status(502).json({ success: false, message: 'Could not load Next Toppers course overview.' });
+      }
+
+      const tabs = json.data;
+      const contentTab = tabs.find((t: any) => t?.type === 'content') || tabs[0];
+      const overviewTab = tabs.find((t: any) => t?.type === 'overview');
+      let title = '';
+      let thumbnail = '';
+      if (overviewTab && Array.isArray(overviewTab.data)) {
+        const detailsBlock = overviewTab.data.find((b: any) => b?.layout_type === 'details');
+        const detailItem = detailsBlock?.layout_data?.[0];
+        if (detailItem) {
+          title = String(detailItem.title || '').trim();
+          thumbnail = sanitizeSafeHttpUrl(detailItem.thumbnail);
+        }
+      }
+
+      const payload = {
+        success: true,
+        courseId,
+        title,
+        thumbnail,
+        contentTabId: contentTab?.tab_id ? String(contentTab.tab_id) : '',
+      };
+      ntGenericCache.set(cacheKey, { data: payload, savedAt: Date.now() });
+      return res.json(payload);
+    } catch {
+      return res.status(502).json({ success: false, message: 'Failed to reach Next Toppers course overview.' });
+    }
+  });
+
+  app.get('/api/platform/next-toppers/course/:courseId/content', async (req, res) => {
+    const courseId = String(req.params.courseId || '').trim();
+    const tabId = String(req.query.tabId || '').trim();
+    const folderId = String(req.query.folderId || '0').trim() || '0';
+    const page = Math.min(50, Math.max(1, Number(req.query.page || 1)));
+    const limit = 100;
+
+    if (!/^\d{1,10}$/.test(courseId) || !/^\d{1,10}$/.test(tabId) || !/^\d{1,12}$/.test(folderId)) {
+      return res.status(400).json({ success: false, message: 'Invalid Next Toppers query parameters.' });
+    }
+
+    const cacheKey = `cnt:${courseId}:${tabId}:${folderId}:${page}`;
+    const cached = ntGenericCache.get(cacheKey);
+    if (cached && Date.now() - cached.savedAt < 5 * 60 * 1000) {
+      return res.json(cached.data);
+    }
+
+    try {
+      const upstream = await fetch(
+        `${NEXT_TOPPERS_BASE}/api.php?action=content&course_id=${encodeURIComponent(
+          courseId
+        )}&tab_id=${encodeURIComponent(tabId)}&folder_id=${encodeURIComponent(
+          folderId
+        )}&page=${page}&limit=${limit}`,
+        {
+          headers: { 'User-Agent': 'Mozilla/5.0 StudyCloud/2.0', Accept: 'application/json' },
+          signal: AbortSignal.timeout(12000),
+        }
+      );
+      const json = (await upstream.json()) as any;
+      const rawItems = Array.isArray(json?.data) ? json.data : [];
+
+      const items = rawItems.map((item: any, idx: number) => {
+        const d = item?.data || {};
+        const entityId = String(item?.entity_id || d?.id || `${folderId}_${idx}`);
+        const rawTitle = String(item?.title || 'Untitled').trim();
+        let kind: 'folder' | 'video' | 'pdf' | 'test' = 'pdf';
+        if (item?.type === 'folder') kind = 'folder';
+        else if (item?.type === 'test' || d?.file_type === 5) kind = 'test';
+        else if (d?.file_type === 2 || d?.content_type === 2) kind = 'video';
+
+        const cc = d?.content_counts || {};
+        const counts =
+          kind === 'folder'
+            ? {
+                folders: Number(cc?.folders?.total || 0),
+                videos: Number(cc?.video?.free || 0) + Number(cc?.video?.paid || 0),
+                pdfs: Number(cc?.pdf?.free || 0) + Number(cc?.pdf?.paid || 0),
+                tests: Number(cc?.test?.free || 0) + Number(cc?.test?.paid || 0),
+              }
+            : undefined;
+
+        return {
+          id: `${courseId}_${entityId}`,
+          entityId,
+          title: rawTitle,
+          kind,
+          thumbnail: sanitizeSafeHttpUrl(d?.thumbnail),
+          durationSeconds: Number(d?.duration || 0) || undefined,
+          createdAt: Number(d?.created_at || item?.created_at || 0) || undefined,
+          counts,
+        };
+      });
+
+      const totalCount =
+        Number(json?.total ?? json?.total_count ?? json?.pagination?.total ?? 0) || null;
+      const payload = {
+        success: true,
+        courseId,
+        folderId,
+        page,
+        hasMore: totalCount ? page * limit < totalCount : items.length >= limit,
+        items,
+      };
+      ntGenericCache.set(cacheKey, { data: payload, savedAt: Date.now() });
+      return res.json(payload);
+    } catch {
+      return res.status(502).json({ success: false, message: 'Could not load Next Toppers folder items.' });
+    }
+  });
+
+  app.get('/api/platform/next-toppers/resolve', async (req, res) => {
+    const courseId = String(req.query.courseId || '').trim();
+    const contentId = String(req.query.contentId || '').trim();
+    if (!/^\d{1,10}$/.test(courseId) || !/^\d{1,12}$/.test(contentId)) {
+      return res.status(400).json({ success: false, message: 'Invalid courseId or contentId.' });
+    }
+
+    try {
+      const upstream = await fetch(
+        `${NEXT_TOPPERS_BASE}/mj.php?content_id=${encodeURIComponent(
+          contentId
+        )}&course_id=${encodeURIComponent(courseId)}`,
+        {
+          headers: { 'User-Agent': 'Mozilla/5.0 StudyCloud/2.0', Accept: 'application/json' },
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+      const json = (await upstream.json()) as any;
+      const d = json?.data || {};
+      const fileUrl = sanitizeSafeHttpUrl(d?.file_url);
+      if (!json?.success || !fileUrl) {
+        return res.status(404).json({
+          success: false,
+          message: 'Media or PDF link not available for this Next Toppers item.',
+        });
+      }
+
+      const youtubeEmbedUrl = extractNtYoutubeEmbed(fileUrl);
+      const isPdf = d?.file_type === 1 || /\.pdf(\?|$)/i.test(fileUrl);
+      const isDirectMp4 = /\.mp4(\?|$)/i.test(fileUrl);
+
+      return res.json({
+        success: true,
+        title: String(d?.title || 'Next Toppers Lecture').trim(),
+        thumbnail: sanitizeSafeHttpUrl(d?.thumbnail),
+        fileUrl,
+        isPdf,
+        isYoutube: Boolean(youtubeEmbedUrl),
+        youtubeEmbedUrl: youtubeEmbedUrl || undefined,
+        isDirectMp4,
+        hlsProxyUrl: youtubeEmbedUrl || isPdf ? '' : `/api/hls-proxy?url=${encodeURIComponent(fileUrl)}`,
+      });
+    } catch {
+      return res.status(502).json({ success: false, message: 'Failed to resolve Next Toppers media.' });
+    }
+  });
+
+  app.get('/api/platform/admin/ad-config', requireAdminUser, (_req, res) => {
+    return res.json({
+      success: true,
+      config: getAdConfig(),
+      stats: getAdStats(),
+    });
+  });
+
+  app.put('/api/platform/admin/ad-config', requireAdminUser, (req, res) => {
+    const b = req.body || {};
+    const prev = getAdConfig();
+    const rawClick = String(b.adClickUrl ?? prev.adClickUrl).trim();
+    const rawBanner = String(b.bannerImageUrl ?? prev.bannerImageUrl).trim();
+    const rawShortenerUrl = String(b.shortenerUrl ?? prev.shortenerUrl).trim();
+    const rawShortenerApi = String(b.shortenerApiUrl ?? prev.shortenerApiUrl).trim();
+
+    const sanitizedClick = rawClick ? sanitizeSafeHttpUrl(rawClick) : '';
+    const sanitizedBanner = rawBanner ? sanitizeSafeHttpUrl(rawBanner) : '';
+    const sanitizedShortenerUrl = rawShortenerUrl ? sanitizeSafeHttpUrl(rawShortenerUrl) : '';
+    const sanitizedShortenerApi = rawShortenerApi ? sanitizeSafeHttpUrl(rawShortenerApi) : '';
+
+    if (rawClick && !sanitizedClick) {
+      return res.status(400).json({
+        success: false,
+        message: 'Ad / SmartLink URL must start with https:// or http://.',
+      });
+    }
+    if (rawBanner && !sanitizedBanner) {
+      return res.status(400).json({
+        success: false,
+        message: 'Banner Image URL must start with https:// or http://.',
+      });
+    }
+    if (rawShortenerUrl && !sanitizedShortenerUrl) {
+      return res.status(400).json({
+        success: false,
+        message: 'Shortener URL must start with https:// or http://.',
+      });
+    }
+    if (rawShortenerApi && !sanitizedShortenerApi) {
+      return res.status(400).json({
+        success: false,
+        message: 'Shortener API URL must start with https:// or http://.',
+      });
+    }
+
+    const rawAdsenseClient = String(b.adsenseClientId ?? prev.adsenseClientId).trim();
+    const rawAdsenseSlot = String(b.adsenseSlotId ?? prev.adsenseSlotId).trim();
+    if (rawAdsenseClient && !/^ca-pub-\d{10,20}$/.test(rawAdsenseClient)) {
+      return res.status(400).json({
+        success: false,
+        message: 'AdSense Publisher ID must look like ca-pub-1234567890123456.',
+      });
+    }
+    if (rawAdsenseSlot && !/^\d{5,20}$/.test(rawAdsenseSlot)) {
+      return res.status(400).json({
+        success: false,
+        message: 'AdSense Slot ID must contain digits only.',
+      });
+    }
+
+    const provider: AdProviderType =
+      b.provider === 'adsense' || b.provider === 'custom_banner' ? b.provider : 'smartlink';
+
+    const nextConfig: PlatformAdConfig = {
+      enabled: b.enabled !== undefined ? Boolean(b.enabled) : prev.enabled,
+      provider,
+      sponsorTitle: String(b.sponsorTitle || prev.sponsorTitle).trim().slice(0, 140),
+      sponsorSubtitle: String(b.sponsorSubtitle || prev.sponsorSubtitle).trim().slice(0, 280),
+      adClickUrl: sanitizedClick,
+      bannerImageUrl: sanitizedBanner,
+      adsenseClientId: rawAdsenseClient,
+      adsenseSlotId: rawAdsenseSlot,
+      countdownSeconds: Math.min(45, Math.max(5, Number(b.countdownSeconds || prev.countdownSeconds))),
+      unlockHours: Math.min(168, Math.max(1, Number(b.unlockHours || prev.unlockHours))),
+      shortenerEnabled:
+        b.shortenerEnabled !== undefined ? Boolean(b.shortenerEnabled) : prev.shortenerEnabled,
+      shortenerUrl: sanitizedShortenerUrl,
+      shortenerApiUrl: sanitizedShortenerApi,
+      customAccessKey: String(b.customAccessKey ?? prev.customAccessKey).trim().slice(0, 64),
+      updatedAt: Date.now(),
+    };
+
+    writeVaultJson(AD_CONFIG_KEY, nextConfig);
+    return res.json({
+      success: true,
+      config: nextConfig,
+      stats: getAdStats(),
+    });
   });
 }

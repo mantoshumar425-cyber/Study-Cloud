@@ -10,8 +10,17 @@ import {
   HelpCircle,
   CheckCircle2,
   AlertTriangle,
+  Crown,
+  IndianRupee,
 } from 'lucide-react';
-import { DoubtTicket, LiveClassSession, PlatformCourse } from '../types';
+import {
+  AdProviderType,
+  DoubtTicket,
+  InfinityAdConfig,
+  InfinityAdStats,
+  LiveClassSession,
+  PlatformCourse,
+} from '../types';
 import { useAuth } from '../contexts/AuthContext';
 
 export const AdminDashboardView: React.FC = () => {
@@ -45,6 +54,32 @@ export const AdminDashboardView: React.FC = () => {
   const [couponPercent, setCouponPercent] = useState('15');
   const [replyMap, setReplyMap] = useState<Record<string, string>>({});
 
+  // Rewarded Ad / Infinity Pro Monetization Settings
+  const [adConfig, setAdConfig] = useState<InfinityAdConfig>({
+    enabled: true,
+    provider: 'smartlink',
+    sponsorTitle: 'Study Cloud Sponsor Ad · Free 24h Infinity Pro',
+    sponsorSubtitle:
+      'Watch a short sponsor ad to support Study Cloud and unlock Khazana, Complimentary Batches & Test Pass free.',
+    adClickUrl: '',
+    bannerImageUrl: '',
+    adsenseClientId: '',
+    adsenseSlotId: '',
+    countdownSeconds: 10,
+    unlockHours: 24,
+    shortenerEnabled: true,
+    shortenerUrl: '',
+    shortenerApiUrl: '',
+    customAccessKey: '',
+  });
+  const [adStats, setAdStats] = useState<InfinityAdStats>({
+    totalAdStarts: 0,
+    totalInfinityUnlocks: 0,
+    totalKeyUnlocks: 0,
+    lastAdStartAt: 0,
+    lastUnlockedAt: 0,
+  });
+
   const loadAll = async () => {
     void fetch('/api/platform/courses')
       .then((r) => r.json())
@@ -61,6 +96,12 @@ export const AdminDashboardView: React.FC = () => {
       void fetch('/api/doubts', { headers: { Authorization: `Bearer ${token}` } })
         .then((r) => r.json())
         .then((d) => d?.success && setDoubts(d.doubts || []));
+      void fetch('/api/platform/admin/ad-config', { headers: { Authorization: `Bearer ${token}` } })
+        .then((r) => r.json())
+        .then((d) => {
+          if (d?.success && d.config) setAdConfig(d.config);
+          if (d?.success && d.stats) setAdStats(d.stats);
+        });
     }
   };
 
@@ -154,6 +195,207 @@ export const AdminDashboardView: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Infinity Pro Monetization & Rewarded Ad Settings */}
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          const ok = await adminPost('/api/platform/admin/ad-config', adConfig, 'PUT');
+          if (ok) {
+            setMsg('Infinity Pro Monetization & Ad settings saved!');
+          }
+        }}
+        className="rounded-2xl border border-[#5A4BDA]/35 bg-[var(--card-bg)] p-5 space-y-4 shadow-sm"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-['Sora'] text-base font-extrabold flex items-center gap-2">
+              <IndianRupee className="h-4 w-4 text-emerald-500" />
+              <span>Infinity Pro Monetization &amp; Rewarded Ad Settings</span>
+            </h2>
+            <p className="text-xs text-[var(--text-secondary)]">
+              Paste your Adsterra / Monetag Direct SmartLink, Google AdSense Publisher ID, or Sponsor Banner URL to earn when students unlock Infinity Pro.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs font-bold tabular-nums">
+            <div className="rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-3 py-1.5">
+              Ad Views: <span className="text-[var(--primary-color)]">{adStats.totalAdStarts}</span>
+            </div>
+            <div className="rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-3 py-1.5">
+              Key Unlocks: <span className="text-amber-500">{adStats.totalKeyUnlocks || 0}</span>
+            </div>
+            <div className="rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-3 py-1.5">
+              Total Unlocks: <span className="text-emerald-500">{adStats.totalInfinityUnlocks}</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+          <label className="flex items-center justify-between rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-3.5 py-2.5 font-bold cursor-pointer">
+            <span className="flex items-center gap-1.5">
+              <Crown className="h-4 w-4 text-amber-500" />
+              <span>Require Ad for Infinity Pro</span>
+            </span>
+            <input
+              type="checkbox"
+              checked={adConfig.enabled}
+              onChange={(e) => setAdConfig((prev) => ({ ...prev, enabled: e.target.checked }))}
+              className="h-4 w-4 accent-[#5A4BDA]"
+            />
+          </label>
+
+          <select
+            value={adConfig.provider}
+            onChange={(e) =>
+              setAdConfig((prev) => ({ ...prev, provider: e.target.value as AdProviderType }))
+            }
+            className="rounded-xl border border-[var(--card-border)] bg-[var(--bg-primary)] px-3 py-2.5 text-xs font-bold"
+          >
+            <option value="smartlink">Direct Link / SmartLink (Adsterra / Monetag)</option>
+            <option value="adsense">Google AdSense Display / Rewarded Unit</option>
+            <option value="custom_banner">Custom Sponsor Banner + Click Link</option>
+          </select>
+
+          <div className="grid grid-cols-2 gap-2">
+            <input
+              type="number"
+              min="5"
+              max="45"
+              value={adConfig.countdownSeconds}
+              onChange={(e) =>
+                setAdConfig((prev) => ({
+                  ...prev,
+                  countdownSeconds: Math.min(45, Math.max(5, Number(e.target.value || 10))),
+                }))
+              }
+              title="Ad Countdown (Seconds)"
+              placeholder="Ad Seconds (10)"
+              className="rounded-xl border border-[var(--card-border)] bg-[var(--bg-primary)] px-3 py-2 text-xs font-mono"
+            />
+            <input
+              type="number"
+              min="1"
+              max="168"
+              value={adConfig.unlockHours}
+              onChange={(e) =>
+                setAdConfig((prev) => ({
+                  ...prev,
+                  unlockHours: Math.min(168, Math.max(1, Number(e.target.value || 24))),
+                }))
+              }
+              title="Unlock Validity (Hours)"
+              placeholder="Pass Hours (24)"
+              className="rounded-xl border border-[var(--card-border)] bg-[var(--bg-primary)] px-3 py-2 text-xs font-mono"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+          <input
+            type="url"
+            value={adConfig.adClickUrl}
+            onChange={(e) => setAdConfig((prev) => ({ ...prev, adClickUrl: e.target.value }))}
+            placeholder="Direct Ad / SmartLink URL (https://... Adsterra / Monetag / Sponsor)"
+            className="w-full rounded-xl border border-[var(--card-border)] bg-[var(--bg-primary)] px-3 py-2.5 text-xs"
+          />
+          <input
+            type="url"
+            value={adConfig.bannerImageUrl}
+            onChange={(e) => setAdConfig((prev) => ({ ...prev, bannerImageUrl: e.target.value }))}
+            placeholder="Optional Sponsor Banner Image URL (https://...)"
+            className="w-full rounded-xl border border-[var(--card-border)] bg-[var(--bg-primary)] px-3 py-2.5 text-xs"
+          />
+          <input
+            type="text"
+            value={adConfig.adsenseClientId}
+            onChange={(e) => setAdConfig((prev) => ({ ...prev, adsenseClientId: e.target.value }))}
+            placeholder="Google AdSense Publisher ID (e.g. ca-pub-1234567890123456)"
+            className="w-full rounded-xl border border-[var(--card-border)] bg-[var(--bg-primary)] px-3 py-2.5 text-xs font-mono"
+          />
+          <input
+            type="text"
+            value={adConfig.adsenseSlotId}
+            onChange={(e) => setAdConfig((prev) => ({ ...prev, adsenseSlotId: e.target.value }))}
+            placeholder="Google AdSense Ad Slot ID (digits only)"
+            className="w-full rounded-xl border border-[var(--card-border)] bg-[var(--bg-primary)] px-3 py-2.5 text-xs font-mono"
+          />
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+          <input
+            type="text"
+            value={adConfig.sponsorTitle}
+            onChange={(e) => setAdConfig((prev) => ({ ...prev, sponsorTitle: e.target.value }))}
+            placeholder="Sponsor Card Headline"
+            className="w-full rounded-xl border border-[var(--card-border)] bg-[var(--bg-primary)] px-3 py-2.5 text-xs"
+          />
+          <input
+            type="text"
+            value={adConfig.sponsorSubtitle}
+            onChange={(e) => setAdConfig((prev) => ({ ...prev, sponsorSubtitle: e.target.value }))}
+            placeholder="Student Unlock Message"
+            className="w-full rounded-xl border border-[var(--card-border)] bg-[var(--bg-primary)] px-3 py-2.5 text-xs"
+          />
+        </div>
+
+        {/* DeltaStudy-style Shortener / Key Verification Settings */}
+        <div className="rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-3.5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-extrabold text-[var(--text-primary)]">
+              Shortener &amp; 24h Access Key Verification (DeltaStudy Style)
+            </span>
+            <label className="inline-flex items-center gap-2 text-xs font-bold cursor-pointer">
+              <input
+                type="checkbox"
+                checked={adConfig.shortenerEnabled !== false}
+                onChange={(e) =>
+                  setAdConfig((prev) => ({ ...prev, shortenerEnabled: e.target.checked }))
+                }
+                className="h-4 w-4 accent-[#5A4BDA]"
+              />
+              <span>Allow Key Verify / Shortener Unlock</span>
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
+            <input
+              type="url"
+              value={adConfig.shortenerApiUrl || ''}
+              onChange={(e) =>
+                setAdConfig((prev) => ({ ...prev, shortenerApiUrl: e.target.value }))
+              }
+              placeholder="Shortener API URL (https://api.gplinks.com/api?api=KEY&url={URL})"
+              className="w-full rounded-xl border border-[var(--card-border)] bg-[var(--bg-primary)] px-3 py-2 text-xs"
+            />
+            <input
+              type="url"
+              value={adConfig.shortenerUrl || ''}
+              onChange={(e) => setAdConfig((prev) => ({ ...prev, shortenerUrl: e.target.value }))}
+              placeholder="Static Shortener Link (optional fallback URL)"
+              className="w-full rounded-xl border border-[var(--card-border)] bg-[var(--bg-primary)] px-3 py-2 text-xs"
+            />
+            <input
+              type="text"
+              value={adConfig.customAccessKey || ''}
+              onChange={(e) =>
+                setAdConfig((prev) => ({ ...prev, customAccessKey: e.target.value }))
+              }
+              placeholder="Fixed / Daily Access Key (optional, e.g. STUDY24)"
+              className="w-full rounded-xl border border-[var(--card-border)] bg-[var(--bg-primary)] px-3 py-2 text-xs font-mono"
+            />
+          </div>
+        </div>
+
+        <div className="flex justify-end">
+          <button
+            type="submit"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#5A4BDA] hover:bg-[#4B3CC4] px-5 py-2.5 text-xs font-extrabold text-white shadow-sm transition whitespace-nowrap"
+          >
+            <IndianRupee className="h-3.5 w-3.5" />
+            <span>Save Monetization Settings</span>
+          </button>
+        </div>
+      </form>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         {/* Create Course */}

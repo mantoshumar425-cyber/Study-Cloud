@@ -56,6 +56,12 @@ import { BatchCourseFolderExplorer } from './batch/BatchCourseFolderExplorer';
 import { BatchDescriptionTab } from './batch/BatchDescriptionTab';
 import { BatchInfinityTab, StudyMaterialCardItem } from './batch/BatchInfinityTab';
 import { BatchScheduleTab } from './batch/BatchScheduleTab';
+import { InfinityAdGateModal } from './InfinityAdGateModal';
+import {
+  fetchInfinityAdStatus,
+  getLocalInfinityUnlock,
+} from '../services/infinityAdService';
+import { useAuth } from '../contexts/AuthContext';
 
 export interface PlayLecturePayload {
   batchId: string;
@@ -110,6 +116,7 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
   onSelectSubBatch,
   onAdventureUpdate,
 }) => {
+  const { getIdToken } = useAuth();
   const [activeTopTab, setActiveTopTab] = useState<BatchTopTab>('classes');
   const [showNoticesView, setShowNoticesView] = useState(false);
 
@@ -118,8 +125,11 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
   const [planIncludesOpen, setPlanIncludesOpen] = useState(true);
   const [showCompareModal, setShowCompareModal] = useState(false);
 
-  // Infinity Tab Sub-View
+  // Infinity Tab Sub-View & Rewarded Ad Unlock State
   const [infinitySubView, setInfinitySubView] = useState<InfinitySubView>('menu');
+  const [infinityUnlock, setInfinityUnlock] = useState(() => getLocalInfinityUnlock());
+  const [showInfinityAdGate, setShowInfinityAdGate] = useState(false);
+  const [infinityAdFeature, setInfinityAdFeature] = useState('Infinity Pro');
 
   // Batch Metadata & Subjects
   const [loadingDetails, setLoadingDetails] = useState(false);
@@ -183,6 +193,36 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [batch, onClose, showCompareModal, noticeLightbox]);
+
+  // Sync Infinity Pro unlock state with server/ad gate setting
+  useEffect(() => {
+    if (!batch) return;
+    setInfinityUnlock(getLocalInfinityUnlock());
+    let cancelled = false;
+    (async () => {
+      try {
+        const token = await getIdToken().catch(() => undefined);
+        const status = await fetchInfinityAdStatus(token || undefined);
+        if (!cancelled) {
+          setInfinityUnlock({ unlocked: status.unlocked, expiresAt: status.expiresAt });
+        }
+      } catch {
+        // fallback to local check
+      }
+    })();
+
+    const onUnlockedEvt = (e: Event) => {
+      const exp = Number((e as CustomEvent)?.detail?.expiresAt || 0);
+      if (exp > Date.now()) {
+        setInfinityUnlock({ unlocked: true, expiresAt: exp });
+      }
+    };
+    window.addEventListener('studycloud-infinity-unlocked', onUnlockedEvt);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('studycloud-infinity-unlocked', onUnlockedEvt);
+    };
+  }, [batch, getIdToken]);
 
   // Load batch details & Today's Schedule when batch changes
   useEffect(() => {
@@ -1017,6 +1057,12 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
               onSelectSubBatch={onSelectSubBatch}
               onToggleLectureComplete={onToggleLectureComplete}
               onPlayLecture={onPlayLecture}
+              infinityUnlocked={infinityUnlock.unlocked}
+              infinityExpiresAt={infinityUnlock.expiresAt}
+              onRequestUnlock={(label) => {
+                setInfinityAdFeature(label || 'Infinity Pro');
+                setShowInfinityAdGate(true);
+              }}
             />
           ) : activeTopTab === 'tests' ? (
             /* TAB 4: TESTS */
@@ -1139,8 +1185,8 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
               </div>
             </div>
 
-            <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 px-3.5 py-2.5 text-xs font-semibold text-emerald-400 text-center">
-              StudyCloud par dono Regular aur Infinity Learning features 100% Free unlocked hain!
+            <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 px-3.5 py-2.5 text-xs font-semibold text-amber-500 text-center">
+              Regular batches 100% Free hain — aur Infinity Pro (Khazana, Complimentary Batches &amp; Test Pass) 1 short ad dekh kar 24 hours ke liye Free unlock hota hai!
             </div>
           </div>
         </div>
@@ -1188,6 +1234,17 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
           </div>
         </div>
       )}
+
+      {/* Infinity Pro Rewarded Ad Gate Modal */}
+      <InfinityAdGateModal
+        open={showInfinityAdGate}
+        featureLabel={infinityAdFeature}
+        onClose={() => setShowInfinityAdGate(false)}
+        onUnlocked={(expiresAt) => {
+          setInfinityUnlock({ unlocked: true, expiresAt });
+          setShowInfinityAdGate(false);
+        }}
+      />
     </div>
   );
 };

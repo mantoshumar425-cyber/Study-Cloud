@@ -201,6 +201,23 @@ function normalizeSubjAlias(raw?: string): string {
   return s;
 }
 
+export function upgradeTeacherPhotoHd(rawUrl?: string): string {
+  const s = String(rawUrl || '')
+    .trim()
+    .replace(/^https?:\/\/cors\.testfile\.eu\.org\//i, 'https://')
+    .replace(/^http:\/\//i, 'https://');
+  if (!s) return '';
+  try {
+    const u = new URL(s);
+    ['w', 'h', 'width', 'height', 'resize', 'fit', 'q', 'quality', 'tr'].forEach((param) => {
+      if (u.searchParams.has(param)) u.searchParams.delete(param);
+    });
+    return u.toString();
+  } catch {
+    return s;
+  }
+}
+
 export function resolveScheduledTeacherVisual(
   item: {
     teacherImage?: string;
@@ -243,14 +260,14 @@ export function resolveScheduledTeacherVisual(
     (item.teacherNames && item.teacherNames.length > 0 ? item.teacherNames[0] : '') ||
     subjTeacherName ||
     '';
-  const teacherImage =
+  const rawImage =
     item.teacherImage ||
     (item.teacherImages && item.teacherImages.length > 0 ? item.teacherImages[0] : '') ||
     subjTeacherImage ||
     item.videoDetails?.image ||
     '';
 
-  return { teacherName, teacherImage };
+  return { teacherName, teacherImage: upgradeTeacherPhotoHd(rawImage) };
 }
 
 export interface NoticeAttachmentItem {

@@ -369,6 +369,9 @@ export type NavTab =
   | 'live'
   | 'khazana'
   | 'pi'
+  | 'books'
+  | 'institutes'
+  | 'next-toppers'
   | 'dpp'
   | 'community'
   | 'test'
@@ -766,3 +769,61 @@ export interface PiSeriesDetailResponse {
   notes: BatchNoteItem[];
 }
 
+export type AdProviderType = 'smartlink' | 'adsense' | 'custom_banner';
+
+export interface InfinityAdConfig {
+  enabled: boolean;
+  provider: AdProviderType;
+  sponsorTitle: string;
+  sponsorSubtitle: string;
+  adClickUrl: string;
+  bannerImageUrl: string;
+  adsenseClientId: string;
+  adsenseSlotId: string;
+  countdownSeconds: number;
+  unlockHours: number;
+  shortenerEnabled?: boolean;
+  shortenerUrl?: string;
+  shortenerApiUrl?: string;
+  customAccessKey?: string;
+  hasShortenerApi?: boolean;
+  updatedAt?: number;
+}
+
+export interface InfinityAdStats {
+  totalAdStarts: number;
+  totalInfinityUnlocks: number;
+  totalKeyUnlocks?: number;
+  lastAdStartAt: number;
+  lastUnlockedAt: number;
+}
+
+export interface StudyBookItem {
+  id: string;
+  bookName: string;
+  size: string;
+  botLink: string;
+}
+
+export interface NextToppersBatchItem {
+  id: string;
+  title: string;
+  thumbnail: string;
+  category: string;
+}
+
+export interface NextToppersContentItem {
+  id: string;
+  entityId: string;
+  title: string;
+  kind: 'folder' | 'video' | 'pdf' | 'test';
+  thumbnail: string;
+  durationSeconds?: number;
+  createdAt?: number;
+  counts?: {
+    folders: number;
+    videos: number;
+    pdfs: number;
+    tests: number;
+  };
+}

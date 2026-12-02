@@ -17,11 +17,17 @@ import {
   ArrowRight,
   BookOpenCheck,
   ClipboardCheck,
+  Crown,
+  Lock,
+  Play,
   Sigma,
   Send,
+  LibraryBig,
+  Building2,
+  CheckCircle2,
 } from 'lucide-react';
 import pwHeroStudyCloudImg from './assets/images/pw_hero_study_cloud_1796237636606.jpg';
-import { AdventureState, BatchItem, WatchHistoryItem, ThemeId, FontStyleId, NavTab, AppControls } from './types';
+import { AdventureState, BatchItem, WatchHistoryItem, ThemeId, NavTab, AppControls } from './types';
 import {
   clearBatchCatalogCache,
   fetchFastBatchesAndHydrate,
@@ -35,10 +41,6 @@ import {
   getStoredTheme,
   prefetchPiHome,
   setStoredTheme,
-  getStoredFontScale,
-  setStoredFontScale,
-  getStoredFontStyle,
-  setStoredFontStyle,
   STUDY_CLOUD_TELEGRAM_URL,
 } from './services/batchService';
 import {
@@ -83,6 +85,15 @@ import { AdminDashboardView } from './components/AdminDashboardView';
 import { AuthModal } from './components/AuthModal';
 import { HomeQuickToolsSection } from './components/HomeQuickToolsSection';
 import { TelegramSplashModal } from './components/TelegramSplashModal';
+import { InfinityAdGateModal } from './components/InfinityAdGateModal';
+import { BooksLibraryView } from './components/BooksLibraryView';
+import { InstitutesHubView } from './components/InstitutesHubView';
+import { NextToppersView } from './components/NextToppersView';
+import {
+  fetchInfinityAdStatus,
+  getLocalInfinityUnlock,
+  verifyInfinityAccessKey,
+} from './services/infinityAdService';
 import { registerDownloadActionHandlers } from './services/lectureDownloadManager';
 import {
   listOfflineLectureMeta,
@@ -94,10 +105,13 @@ import { syncLeaderboardScore } from './services/adventureService';
 const VALID_NAV_TABS: NavTab[] = [
   'dashboard',
   'batches',
+  'next-toppers',
   'live',
   'khazana',
   'pi',
   'dpp',
+  'books',
+  'institutes',
   'community',
   'test',
   'doubts',
@@ -161,13 +175,14 @@ export default function App() {
     }
   });
   const [currentTheme, setCurrentTheme] = useState<ThemeId>('light');
-  const [fontScale, setFontScale] = useState<number>(() => getStoredFontScale());
-  const [fontStyle, setFontStyle] = useState<FontStyleId>(() => getStoredFontStyle());
   const [appControls, setAppControls] = useState<AppControls | null>(null);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isDesktopSidebarCollapsed, setIsDesktopSidebarCollapsed] = useState(false);
   const [isGoalPickerOpen, setIsGoalPickerOpen] = useState(false);
   const [unreadNotifications, setUnreadNotifications] = useState<number>(0);
+  const [infinityUnlock, setInfinityUnlock] = useState(() => getLocalInfinityUnlock());
+  const [showKhazanaAdGate, setShowKhazanaAdGate] = useState(false);
+  const [verifyBannerMsg, setVerifyBannerMsg] = useState<string | null>(null);
 
   // Pagination for large 18k batch catalog
   const [displayCount, setDisplayCount] = useState(36);
@@ -195,19 +210,21 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Initialize theme, favorites, history, offline vault count, and controls
+  // Initialize theme, fixed typography, favorites, history, offline vault count, and controls
   useEffect(() => {
     const savedTheme = getStoredTheme();
     setCurrentTheme(savedTheme);
     setStoredTheme(savedTheme);
 
-    const savedFontScale = getStoredFontScale();
-    setFontScale(savedFontScale);
-    setStoredFontScale(savedFontScale);
-
-    const savedFontStyle = getStoredFontStyle();
-    setFontStyle(savedFontStyle);
-    setStoredFontStyle(savedFontStyle);
+    // Enforce locked clean typography across sessions
+    document.documentElement.style.fontSize = '16px';
+    document.documentElement.removeAttribute('data-font-style');
+    try {
+      localStorage.removeItem('studycloud_font_scale_v1');
+      localStorage.removeItem('studycloud_font_style_v1');
+    } catch {
+      // ignore
+    }
 
     setFavorites(getFavorites());
     setWatchHistory(getWatchHistory());
@@ -245,9 +262,48 @@ export default function App() {
       prefetchPiHome('iit-jee');
     }, 1000);
 
+    void fetchInfinityAdStatus()
+      .then((status) => {
+        setInfinityUnlock({ unlocked: status.unlocked, expiresAt: status.expiresAt });
+      })
+      .catch(() => {});
+
+    // Auto-verify ?sc_verify_key=... callback from external shortener
+    try {
+      const url = new URL(window.location.href);
+      const callbackKey = url.searchParams.get('sc_verify_key');
+      if (callbackKey) {
+        url.searchParams.delete('sc_verify_key');
+        window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+        void verifyInfinityAccessKey(callbackKey)
+          .then((res) => {
+            setInfinityUnlock({ unlocked: true, expiresAt: res.expiresAt });
+            setVerifyBannerMsg(
+              `Infinity Pro unlocked free for ${res.unlockHours} hours! Khazana & Complimentary Batches are ready.`
+            );
+          })
+          .catch(() => {
+            setVerifyBannerMsg(
+              'Access key verification failed or expired. Please generate a fresh key.'
+            );
+          });
+      }
+    } catch {
+      // ignore URL parsing error
+    }
+
+    const onInfinityUnlocked = (e: Event) => {
+      const exp = Number((e as CustomEvent)?.detail?.expiresAt || 0);
+      if (exp > Date.now()) {
+        setInfinityUnlock({ unlocked: true, expiresAt: exp });
+      }
+    };
+    window.addEventListener('studycloud-infinity-unlocked', onInfinityUnlocked);
+
     return () => {
       unsubVault();
       window.clearTimeout(idlePiTimer);
+      window.removeEventListener('studycloud-infinity-unlocked', onInfinityUnlocked);
     };
   }, []);
 
@@ -271,16 +327,6 @@ export default function App() {
   const handleSelectTheme = (theme: ThemeId) => {
     setCurrentTheme(theme);
     setStoredTheme(theme);
-  };
-
-  const handleChangeFontScale = (scale: number) => {
-    const next = setStoredFontScale(scale);
-    setFontScale(next);
-  };
-
-  const handleChangeFontStyle = (style: FontStyleId) => {
-    const next = setStoredFontStyle(style);
-    setFontStyle(next);
   };
 
   const handleToggleFavorite = (batchId: string) => {
@@ -536,6 +582,24 @@ export default function App() {
           </div>
         )}
 
+        {/* Key Verification Callback Banner */}
+        {verifyBannerMsg && (
+          <div className="mx-3 sm:mx-5 lg:mx-6 mt-3 flex items-center justify-between gap-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-2.5 text-xs font-bold text-emerald-700 dark:text-emerald-300 shadow-sm">
+            <div className="flex items-center gap-2 min-w-0">
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
+              <span className="truncate">{verifyBannerMsg}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setVerifyBannerMsg(null)}
+              className="shrink-0 rounded-lg px-2 py-1 hover:bg-emerald-500/15"
+              aria-label="Dismiss notification"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
         {/* Main Content Area */}
         <main className="flex-1 pb-6">
           {currentTab === 'dashboard' ? (
@@ -557,6 +621,29 @@ export default function App() {
             /* VIEW 0C: DAILY PRACTICE PROBLEMS (DPP) */
             <div className="w-full px-3 sm:px-5 lg:px-6 py-4 sm:py-5">
               <DppView />
+            </div>
+          ) : currentTab === 'books' ? (
+            /* VIEW 0C2: FREE BOOKS & MODULES LIBRARY */
+            <div className="w-full px-3 sm:px-5 lg:px-6 py-4 sm:py-5">
+              <BooksLibraryView />
+            </div>
+          ) : currentTab === 'institutes' ? (
+            /* VIEW 0C3: MULTI-INSTITUTE COACHING HUB */
+            <div className="w-full px-3 sm:px-5 lg:px-6 py-4 sm:py-5">
+              <InstitutesHubView
+                onOpenBooks={() => navigateToTab('books')}
+                onOpenNextToppers={() => navigateToTab('next-toppers')}
+              />
+            </div>
+          ) : currentTab === 'next-toppers' ? (
+            /* VIEW 0C4: IN-APP NEXT TOPPERS BATCHES & LECTURES */
+            <div className="w-full px-3 sm:px-5 lg:px-6 py-4 sm:py-5">
+              <NextToppersView
+                onPlayLecture={(lec) => {
+                  setActiveLecture(lec);
+                  handleRefreshHistory();
+                }}
+              />
             </div>
           ) : currentTab === 'doubts' ? (
             /* VIEW 0D: DOUBT SOLVING CENTER */
@@ -641,33 +728,61 @@ export default function App() {
               />
             </div>
           ) : currentTab === 'khazana' ? (
-            /* VIEW 1D: KHAZANA LECTURE VAULT */
+            /* VIEW 1D: KHAZANA LECTURE VAULT (INFINITY PRO AD UNLOCK) */
             <div className="w-full px-3 sm:px-5 lg:px-6 py-4 sm:py-5">
-              <KhazanaExplorer
-                adventureState={adventureState}
-                onToggleLectureComplete={(params) => setAdventureState(toggleLectureCompleted(params))}
-                onPlayLecture={(lec) => {
-                  setActiveLecture({
-                    batchId: lec.batchId,
-                    batchName: lec.batchName,
-                    programId: lec.programId,
-                    subjectId: lec.subjectId,
-                    subjectName: lec.subjectName,
-                    topicId: lec.topicId,
-                    topicName: lec.topicName,
-                    videoId: lec.videoId,
-                    findKey: lec.findKey,
-                    videoDetailsId: lec.videoDetailsId,
-                    typeId: lec.typeId,
-                    title: lec.title,
-                    videoImg: lec.videoImg,
-                    videoType: lec.videoType,
-                    playType: lec.playType,
-                    rawVideoUrl: lec.rawVideoUrl,
-                  });
-                  handleRefreshHistory();
-                }}
-              />
+              {!infinityUnlock.unlocked ? (
+                <div className="mx-auto max-w-2xl rounded-3xl border border-[#5A4BDA]/30 bg-[var(--card-bg)] p-6 sm:p-8 text-center shadow-lg space-y-5">
+                  <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-[#5A4BDA] to-amber-500 text-white shadow-md">
+                    <Crown className="h-8 w-8" />
+                  </div>
+                  <div className="space-y-2">
+                    <div className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500/15 px-3 py-1 text-xs font-extrabold text-amber-500">
+                      <Lock className="h-3.5 w-3.5" />
+                      <span>Infinity Pro Feature · Watch 1 Ad to Unlock</span>
+                    </div>
+                    <h2 className="font-['Sora'] text-xl sm:text-2xl font-extrabold text-[var(--text-primary)]">
+                      Unlock Khazana Recorded Faculty Archive
+                    </h2>
+                    <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed max-w-lg mx-auto">
+                      Khazana ke sabhi star faculty lectures aur chapter notes unlock karne ke liye ek chhota sponsor ad dekhein. Ek baar ad dekhne par 24 hours ke liye Infinity Pro free unlock ho jayega!
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowKhazanaAdGate(true)}
+                    className="inline-flex items-center justify-center gap-2 rounded-2xl bg-[#5A4BDA] hover:bg-[#4B3CC4] px-6 py-3.5 text-sm font-extrabold text-white shadow-lg transition whitespace-nowrap"
+                  >
+                    <Play className="h-4 w-4 fill-current" />
+                    <span>Watch Ad &amp; Unlock Khazana Free</span>
+                  </button>
+                </div>
+              ) : (
+                <KhazanaExplorer
+                  adventureState={adventureState}
+                  onToggleLectureComplete={(params) => setAdventureState(toggleLectureCompleted(params))}
+                  onPlayLecture={(lec) => {
+                    setActiveLecture({
+                      batchId: lec.batchId,
+                      batchName: lec.batchName,
+                      programId: lec.programId,
+                      subjectId: lec.subjectId,
+                      subjectName: lec.subjectName,
+                      topicId: lec.topicId,
+                      topicName: lec.topicName,
+                      videoId: lec.videoId,
+                      findKey: lec.findKey,
+                      videoDetailsId: lec.videoDetailsId,
+                      typeId: lec.typeId,
+                      title: lec.title,
+                      videoImg: lec.videoImg,
+                      videoType: lec.videoType,
+                      playType: lec.playType,
+                      rawVideoUrl: lec.rawVideoUrl,
+                    });
+                    handleRefreshHistory();
+                  }}
+                />
+              )}
             </div>
           ) : currentTab === 'downloads' ? (
           /* VIEW 1E: IN-APP OFFLINE DOWNLOADS VAULT */
@@ -703,10 +818,6 @@ export default function App() {
           <div className="mx-auto max-w-6xl px-3 sm:px-5 py-4 sm:py-5">
             <SettingsView
               currentTheme={currentTheme}
-              fontScale={fontScale}
-              onChangeFontScale={handleChangeFontScale}
-              fontStyle={fontStyle}
-              onChangeFontStyle={handleChangeFontStyle}
               onOpenThemes={() => setIsThemeModalOpen(true)}
               onOpenAbout={() => setIsAboutModalOpen(true)}
               onOpenAddBatch={() => setIsAddBatchModalOpen(true)}
@@ -1268,7 +1379,7 @@ export default function App() {
                   </p>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                   <button
                     type="button"
                     onClick={() => navigateToTab('dpp')}
@@ -1278,7 +1389,7 @@ export default function App() {
                       <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--primary-color)]/10 text-[var(--primary-color)]">
                         <BookOpenCheck className="h-5 w-5" />
                       </div>
-                      <h3 className="font-['Sora'] text-base font-extrabold text-[var(--text-primary)]">
+                      <h3 className="text-base font-extrabold text-[var(--text-primary)]">
                         Daily DPP Sheets
                       </h3>
                       <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
@@ -1293,6 +1404,50 @@ export default function App() {
 
                   <button
                     type="button"
+                    onClick={() => navigateToTab('books')}
+                    className="group flex flex-col justify-between rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] p-5 text-left shadow-[var(--card-shadow)] hover:border-[var(--primary-color)]/50 transition"
+                  >
+                    <div className="space-y-2">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-sky-500/10 text-sky-600">
+                        <LibraryBig className="h-5 w-5" />
+                      </div>
+                      <h3 className="text-base font-extrabold text-[var(--text-primary)]">
+                        Free Books &amp; Modules
+                      </h3>
+                      <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                        Search 4,760+ free NCERTs, reference books, PW modules &amp; PYQ banks.
+                      </p>
+                    </div>
+                    <span className="mt-4 inline-flex items-center gap-1 text-xs font-bold text-[var(--primary-color)]">
+                      <span>Browse Books</span>
+                      <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => navigateToTab('institutes')}
+                    className="group flex flex-col justify-between rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] p-5 text-left shadow-[var(--card-shadow)] hover:border-[var(--primary-color)]/50 transition"
+                  >
+                    <div className="space-y-2">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-indigo-500/10 text-indigo-600">
+                        <Building2 className="h-5 w-5" />
+                      </div>
+                      <h3 className="text-base font-extrabold text-[var(--text-primary)]">
+                        Institutes Learning Hub
+                      </h3>
+                      <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                        Open Next Toppers, RWA, Selection Bee, Unacademy, Vibrant &amp; more portals.
+                      </p>
+                    </div>
+                    <span className="mt-4 inline-flex items-center gap-1 text-xs font-bold text-[var(--primary-color)]">
+                      <span>Open Institutes Hub</span>
+                      <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => navigateToTab('test')}
                     className="group flex flex-col justify-between rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] p-5 text-left shadow-[var(--card-shadow)] hover:border-[var(--primary-color)]/50 transition"
                   >
@@ -1300,7 +1455,7 @@ export default function App() {
                       <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600">
                         <ClipboardCheck className="h-5 w-5" />
                       </div>
-                      <h3 className="font-['Sora'] text-base font-extrabold text-[var(--text-primary)]">
+                      <h3 className="text-base font-extrabold text-[var(--text-primary)]">
                         CBT Mock Test Series
                       </h3>
                       <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
@@ -1322,7 +1477,7 @@ export default function App() {
                       <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600">
                         <Gem className="h-5 w-5" />
                       </div>
-                      <h3 className="font-['Sora'] text-base font-extrabold text-[var(--text-primary)]">
+                      <h3 className="text-base font-extrabold text-[var(--text-primary)]">
                         Khazana Faculty Archive
                       </h3>
                       <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
@@ -1344,7 +1499,7 @@ export default function App() {
                       <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--primary-color)]/10 text-[var(--primary-color)]">
                         <Sigma className="h-5 w-5" />
                       </div>
-                      <h3 className="font-['Sora'] text-base font-extrabold text-[var(--text-primary)]">
+                      <h3 className="text-base font-extrabold text-[var(--text-primary)]">
                         Pi Pro OTT Vault
                       </h3>
                       <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
@@ -1419,10 +1574,12 @@ export default function App() {
                     </div>
                     <div className="flex flex-col items-start gap-1.5 text-xs text-[var(--text-secondary)]">
                       {[
+                        { id: 'next-toppers' as NavTab, label: 'Next Toppers' },
                         { id: 'pi' as NavTab, label: 'Pi Pro OTT' },
                         { id: 'khazana' as NavTab, label: 'Khazana Vault' },
+                        { id: 'books' as NavTab, label: 'Free Books Library' },
+                        { id: 'institutes' as NavTab, label: 'Institutes Hub' },
                         { id: 'test' as NavTab, label: 'CBT Test Series' },
-                        { id: 'doubts' as NavTab, label: 'Doubt Support' },
                         { id: 'downloads' as NavTab, label: 'Offline Downloads' },
                       ].map((item) => (
                         <button
@@ -1447,7 +1604,7 @@ export default function App() {
                         onClick={() => setIsThemeModalOpen(true)}
                         className="hover:text-[var(--primary-color)] transition"
                       >
-                        Theme, Text Size &amp; Font Style
+                        Appearance &amp; Theme
                       </button>
                       <button
                         type="button"
@@ -1548,15 +1705,11 @@ export default function App() {
         />
       )}
 
-      {/* Theme & Typography Selector Modal */}
+      {/* Theme Selector Modal */}
       {isThemeModalOpen && (
         <ThemeModal
           currentTheme={currentTheme}
           onSelectTheme={handleSelectTheme}
-          fontScale={fontScale}
-          onChangeFontScale={handleChangeFontScale}
-          fontStyle={fontStyle}
-          onChangeFontStyle={handleChangeFontStyle}
           onClose={() => setIsThemeModalOpen(false)}
         />
       )}
@@ -1586,6 +1739,17 @@ export default function App() {
           } catch {
             // ignore
           }
+        }}
+      />
+
+      {/* Infinity Pro Ad Unlock Modal (Standalone Khazana Vault) */}
+      <InfinityAdGateModal
+        open={showKhazanaAdGate}
+        featureLabel="Khazana Vault (Infinity Pro)"
+        onClose={() => setShowKhazanaAdGate(false)}
+        onUnlocked={(expiresAt) => {
+          setInfinityUnlock({ unlocked: true, expiresAt });
+          setShowKhazanaAdGate(false);
         }}
       />
 

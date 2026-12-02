@@ -49,6 +49,7 @@ import {
 import { recordStudyActivity } from '../services/adventureService';
 import { openLectureDownloadModal } from '../services/lectureDownloadManager';
 import type { PlayLecturePayload } from './BatchDetailsModal';
+import { upgradeTeacherPhotoHd } from './batch/batchHelpers';
 
 interface PiViewProps {
   onActivityUpdate?: () => void;
@@ -957,16 +958,16 @@ export const PiView: React.FC<PiViewProps> = ({
                             <UserCheck className="h-3 w-3" />
                           </span>
                         )}
-                        <div className="mx-auto aspect-square w-full max-w-[96px] overflow-hidden rounded-xl bg-[var(--bg-secondary)]/80">
+                        <div className="mx-auto aspect-square w-full max-w-[104px] overflow-hidden rounded-xl bg-gradient-to-b from-white/5 to-[var(--bg-secondary)] p-1">
                           {teacher.image && !failedImages[`tch-${teacher.id}`] ? (
                             <img
-                              src={teacher.image}
+                              src={upgradeTeacherPhotoHd(teacher.image)}
                               alt={teacher.name}
                               loading="lazy"
                               decoding="async"
                               referrerPolicy="no-referrer"
                               onError={() => markImgFailed(`tch-${teacher.id}`)}
-                              className="h-full w-full object-cover object-top group-hover:scale-105 transition-transform duration-300"
+                              className="h-full w-full object-contain object-bottom group-hover:scale-105 transition-transform duration-300"
                             />
                           ) : (
                             <div className="flex h-full w-full items-center justify-center font-['Sora'] text-lg font-extrabold text-[var(--primary-color)]">
@@ -1244,14 +1245,14 @@ export const PiView: React.FC<PiViewProps> = ({
               {/* Teacher Hero Banner */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl border border-[var(--card-border)] bg-gradient-to-r from-indigo-950/60 via-[var(--bg-secondary)] to-[var(--bg-secondary)] p-4 sm:p-5">
                 <div className="flex items-center gap-4">
-                  <div className="h-20 w-20 sm:h-24 sm:w-24 shrink-0 overflow-hidden rounded-2xl border border-[var(--card-border)] bg-[var(--bg-tertiary)]">
+                  <div className="h-24 w-24 sm:h-28 sm:w-28 shrink-0 overflow-hidden rounded-2xl border border-[var(--card-border)] bg-gradient-to-b from-indigo-950/60 to-[var(--bg-tertiary)] p-1">
                     {selectedTeacher.image && !failedImages[`tprof-${selectedTeacher.id}`] ? (
                       <img
-                        src={selectedTeacher.image}
+                        src={upgradeTeacherPhotoHd(selectedTeacher.image)}
                         alt={selectedTeacher.name}
                         referrerPolicy="no-referrer"
                         onError={() => markImgFailed(`tprof-${selectedTeacher.id}`)}
-                        className="h-full w-full object-cover object-top"
+                        className="h-full w-full object-contain object-bottom"
                       />
                     ) : (
                       <div className="flex h-full w-full items-center justify-center font-['Sora'] text-2xl font-extrabold text-[var(--primary-color)]">

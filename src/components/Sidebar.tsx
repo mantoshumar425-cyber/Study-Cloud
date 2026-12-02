@@ -25,6 +25,9 @@ import {
   User,
   Shield,
   Send,
+  LibraryBig,
+  Building2,
+  Award,
 } from 'lucide-react';
 import { NavTab, ThemeId } from '../types';
 import { useAuth } from '../contexts/AuthContext';
@@ -79,10 +82,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
   }> = [
     { id: 'dashboard', label: 'Dashboard', subtitle: 'Overview & continue learning', icon: LayoutDashboard },
     { id: 'batches', label: 'Batches', subtitle: '18,000+ recorded courses', icon: BookOpen },
+    { id: 'next-toppers', label: 'Next Toppers', subtitle: 'Class 9-12 lectures & notes', icon: Award },
     { id: 'live', label: 'Live Classes', subtitle: 'Stream, Q&A & attendance', icon: Radio },
     { id: 'khazana', label: 'Khazana', subtitle: 'Faculty lecture vault', icon: Gem },
     { id: 'pi', label: 'Pi', subtitle: 'Pi Pro OTT concept vault', icon: Sigma },
     { id: 'dpp', label: 'Daily DPP', subtitle: 'MCQs & subjective sheets', icon: BookOpenCheck },
+    { id: 'books', label: 'Free Books', subtitle: '4,760+ NCERT & PYQ books', icon: LibraryBig },
+    { id: 'institutes', label: 'Institutes Hub', subtitle: 'Next Toppers, RWA & more', icon: Building2 },
     { id: 'test', label: 'Test Series', subtitle: 'Chapter, weekly & CBT', icon: ClipboardCheck },
     { id: 'doubts', label: 'Doubt Center', subtitle: 'Text & photo doubts', icon: HelpCircle },
     { id: 'leaderboard', label: 'Leaderboard', subtitle: 'AIR, percentile & XP', icon: Trophy },

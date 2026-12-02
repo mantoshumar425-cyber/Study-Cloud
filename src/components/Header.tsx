@@ -52,12 +52,12 @@ export const Header: React.FC<HeaderProps> = ({
 
   const quickNavLinks: Array<{ id: NavTab; label: string }> = [
     { id: 'batches', label: 'All Batches' },
+    { id: 'next-toppers', label: 'Next Toppers' },
     { id: 'khazana', label: 'Khazana' },
     { id: 'pi', label: 'Pi OTT' },
+    { id: 'books', label: 'Free Books' },
+    { id: 'institutes', label: 'Institutes' },
     { id: 'test', label: 'Test Series' },
-    { id: 'live', label: 'Live' },
-    { id: 'dpp', label: 'DPP' },
-    { id: 'doubts', label: 'Doubts' },
   ];
 
   const initials = (profile?.displayName || user?.displayName || 'S')
@@ -216,17 +216,8 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={onOpenThemes}
-            className="hidden sm:flex h-9 items-center justify-center rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-2.5 text-xs font-extrabold text-[var(--text-primary)] transition hover:border-[var(--primary-color)] hover:text-[var(--primary-color)] shrink-0"
-            title="Text Size & Font Style"
-          >
-            Aa
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenThemes}
             className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] transition hover:border-[var(--primary-color)] hover:text-[var(--text-primary)] shrink-0"
-            title="Theme, Font Style & Text Size"
+            title="Appearance & Theme"
           >
             <Palette className="h-3.5 w-3.5 text-[var(--primary-color)]" />
           </button>

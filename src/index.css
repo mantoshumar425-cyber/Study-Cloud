@@ -2,7 +2,8 @@
 @custom-variant dark (&:where(.dark-mode, .dark-mode *, .dark, .dark *));
 
 :root {
-  --font-rounded: 'Arial Rounded MT Bold', 'Arial Rounded MT', 'Arial Rounded', 'Nunito', 'Varela Round', ui-rounded, 'SF Pro Rounded', Arial, sans-serif;
+  --font-rounded: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-display: 'Sora', 'Plus Jakarta Sans', system-ui, sans-serif;
   --app-font-size: 16px;
   --primary-color: #5a4bda;
   --primary-color-rgb: 90, 75, 218;
@@ -19,32 +20,8 @@
   --card-shadow: 0 4px 18px -2px rgba(27, 33, 36, 0.05), 0 2px 6px -2px rgba(90, 75, 218, 0.04);
 }
 
-:root[data-font-style='arial-rounded'] {
-  --font-rounded: 'Arial Rounded MT Bold', 'Arial Rounded MT', 'Arial Rounded', 'Nunito', 'Varela Round', ui-rounded, 'SF Pro Rounded', Arial, sans-serif;
-}
-
-:root[data-font-style='plus-jakarta'] {
-  --font-rounded: 'Plus Jakarta Sans', 'Nunito', system-ui, -apple-system, sans-serif;
-}
-
-:root[data-font-style='outfit'] {
-  --font-rounded: 'Outfit', 'Nunito', system-ui, -apple-system, sans-serif;
-}
-
-:root[data-font-style='dm-sans'] {
-  --font-rounded: 'DM Sans', 'Nunito', system-ui, -apple-system, sans-serif;
-}
-
-:root[data-font-style='serif'] {
-  --font-rounded: 'Lora', Georgia, Cambria, 'Times New Roman', serif;
-}
-
-:root[data-font-style='mono'] {
-  --font-rounded: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-}
-
 html {
-  font-size: var(--app-font-size, 16px);
+  font-size: 16px;
 }
 
 html,
@@ -69,8 +46,8 @@ textarea {
 }
 
 h1, h2, h3, h4, h5, h6, .font-display, .font-\[\'Sora\'\] {
-  font-family: var(--font-rounded);
-  letter-spacing: -0.018em;
+  font-family: var(--font-display);
+  letter-spacing: -0.02em;
   line-height: 1.24;
 }
 

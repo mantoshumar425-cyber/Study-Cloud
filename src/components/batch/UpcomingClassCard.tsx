@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { BellRing, CheckCircle2, Clock, Download, Play, Radio, User } from 'lucide-react';
-import { getScheduledTimingMeta } from './batchHelpers';
+import { getScheduledTimingMeta, upgradeTeacherPhotoHd } from './batchHelpers';
 
 export interface UpcomingClassCardProps {
   title: string;
@@ -55,7 +55,8 @@ export const UpcomingClassCard: React.FC<UpcomingClassCardProps> = ({
     .map((w) => w[0]?.toUpperCase() || '')
     .join('');
 
-  const showImg = Boolean(teacherImage) && !imgFailed;
+  const hdTeacherImage = upgradeTeacherPhotoHd(teacherImage);
+  const showImg = Boolean(hdTeacherImage) && !imgFailed;
   const bannerGradient = getSubjectBannerGradient(subjectName || '');
 
   const statusTagClass =
@@ -79,18 +80,32 @@ export const UpcomingClassCard: React.FC<UpcomingClassCardProps> = ({
       onClick={onCardClick}
       className="group flex flex-col overflow-hidden rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] shadow-[var(--card-shadow)] hover:border-[var(--primary-color)] hover:shadow-lg transition cursor-pointer"
     >
-      {/* PW-Style Teacher Portrait & Scheduled Time Banner */}
-      <div className={`relative h-44 sm:h-48 w-full overflow-hidden bg-gradient-to-br ${bannerGradient}`}>
+      {/* PW-Style Full-Frame HD Teacher Portrait & Scheduled Time Banner */}
+      <div className={`relative h-52 sm:h-56 w-full overflow-hidden bg-gradient-to-br ${bannerGradient}`}>
         {showImg ? (
-          <img
-            src={teacherImage}
-            alt={displayTeacher}
-            loading="lazy"
-            decoding="async"
-            referrerPolicy="no-referrer"
-            onError={() => setImgFailed(true)}
-            className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.03]"
-          />
+          <>
+            {/* Ambient studio depth fill behind crisp full-frame portrait */}
+            <img
+              src={hdTeacherImage}
+              alt=""
+              aria-hidden="true"
+              loading="lazy"
+              decoding="async"
+              referrerPolicy="no-referrer"
+              className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-25 blur-xl"
+            />
+            <div className="relative flex h-full w-full items-end justify-center px-3 pt-9 pb-9">
+              <img
+                src={hdTeacherImage}
+                alt={displayTeacher}
+                loading="lazy"
+                decoding="async"
+                referrerPolicy="no-referrer"
+                onError={() => setImgFailed(true)}
+                className="h-full w-full object-contain object-bottom drop-shadow-[0_10px_22px_rgba(0,0,0,0.45)] transition-transform duration-300 group-hover:scale-[1.03]"
+              />
+            </div>
+          </>
         ) : (
           <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-white/95">
             <div className="flex h-20 w-20 items-center justify-center rounded-full border-2 border-white/35 bg-white/15 font-['Sora'] text-2xl font-extrabold shadow-inner backdrop-blur-sm">
@@ -102,8 +117,9 @@ export const UpcomingClassCard: React.FC<UpcomingClassCardProps> = ({
           </div>
         )}
 
-        {/* Scrim for guaranteed legible overlay text */}
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/20 to-slate-950/35" />
+        {/* Scrim for guaranteed legible overlay text without hiding teacher portrait */}
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-14 bg-gradient-to-b from-slate-950/60 to-transparent" />
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-slate-950/92 via-slate-950/55 to-transparent" />
 
         {/* Top Row: Live/Upcoming Status & Subject Name */}
         <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
