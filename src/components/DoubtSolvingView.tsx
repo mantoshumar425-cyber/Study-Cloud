@@ -13,9 +13,10 @@ export const DoubtSolvingView: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [filterSubject, setFilterSubject] = useState('all');
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const loadDoubts = async () => {
-    const token = await getIdToken();
+    const token = await getIdToken().catch(() => null);
     if (!token) return;
     setLoading(true);
     try {
@@ -26,6 +27,8 @@ export const DoubtSolvingView: React.FC = () => {
       if (data?.success && Array.isArray(data.doubts)) {
         setDoubts(data.doubts);
       }
+    } catch {
+      setErrorMsg('Could not load doubts. Please retry.');
     } finally {
       setLoading(false);
     }
@@ -65,6 +68,7 @@ export const DoubtSolvingView: React.FC = () => {
     }
     if (questionText.trim().length < 3) return;
     setSubmitting(true);
+    setErrorMsg(null);
     try {
       const token = await getIdToken();
       const res = await fetch('/api/doubts', {
@@ -80,11 +84,15 @@ export const DoubtSolvingView: React.FC = () => {
         }),
       });
       const data = await res.json().catch(() => ({}));
-      if (data?.success && data.doubt) {
-        setDoubts((prev) => [data.doubt, ...prev]);
-        setQuestionText('');
-        setImagePreview('');
+      if (!res.ok || !data?.success || !data.doubt) {
+        setErrorMsg(data?.message || 'Could not submit your doubt. Please retry.');
+        return;
       }
+      setDoubts((prev) => [data.doubt, ...prev]);
+      setQuestionText('');
+      setImagePreview('');
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Network error while submitting doubt.');
     } finally {
       setSubmitting(false);
     }
@@ -93,19 +101,26 @@ export const DoubtSolvingView: React.FC = () => {
   const handleTeacherReply = async (doubtId: string) => {
     const reply = (replyDrafts[doubtId] || '').trim();
     if (!reply) return;
-    const token = await getIdToken();
-    if (!token) return;
-    const res = await fetch(`/api/doubts/${encodeURIComponent(doubtId)}/reply`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({ teacherReply: reply }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (data?.success && data.doubt) {
+    setErrorMsg(null);
+    try {
+      const token = await getIdToken();
+      if (!token) return;
+      const res = await fetch(`/api/doubts/${encodeURIComponent(doubtId)}/reply`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ teacherReply: reply }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success || !data.doubt) {
+        setErrorMsg(data?.message || 'Could not post reply.');
+        return;
+      }
       setDoubts((prev) => prev.map((d) => (d.doubtId === doubtId ? data.doubt : d)));
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Network error while posting reply.');
     }
   };
 
@@ -125,6 +140,12 @@ export const DoubtSolvingView: React.FC = () => {
           Upload question photos or type text doubts by subject to receive faculty answers and track your doubt history.
         </p>
       </div>
+
+      {errorMsg && (
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs font-medium text-red-700 dark:text-red-300">
+          {errorMsg}
+        </div>
+      )}
 
       {/* Ask a Doubt Form */}
       <form

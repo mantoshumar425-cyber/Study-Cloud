@@ -31,7 +31,7 @@
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["uid", "email", "createdAt", "updatedAt"]
+      "required": ["uid", "createdAt", "updatedAt"]
     },
     "AdminRecord": {
       "title": "AdminRecord",

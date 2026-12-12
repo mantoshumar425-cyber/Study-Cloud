@@ -23,6 +23,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ adventureState }) => {
   const {
     user,
     profile,
+    otpSessionActive,
     openAuthModal,
     logout,
     updateStudentProfile,
@@ -30,6 +31,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ adventureState }) => {
     reloadSession,
     getIdToken,
   } = useAuth();
+  const isSignedInAccount = Boolean(user || otpSessionActive);
+  const isVerifiedAccount = Boolean(user?.emailVerified || user?.phoneNumber || otpSessionActive);
   const metrics = getAdventureMetrics(adventureState);
 
   const [displayName, setDisplayName] = useState(profile?.displayName || '');
@@ -38,6 +41,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ adventureState }) => {
   const [targetExam, setTargetExam] = useState(profile?.targetExam || 'IIT-JEE');
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [attempts, setAttempts] = useState<any[]>([]);
   const [enrollments, setEnrollments] = useState<any[]>([]);
 
@@ -49,28 +53,44 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ adventureState }) => {
   }, [profile, user]);
 
   useEffect(() => {
-    if (!user) return;
+    if (!user && !otpSessionActive) {
+      setAttempts([]);
+      setEnrollments([]);
+      return;
+    }
+    let cancelled = false;
     void (async () => {
-      const token = await getIdToken();
-      if (!token) return;
-      const [aRes, eRes] = await Promise.all([
-        fetch('/api/platform/tests/attempts', { headers: { Authorization: `Bearer ${token}` } }),
-        fetch('/api/platform/enrollments', { headers: { Authorization: `Bearer ${token}` } }),
-      ]);
-      const aData = await aRes.json().catch(() => ({}));
-      const eData = await eRes.json().catch(() => ({}));
-      if (aData?.success) setAttempts(aData.attempts || []);
-      if (eData?.success) setEnrollments(eData.enrollments || []);
+      try {
+        const token = await getIdToken();
+        if (!token || cancelled) return;
+        const [aRes, eRes] = await Promise.all([
+          fetch('/api/platform/tests/attempts', { headers: { Authorization: `Bearer ${token}` } }),
+          fetch('/api/platform/enrollments', { headers: { Authorization: `Bearer ${token}` } }),
+        ]);
+        const aData = await aRes.json().catch(() => ({}));
+        const eData = await eRes.json().catch(() => ({}));
+        if (cancelled) return;
+        if (aData?.success) setAttempts(aData.attempts || []);
+        if (eData?.success) setEnrollments(eData.enrollments || []);
+      } catch {
+        // ignore transient fetch failure
+      }
     })();
-  }, [user, getIdToken]);
+    return () => {
+      cancelled = true;
+    };
+  }, [user, otpSessionActive, getIdToken]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     setSavedNotice(null);
+    setSaveError(null);
     try {
       await updateStudentProfile({ displayName, mobile, targetClass, targetExam });
       setSavedNotice('Profile saved successfully.');
+    } catch (err: any) {
+      setSaveError(err?.message || 'Could not save profile changes. Please try again.');
     } finally {
       setSaving(false);
     }
@@ -122,13 +142,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ adventureState }) => {
     a.click();
   };
 
-  if (!user) {
+  if (!isSignedInAccount) {
     return (
       <div className="mx-auto max-w-2xl rounded-3xl border border-[var(--card-border)] bg-[var(--card-bg)] p-8 text-center space-y-4">
         <User className="h-12 w-12 text-[#22C55E] mx-auto" />
         <h2 className="font-['Sora'] text-xl font-extrabold">Student Profile &amp; Certificates</h2>
         <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
-          Sign in or register with your Name, Email, and Mobile Number to manage enrolled courses, view test performance, and download certificates.
+          Sign in or register with your Mobile OTP, Name, Email, or Google account to manage enrolled courses, view test performance, and download certificates.
         </p>
         <button
           type="button"
@@ -146,7 +166,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ adventureState }) => {
       {/* Header Profile Card */}
       <div className="rounded-3xl border border-[var(--card-border)] bg-[var(--card-bg)] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-4">
-          {user.photoURL ? (
+          {user?.photoURL ? (
             <img
               src={user.photoURL}
               alt={displayName}
@@ -161,13 +181,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ adventureState }) => {
           <div>
             <div className="flex items-center gap-2">
               <h1 className="font-['Sora'] text-xl font-extrabold">{displayName || 'Study Scholar'}</h1>
-              {user.emailVerified && (
+              {isVerifiedAccount && (
                 <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
                   <ShieldCheck className="h-3.5 w-3.5" /> Verified
                 </span>
               )}
             </div>
-            <p className="text-xs text-[var(--text-secondary)]">{user.email}</p>
+            <p className="text-xs text-[var(--text-secondary)] tabular-nums">
+              {profile?.mobile || user?.phoneNumber || user?.email || 'Verified Student'}
+            </p>
             <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5">
               {targetClass} · {targetExam} · Lv.{metrics.level} {metrics.rank}
             </p>
@@ -194,7 +216,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ adventureState }) => {
         </div>
       </div>
 
-      {!user.emailVerified && (
+      {user && !user.emailVerified && !user.phoneNumber && (
         <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
           <span className="text-amber-800 dark:text-amber-300 font-semibold">
             Your email is not verified yet. Verify via the link sent to {user.email} to enable cloud Firestore writes.
@@ -202,14 +224,35 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ adventureState }) => {
           <div className="flex gap-2">
             <button
               type="button"
-              onClick={() => void sendVerificationEmail()}
+              onClick={async () => {
+                setSaveError(null);
+                setSavedNotice(null);
+                try {
+                  await sendVerificationEmail();
+                  setSavedNotice('Verification email sent. Check your inbox.');
+                } catch (err: any) {
+                  setSaveError(err?.message || 'Could not send verification email right now.');
+                }
+              }}
               className="rounded-xl border border-amber-500/40 px-3 py-1.5 font-bold text-amber-800 dark:text-amber-200"
             >
               Resend Email
             </button>
             <button
               type="button"
-              onClick={() => void reloadSession()}
+              onClick={async () => {
+                setSaveError(null);
+                try {
+                  const ok = await reloadSession();
+                  if (ok) {
+                    setSavedNotice('Email verified successfully!');
+                  } else {
+                    setSaveError('Email is still unverified. Click the link in your inbox first.');
+                  }
+                } catch (err: any) {
+                  setSaveError(err?.message || 'Could not refresh verification status.');
+                }
+              }}
               className="rounded-xl bg-[#16A34A] px-3 py-1.5 font-bold text-white"
             >
               Refresh Status
@@ -228,6 +271,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ adventureState }) => {
           {savedNotice && (
             <div className="rounded-xl bg-emerald-500/15 border border-emerald-500/30 p-2.5 text-xs text-emerald-700 dark:text-emerald-300 font-semibold">
               {savedNotice}
+            </div>
+          )}
+          {saveError && (
+            <div className="rounded-xl bg-red-500/15 border border-red-500/30 p-2.5 text-xs text-red-700 dark:text-red-300 font-semibold">
+              {saveError}
             </div>
           )}
           <div className="space-y-1">

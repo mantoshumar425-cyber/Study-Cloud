@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   BookOpen,
+  Bot,
   ChevronDown,
   ChevronRight,
   Clock,
@@ -254,11 +255,11 @@ export const HomeQuickToolsSection: React.FC<HomeQuickToolsSectionProps> = ({
 
             <button
               type="button"
-              onClick={() => onNavigateTab('doubts')}
-              className="flex items-center justify-center gap-1.5 rounded-lg border border-[var(--card-border)] bg-[var(--bg-secondary)] px-3 py-2.5 text-xs font-bold text-[var(--text-primary)] hover:border-[var(--primary-color)] hover:text-[var(--primary-color)] transition whitespace-nowrap"
+              onClick={() => onNavigateTab('ai-guru')}
+              className="flex items-center justify-center gap-1.5 rounded-lg border border-[#4F46E5]/30 bg-[#EEF2FF] px-3 py-2.5 text-xs font-bold text-[#4F46E5] hover:bg-[#4F46E5] hover:text-white transition whitespace-nowrap"
             >
-              <HelpCircle className="h-3.5 w-3.5 shrink-0 text-[var(--primary-color)]" />
-              <span>Doubt Support</span>
+              <Bot className="h-3.5 w-3.5 shrink-0" />
+              <span>AI Guru</span>
             </button>
           </div>
         </div>
@@ -291,7 +292,7 @@ export const HomeQuickToolsSection: React.FC<HomeQuickToolsSectionProps> = ({
             >
               <Download className="h-4 w-4 shrink-0 text-emerald-600" />
               <span>
-                Downloads{downloadsCount > 0 ? ` (${downloadsCount})` : ''}
+                Download Junction{downloadsCount > 0 ? ` (${downloadsCount})` : ''}
               </span>
             </button>
           </div>

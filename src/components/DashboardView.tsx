@@ -73,17 +73,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       setRecentAttempts([]);
       return;
     }
+    let cancelled = false;
     void (async () => {
-      const token = await getIdToken();
-      if (!token) return;
-      const res = await fetch('/api/platform/tests/attempts', {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const data = await res.json().catch(() => ({}));
-      if (data?.success && Array.isArray(data.attempts)) {
-        setRecentAttempts(data.attempts.slice(0, 3));
+      try {
+        const token = await getIdToken();
+        if (!token || cancelled) return;
+        const res = await fetch('/api/platform/tests/attempts', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!cancelled && data?.success && Array.isArray(data.attempts)) {
+          setRecentAttempts(data.attempts.slice(0, 3));
+        }
+      } catch {
+        // ignore transient fetch failure
       }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [user, getIdToken]);
 
   const studentName = profile?.displayName || user?.displayName || 'Study Scholar';

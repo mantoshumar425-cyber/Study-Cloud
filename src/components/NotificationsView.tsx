@@ -18,14 +18,26 @@ export const NotificationsView: React.FC = () => {
       })
       .catch(() => {});
 
+    let closed = false;
     let ws: WebSocket | null = null;
     try {
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       ws = new WebSocket(`${proto}//${window.location.host}/ws/classroom`);
       ws.onopen = () => {
-        ws?.send(JSON.stringify({ type: 'join', classId: 'global' }));
+        if (closed) {
+          try {
+            if (ws && ws.readyState === WebSocket.OPEN) ws.close();
+          } catch {
+            // ignore
+          }
+          return;
+        }
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'join', classId: 'global' }));
+        }
       };
       ws.onmessage = (evt) => {
+        if (closed) return;
         try {
           const pkt = JSON.parse(evt.data);
           if (pkt.type === 'notification' && pkt.data) {
@@ -42,8 +54,22 @@ export const NotificationsView: React.FC = () => {
       // ignore unavailable WebSocket
     }
     return () => {
+      closed = true;
       try {
-        ws?.close();
+        if (ws) {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.close();
+          } else if (ws.readyState === WebSocket.CONNECTING) {
+            const pendingWs = ws;
+            pendingWs.onopen = () => {
+              try {
+                pendingWs.close();
+              } catch {
+                // ignore
+              }
+            };
+          }
+        }
       } catch {
         // ignore
       }
@@ -52,7 +78,7 @@ export const NotificationsView: React.FC = () => {
 
   const enableBrowserPush = async () => {
     if (!('Notification' in window)) return;
-    const perm = await Notification.requestPermission();
+    const perm = await Notification.requestPermission().catch(() => 'denied' as NotificationPermission);
     setPushPerm(perm);
     if (perm === 'granted') {
       new Notification('Study Cloud Alerts Enabled', {

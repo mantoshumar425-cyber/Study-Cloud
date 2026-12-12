@@ -80,7 +80,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
             <div>
               <h3 className="font-['Sora'] text-sm font-bold text-[var(--text-primary)]">
-                VidCloud Web App
+                Study Cloud Web App
               </h3>
               <p className="text-xs text-[var(--text-secondary)]">
                 {isInstalled
@@ -273,7 +273,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
           <div>
             <h5 className="font-['Sora'] text-sm font-bold text-[var(--text-primary)]">
-              VidCloud Learning App
+              Study Cloud Learning App
             </h5>
             <p className="text-xs text-[var(--text-secondary)]">
               Built-in Native Player, Batches & Adventure Progress

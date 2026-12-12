@@ -8,7 +8,11 @@ import {
 } from './serverVault.ts';
 
 export const STUDYPARCHAM_PW_API = 'https://pw.studyparcham.in/api/data';
-export const STUDYPARCHAM_PI_API = 'https://pi.studyparcham.site/api/data';
+export const STUDYPARCHAM_PI_API = 'https://pi.studyparcham.in/api/data';
+export const STUDYPARCHAM_PI_HOSTS = [
+  { api: 'https://pi.studyparcham.in/api/data', origin: 'https://pi.studyparcham.in', referer: 'https://pi.studyparcham.in/' },
+  { api: 'https://pi.studyparcham.site/api/data', origin: 'https://pi.studyparcham.site', referer: 'https://pi.studyparcham.site/' },
+];
 export const STUDYPARCHAM_VIDEO_API = 'https://pw.studyparcham.in/api/video/';
 const SP_VIDEO_SECRET = 'SP_X_NODE_V2_MASTER_2026xuthuxmadman';
 
@@ -33,9 +37,11 @@ interface CachedCloudfrontSig {
   videoId: string;
   signedQuery: string;
   expiresAt: number;
+  refreshedAt: number;
 }
 
 const cfSigCache = new Map<string, CachedCloudfrontSig>();
+const cfRefreshInFlight = new Map<string, Promise<string | null>>();
 
 function getCfRootFromUrl(rawUrl: string): string {
   try {
@@ -53,6 +59,60 @@ function getCfRootFromUrl(rawUrl: string): string {
   } catch {
     return '';
   }
+}
+
+function extractCloudFrontExpiryMs(
+  signedQuery: string,
+  fullUrl: string,
+  rawExpireAt?: unknown
+): number {
+  const candidates: number[] = [];
+  const numRaw = Number(rawExpireAt || 0);
+  if (Number.isFinite(numRaw) && numRaw > 0) {
+    candidates.push(numRaw < 1e12 ? numRaw * 1000 : numRaw);
+  }
+
+  for (const source of [signedQuery, fullUrl]) {
+    if (!source) continue;
+    try {
+      const qs = source.includes('://')
+        ? new URL(source).searchParams
+        : new URLSearchParams(source.startsWith('?') ? source.slice(1) : source);
+
+      const expParam = Number(qs.get('Expires') || 0);
+      if (Number.isFinite(expParam) && expParam > 0) {
+        candidates.push(expParam < 1e12 ? expParam * 1000 : expParam);
+      }
+
+      const policyRaw = qs.get('Policy') || '';
+      if (policyRaw) {
+        // CloudFront custom policy base64 encodes + -> -, = -> _, / -> ~
+        const stdB64 = policyRaw.replace(/-/g, '+').replace(/_/g, '=').replace(/~/g, '/');
+        const decoded = Buffer.from(stdB64, 'base64').toString('utf8');
+        const parsedPolicy = JSON.parse(decoded);
+        const epochSec = Number(
+          parsedPolicy?.Statement?.[0]?.Condition?.DateLessThan?.['AWS:EpochTime'] || 0
+        );
+        if (Number.isFinite(epochSec) && epochSec > 0) {
+          candidates.push(epochSec < 1e12 ? epochSec * 1000 : epochSec);
+        }
+      }
+    } catch {
+      // ignore malformed URL/Policy
+    }
+  }
+
+  const now = Date.now();
+  const validFuture = candidates.filter((ts) => Number.isFinite(ts) && ts > now + 5000);
+  if (validFuture.length > 0) {
+    return Math.min(...validFuture);
+  }
+  return now + 90 * 1000;
+}
+
+export function isStudyParchamCfUrl(rawUrl: string): boolean {
+  const root = getCfRootFromUrl(rawUrl);
+  return Boolean(root && cfSigCache.has(root));
 }
 
 function decryptStudyParchamVideoPayload(encryptedB64: string): any {
@@ -87,9 +147,11 @@ export async function resolveStudyParchamVideoStream(params: {
   findKey?: string;
   videoDetailsId?: string;
   extraIds?: string[];
+  forceRefresh?: boolean;
 }): Promise<StudyParchamVideoStreamResult> {
   const batchId = String(params.batchId || '').trim();
   const rawSubjectId = String(params.subjectId || '').trim();
+  const forceRefresh = Boolean(params.forceRefresh);
   const candidateIds = Array.from(
     new Set(
       [params.videoId, params.findKey, params.videoDetailsId, ...(params.extraIds || [])]
@@ -101,26 +163,40 @@ export async function resolveStudyParchamVideoStream(params: {
     return { ok: false, url: '', signedQuery: '' };
   }
 
-  // Return unexpired cached signed URL immediately if available
+  // Return unexpired cached signed URL immediately unless forceRefresh is explicitly requested
   const cacheKey = `sp_stream:${batchId}:${candidateIds.join('|')}`;
-  for (const cid of candidateIds) {
-    const cachedStream = readVaultJson<StudyParchamVideoStreamResult>(`sp_stream:${batchId}:${cid}`);
-    if (
-      cachedStream?.data?.ok &&
-      cachedStream.data.url &&
-      cachedStream.data.expiresAt &&
-      Date.now() < cachedStream.data.expiresAt - 15000
-    ) {
-      return cachedStream.data;
+  if (!forceRefresh) {
+    for (const cid of candidateIds) {
+      const cachedStream = readVaultJson<StudyParchamVideoStreamResult>(`sp_stream:${batchId}:${cid}`);
+      if (
+        cachedStream?.data?.ok &&
+        cachedStream.data.url &&
+        cachedStream.data.expiresAt &&
+        Date.now() < cachedStream.data.expiresAt - 20000
+      ) {
+        const cfRoot = getCfRootFromUrl(cachedStream.data.url);
+        if (cfRoot && cachedStream.data.signedQuery && !cfSigCache.has(cfRoot)) {
+          cfSigCache.set(cfRoot, {
+            batchId,
+            subjectId: rawSubjectId || 'ABC',
+            videoId: cid,
+            signedQuery: cachedStream.data.signedQuery,
+            expiresAt: cachedStream.data.expiresAt,
+            refreshedAt: cachedStream.savedAt || Date.now(),
+          });
+        }
+        return cachedStream.data;
+      }
     }
   }
 
-  const existingInFlight = spStreamInFlight.get(cacheKey);
+  const inFlightKey = forceRefresh ? `${cacheKey}:refresh` : cacheKey;
+  const existingInFlight = spStreamInFlight.get(inFlightKey);
   if (existingInFlight) {
     return existingInFlight;
   }
 
-  if (isCircuitOpen('studyparcham_video')) {
+  if (!forceRefresh && isCircuitOpen('studyparcham_video')) {
     return { ok: false, url: '', signedQuery: '' };
   }
 
@@ -130,13 +206,76 @@ export async function resolveStudyParchamVideoStream(params: {
       if (/^[a-f0-9]{24}$/i.test(rawSubjectId)) {
         subjectId = rawSubjectId;
       } else {
-        // Check memory/vault cache synchronously (0ms) — never stall playback waiting for batch details
-        subjectId = resolveStudyParchamSubjectIdSync(batchId, rawSubjectId) || rawSubjectId;
+        const syncResolved = resolveStudyParchamSubjectIdSync(batchId, rawSubjectId);
+        if (syncResolved && /^[a-f0-9]{24}$/i.test(syncResolved)) {
+          subjectId = syncResolved;
+        } else {
+          // Cold cache fallback: resolve slug -> 24-hex Mongo subjectId quickly (max 2.5s)
+          // because pw.studyparcham.in/api/video/ rejects slug strings with HTTP 500
+          const asyncResolved = await Promise.race([
+            resolveStudyParchamSubjectId(batchId, rawSubjectId).catch(() => rawSubjectId),
+            new Promise<string>((r) => setTimeout(() => r(rawSubjectId), 2500)),
+          ]);
+          subjectId = asyncResolved || rawSubjectId;
+        }
       }
     }
 
     let sawHardUpstreamError = false;
+    let sawTransientPw403 = false;
     let sawCloudflareBlock = false;
+
+    const parseSpStreamJson = (json: any, cid: string): StudyParchamVideoStreamResult => {
+      let payload = json;
+      if (json?.encryptedData) {
+        payload = decryptStudyParchamVideoPayload(String(json.encryptedData));
+      }
+
+      const d = payload?.data || payload;
+      const baseUrl = String(d?.url || '').trim();
+      const signedQueryRaw = String(d?.signedUrl || '').trim();
+      if (!baseUrl) {
+        throw new Error('Empty stream url');
+      }
+
+      const signedQuery = signedQueryRaw.startsWith('?')
+        ? signedQueryRaw.slice(1)
+        : signedQueryRaw;
+      const fullUrl =
+        signedQuery && !baseUrl.includes('Signature=')
+          ? `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}${signedQuery}`
+          : baseUrl;
+
+      const expiresAt = extractCloudFrontExpiryMs(signedQuery, fullUrl, d?.signatureExpireAt);
+      const cfRoot = getCfRootFromUrl(baseUrl);
+      if (cfRoot && signedQuery) {
+        cfSigCache.set(cfRoot, {
+          batchId,
+          subjectId,
+          videoId: cid,
+          signedQuery,
+          expiresAt,
+          refreshedAt: Date.now(),
+        });
+      }
+
+      const drm = d?.drmDetails || {};
+      const result: StudyParchamVideoStreamResult = {
+        ok: true,
+        url: fullUrl,
+        signedQuery,
+        drmType: String(d?.drmType || drm?.type || ''),
+        keyIdB64: String(d?.keyId || drm?.kid || drm?.keyId || ''),
+        keyValB64: String(d?.key || drm?.key || drm?.keyValue || ''),
+        expiresAt,
+      };
+      recordUpstreamSuccess('studyparcham_video');
+      writeVaultJson(`sp_stream:${batchId}:${candidateIds[0]}`, result);
+      if (cid !== candidateIds[0]) {
+        writeVaultJson(`sp_stream:${batchId}:${cid}`, result);
+      }
+      return result;
+    };
 
     const tryCandidate = async (
       cid: string,
@@ -185,66 +324,75 @@ export async function resolveStudyParchamVideoStream(params: {
           json = null;
         }
         if (!res.ok || !json) {
+          const debugApi2 = json?.debug_errors?.api2 || json?.debug_errors?.api1 || null;
+          const innerStatus = Number(debugApi2?.http_status || 0);
+          const innerErrMsg = String(
+            debugApi2?.payload?.error || debugApi2?.reason || json?.error || ''
+          );
+          const isPerItemUnavailable =
+            Boolean(json) &&
+            res.status === 500 &&
+            (innerStatus === 404 ||
+              innerStatus === 403 ||
+              /batch not found|pw_api_failed|missing video_url|video source failed/i.test(innerErrMsg));
+          if (/pw_api_failed:403/i.test(innerErrMsg) || innerStatus === 403) {
+            sawTransientPw403 = true;
+          }
           const err = new Error(`HTTP ${res.status}`);
           (err as any).httpStatus = res.status;
+          (err as any).isPerItemUnavailable = isPerItemUnavailable;
           throw err;
         }
 
-        let payload = json;
-        if (json.encryptedData) {
-          payload = decryptStudyParchamVideoPayload(String(json.encryptedData));
-        }
-
-        const d = payload?.data || payload;
-        const baseUrl = String(d?.url || '').trim();
-        const signedQueryRaw = String(d?.signedUrl || '').trim();
-        if (!baseUrl) {
-          throw new Error('Empty stream url');
-        }
-
-        const signedQuery = signedQueryRaw.startsWith('?')
-          ? signedQueryRaw.slice(1)
-          : signedQueryRaw;
-        const fullUrl =
-          signedQuery && !baseUrl.includes('Signature=')
-            ? `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}${signedQuery}`
-            : baseUrl;
-
-        const expiresAt = Number(d?.signatureExpireAt || 0) || Date.now() + 90 * 1000;
-        const cfRoot = getCfRootFromUrl(baseUrl);
-        if (cfRoot && signedQuery) {
-          cfSigCache.set(cfRoot, {
-            batchId,
-            subjectId,
-            videoId: cid,
-            signedQuery,
-            expiresAt,
-          });
-        }
-
-        const drm = d?.drmDetails || {};
-        const result: StudyParchamVideoStreamResult = {
-          ok: true,
-          url: fullUrl,
-          signedQuery,
-          drmType: String(d?.drmType || drm?.type || ''),
-          keyIdB64: String(d?.keyId || drm?.kid || drm?.keyId || ''),
-          keyValB64: String(d?.key || drm?.key || drm?.keyValue || ''),
-          expiresAt,
-        };
-        recordUpstreamSuccess('studyparcham_video');
-        writeVaultJson(`sp_stream:${batchId}:${candidateIds[0]}`, result);
-        if (cid !== candidateIds[0]) {
-          writeVaultJson(`sp_stream:${batchId}:${cid}`, result);
-        }
-        return result;
+        return parseSpStreamJson(json, cid);
       } catch (err: any) {
         const st = Number(err?.httpStatus || 0);
-        const isClientNotFound = st >= 400 && st < 500 && st !== 429 && st !== 403;
+        const isClientNotFound =
+          Boolean(err?.isPerItemUnavailable) ||
+          (st >= 400 && st < 500 && st !== 429 && st !== 403);
         if (err?.name !== 'AbortError' && err?.message !== 'Empty stream url' && !isClientNotFound) {
           sawHardUpstreamError = true;
         }
         throw err;
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    const tryFetchEndpoint = async (cid: string): Promise<StudyParchamVideoStreamResult | null> => {
+      if (!/^[a-f0-9]{24}$/i.test(batchId) || !/^[a-f0-9]{24}$/i.test(subjectId) || !/^[a-f0-9]{24}$/i.test(cid)) {
+        return null;
+      }
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        const ts = Math.floor(Date.now() / 1000).toString();
+        const sig = crypto
+          .createHmac('sha256', SP_VIDEO_SECRET)
+          .update(`${ts}${SP_VIDEO_SECRET}`)
+          .digest('hex');
+        const qs = new URLSearchParams({
+          batchId,
+          subjectId,
+          videoId: cid,
+        });
+        const res = await fetch(`https://pw.studyparcham.in/api/fetch?${qs.toString()}`, {
+          signal: controller.signal,
+          headers: {
+            'x-sp-time': ts,
+            'x-sp-signature': sig,
+            Origin: 'https://pw.studyparcham.in',
+            Referer: 'https://pw.studyparcham.in/player.html',
+            Accept: 'application/json, text/plain, */*',
+            'User-Agent': DEFAULT_UA,
+          },
+        });
+        if (!res.ok) return null;
+        const json = await res.json().catch(() => null);
+        if (!json) return null;
+        return parseSpStreamJson(json, cid);
+      } catch {
+        return null;
       } finally {
         clearTimeout(timer);
       }
@@ -257,8 +405,14 @@ export async function resolveStudyParchamVideoStream(params: {
       // All candidates in pass 1 failed
     }
 
-    // Pass 2: only retry primary ID if there was a transient upstream/abort issue (not Cloudflare block)
-    if (!sawCloudflareBlock && sawHardUpstreamError && !isCircuitOpen('studyparcham_video')) {
+    // Fallback to StudyParcham /api/fetch if /api/video/ failed and we weren't CF-blocked
+    if (!sawCloudflareBlock) {
+      const fetchHit = await tryFetchEndpoint(candidateIds[0]);
+      if (fetchHit) return fetchHit;
+    }
+
+    // Pass 2: retry primary ID once on transient upstream/abort/token-rotation miss (not Cloudflare block)
+    if (!sawCloudflareBlock && (sawHardUpstreamError || sawTransientPw403) && !isCircuitOpen('studyparcham_video')) {
       try {
         return await tryCandidate(candidateIds[0], 8500);
       } catch {
@@ -271,10 +425,10 @@ export async function resolveStudyParchamVideoStream(params: {
     }
     return { ok: false, url: '', signedQuery: '' };
   })().finally(() => {
-    spStreamInFlight.delete(cacheKey);
+    spStreamInFlight.delete(inFlightKey);
   });
 
-  spStreamInFlight.set(cacheKey, workPromise);
+  spStreamInFlight.set(inFlightKey, workPromise);
   return workPromise;
 }
 
@@ -282,6 +436,10 @@ function attachSigQueryToUrl(rawUrl: string, sigQuery: string): string {
   if (!sigQuery) return rawUrl;
   try {
     const parsed = new URL(rawUrl);
+    // Strip old CloudFront auth params first so Policy-based and Expires-based signatures never conflict
+    for (const authKey of ['Expires', 'Policy', 'Signature', 'Key-Pair-Id']) {
+      parsed.searchParams.delete(authKey);
+    }
     const sigParams = new URLSearchParams(sigQuery.startsWith('?') ? sigQuery.slice(1) : sigQuery);
     sigParams.forEach((v, k) => {
       parsed.searchParams.set(k, v);
@@ -297,31 +455,59 @@ export function applyCachedStudyParchamSig(rawUrl: string): string {
   if (!cfRoot) return rawUrl;
   const cached = cfSigCache.get(cfRoot);
   if (!cached || !cached.signedQuery) return rawUrl;
-  if (Date.now() < cached.expiresAt - 15000) {
+  const remainingMs = cached.expiresAt - Date.now();
+  // Proactively refresh CloudFront signature in background 35s before expiry so 2-min mark never stalls
+  if (remainingMs < 35000 && !cfRefreshInFlight.has(cfRoot)) {
+    void refreshStudyParchamSigForUrl(rawUrl, true);
+  }
+  if (remainingMs > 8000) {
     return attachSigQueryToUrl(rawUrl, cached.signedQuery);
   }
   return rawUrl;
 }
 
-export async function refreshStudyParchamSigForUrl(rawUrl: string): Promise<string | null> {
+export async function refreshStudyParchamSigForUrl(
+  rawUrl: string,
+  forceRefresh = true
+): Promise<string | null> {
   const cfRoot = getCfRootFromUrl(rawUrl);
   if (!cfRoot) return null;
   const cached = cfSigCache.get(cfRoot);
   if (!cached) return null;
 
-  if (Date.now() < cached.expiresAt - 45000 && cached.signedQuery) {
+  // If another concurrent segment request already refreshed within last 8s and caller didn't fail with it, reuse
+  if (!forceRefresh && Date.now() - cached.refreshedAt < 8000 && cached.signedQuery) {
     return attachSigQueryToUrl(rawUrl, cached.signedQuery);
   }
 
-  const fresh = await resolveStudyParchamVideoStream({
-    batchId: cached.batchId,
-    subjectId: cached.subjectId,
-    videoId: cached.videoId,
-  });
-  if (fresh.ok && fresh.signedQuery) {
-    return attachSigQueryToUrl(rawUrl, fresh.signedQuery);
+  const existingRefresh = cfRefreshInFlight.get(cfRoot);
+  if (existingRefresh) {
+    const refreshedSig = await existingRefresh;
+    return refreshedSig ? attachSigQueryToUrl(rawUrl, refreshedSig) : null;
   }
-  return null;
+
+  const refreshPromise = (async (): Promise<string | null> => {
+    try {
+      const fresh = await resolveStudyParchamVideoStream({
+        batchId: cached.batchId,
+        subjectId: cached.subjectId,
+        videoId: cached.videoId,
+        forceRefresh: true,
+      });
+      if (fresh.ok && fresh.signedQuery) {
+        return fresh.signedQuery;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  })().finally(() => {
+    cfRefreshInFlight.delete(cfRoot);
+  });
+
+  cfRefreshInFlight.set(cfRoot, refreshPromise);
+  const nextSig = await refreshPromise;
+  return nextSig ? attachSigQueryToUrl(rawUrl, nextSig) : null;
 }
 
 function makePwVaultKey(action: string, params: Record<string, any>): string {
@@ -482,76 +668,73 @@ export async function callStudyParchamPi<T = any>(
     return { ok: false, status: 503, data: null, raw: null, errorText: 'Pi mirror paused' };
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(STUDYPARCHAM_PI_API, {
-      method: 'POST',
-      signal: controller.signal,
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json, text/plain, */*',
-        Origin: 'https://pi.studyparcham.site',
-        Referer: 'https://pi.studyparcham.site/',
-        'User-Agent': DEFAULT_UA,
-      },
-      body: JSON.stringify({ action, params, method, payload }),
-    });
-    const text = await res.text().catch(() => '');
-    let json: any = null;
+  let lastStatus = 502;
+  let lastJson: any = null;
+  let lastErrorText = 'StudyParcham Pi network error';
+
+  for (const host of STUDYPARCHAM_PI_HOSTS) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      json = JSON.parse(text);
-    } catch {
-      json = null;
-    }
-    if (!res.ok || !json || json.success === false || json.code === 401) {
-      if (res.status >= 502 || !json) {
-        recordUpstreamFailure('studyparcham_pi', `HTTP ${res.status}`);
+      const res = await fetch(host.api, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json, text/plain, */*',
+          Origin: host.origin,
+          Referer: host.referer,
+          'User-Agent': DEFAULT_UA,
+        },
+        body: JSON.stringify({ action, params, method, payload }),
+      });
+      const text = await res.text().catch(() => '');
+      let json: any = null;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        json = null;
       }
-      if (vaultKey) {
-        const snap = readVaultJson<{ inner: T; raw: any }>(vaultKey);
-        if (snap?.data?.inner !== undefined) {
-          return { ok: true, status: 200, data: snap.data.inner, raw: snap.data.raw, errorText: '', fromVault: true };
-        }
+      if (!res.ok || !json || json.success === false || json.code === 401) {
+        lastStatus = json?.httpStatus || json?.statusCode || res.status || 502;
+        lastJson = json;
+        lastErrorText = json?.message || `StudyParcham Pi error (${res.status})`;
+        continue;
+      }
+      recordUpstreamSuccess('studyparcham_pi');
+      const inner = (json.data !== undefined ? json.data : json) as T;
+      if (vaultKey && inner !== undefined && inner !== null) {
+        writeVaultJson(vaultKey, { inner, raw: json });
       }
       return {
-        ok: false,
-        status: json?.httpStatus || json?.statusCode || res.status || 502,
-        data: null,
+        ok: true,
+        status: res.status || 200,
+        data: inner,
         raw: json,
-        errorText: json?.message || `StudyParcham Pi error (${res.status})`,
+        errorText: '',
       };
+    } catch (err: any) {
+      lastStatus = 502;
+      lastErrorText = err?.message || 'StudyParcham Pi network error';
+    } finally {
+      clearTimeout(timer);
     }
-    recordUpstreamSuccess('studyparcham_pi');
-    const inner = (json.data !== undefined ? json.data : json) as T;
-    if (vaultKey && inner !== undefined && inner !== null) {
-      writeVaultJson(vaultKey, { inner, raw: json });
-    }
-    return {
-      ok: true,
-      status: res.status || 200,
-      data: inner,
-      raw: json,
-      errorText: '',
-    };
-  } catch (err: any) {
-    recordUpstreamFailure('studyparcham_pi', err?.message || 'Pi network error');
-    if (vaultKey) {
-      const snap = readVaultJson<{ inner: T; raw: any }>(vaultKey);
-      if (snap?.data?.inner !== undefined) {
-        return { ok: true, status: 200, data: snap.data.inner, raw: snap.data.raw, errorText: '', fromVault: true };
-      }
-    }
-    return {
-      ok: false,
-      status: 502,
-      data: null,
-      raw: null,
-      errorText: err?.message || 'StudyParcham Pi network error',
-    };
-  } finally {
-    clearTimeout(timer);
   }
+
+  recordUpstreamFailure('studyparcham_pi', lastErrorText);
+  if (vaultKey) {
+    const snap = readVaultJson<{ inner: T; raw: any }>(vaultKey);
+    if (snap?.data?.inner !== undefined) {
+      return { ok: true, status: 200, data: snap.data.inner, raw: snap.data.raw, errorText: '', fromVault: true };
+    }
+  }
+  return {
+    ok: false,
+    status: lastStatus,
+    data: null,
+    raw: lastJson,
+    errorText: lastErrorText,
+  };
 }
 
 const batchDetailsInFlight = new Map<string, Promise<any | null>>();

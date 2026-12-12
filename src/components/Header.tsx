@@ -53,6 +53,8 @@ export const Header: React.FC<HeaderProps> = ({
   const quickNavLinks: Array<{ id: NavTab; label: string }> = [
     { id: 'batches', label: 'All Batches' },
     { id: 'next-toppers', label: 'Next Toppers' },
+    { id: 'selection-way-ai', label: 'Selection Way' },
+    { id: 'pw-mirror', label: 'PW Backup' },
     { id: 'khazana', label: 'Khazana' },
     { id: 'pi', label: 'Pi OTT' },
     { id: 'books', label: 'Free Books' },
@@ -114,9 +116,14 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         {/* Zone 2: Clean Typography Quick Links */}
-        <nav className="hidden xl:flex items-center gap-5 text-[13px] font-bold tracking-[-0.01em]">
+        <nav className="hidden xl:flex items-center gap-4 text-[13px] font-bold tracking-[-0.01em]">
           {quickNavLinks.map((item) => {
-            const isActive = currentTab === item.id;
+            const isActive =
+              item.id === 'next-toppers'
+                ? currentTab === 'next-toppers' ||
+                  currentTab === 'next-toppers-ai' ||
+                  currentTab === 'next-toppers-downloads'
+                : currentTab === item.id;
             return (
               <button
                 key={item.id}
@@ -190,7 +197,7 @@ export const Header: React.FC<HeaderProps> = ({
                 ? 'border-[var(--primary-color)] bg-[var(--primary-color)] text-white'
                 : 'border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:border-[var(--primary-color)] hover:text-[var(--text-primary)]'
             }`}
-            title="My Offline Downloads (Inside App)"
+            title="Download Junction & Offline Vault"
           >
             <FolderDown
               className={`h-3.5 w-3.5 ${
@@ -244,7 +251,7 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
 
           {/* Student Profile / Sign In */}
-          {user ? (
+          {user || profile ? (
             <button
               type="button"
               onClick={() => onTabChange('profile')}
@@ -259,7 +266,7 @@ export const Header: React.FC<HeaderProps> = ({
                 {initials}
               </span>
               <span className="hidden sm:inline max-w-[90px] truncate">
-                {profile?.displayName || user.displayName || 'Profile'}
+                {profile?.displayName || user?.displayName || 'Profile'}
               </span>
             </button>
           ) : (

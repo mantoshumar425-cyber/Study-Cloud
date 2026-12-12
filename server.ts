@@ -15,13 +15,25 @@ import {
   resolveStudyParchamVideoStream,
   applyCachedStudyParchamSig,
   refreshStudyParchamSigForUrl,
+  isStudyParchamCfUrl,
 } from './serverStudyParcham.ts';
+import {
+  isAllowedProxyHost as isSafeVaultProxyHost,
+  isStudyCloudPortalRef,
+  resolveStreamReferer,
+  safeProxyFetch,
+} from './serverVault.ts';
 import { registerFeatureRoutes } from './serverFeatureRoutes.ts';
 import {
   attachPlatformWebSocketServer,
   PlatformWsHub,
   registerPlatformRoutes,
 } from './serverPlatformRoutes.ts';
+import {
+  hasValidInstituteMediaAccess,
+  isRequestInstituteUnlocked,
+  registerInstituteAuthRoutes,
+} from './serverInstituteAuth.ts';
 
 dotenv.config();
 
@@ -61,7 +73,10 @@ function isCloudflareBlockHtml(status: number, body: string): boolean {
   );
 }
 
-function getRequestUserToken(req: express.Request): string {
+let envPwTokenRejectedUntil = 0;
+const ENV_PW_TOKEN_COOLDOWN_MS = 30 * 60 * 1000;
+
+function getClientOnlyUserToken(req: express.Request): string {
   const headerToken = String(req.headers['x-pw-token'] || '').trim();
   if (headerToken) return headerToken.replace(/^Bearer\s+/i, '');
 
@@ -79,14 +94,19 @@ function getRequestUserToken(req: express.Request): string {
       }
     }
   }
+  return '';
+}
 
+function getRequestUserToken(req: express.Request): string {
+  const clientTok = getClientOnlyUserToken(req);
+  if (clientTok) return clientTok;
+
+  if (Date.now() < envPwTokenRejectedUntil) return '';
   return String(process.env.PW_ACCESS_TOKEN || '').trim();
 }
 
 function hasClientAuthToken(req: express.Request): boolean {
-  if (String(req.headers['x-pw-token'] || '').trim()) return true;
-  const cookieHeader = String(req.headers.cookie || '');
-  return /(?:^|;\s*)pw_token=[^;\s]+/.test(cookieHeader);
+  return Boolean(getClientOnlyUserToken(req));
 }
 
 async function getBearerToken(forceRefresh = false): Promise<string> {
@@ -256,10 +276,21 @@ async function fetchVidcloudApiRaw(
   apiPath: string,
   userToken?: string
 ): Promise<UpstreamResult> {
-  // 1. If the user signed in with their own PW token, talk directly to api.penpencil.co
+  // 1. If a user/env PW token was provided, try direct api.penpencil.co first
   if (userToken) {
     const directRes = await fetchPenPencilWithToken(PENPENCIL_API_BASE, apiPath, userToken);
-    return directRes;
+    if (directRes.status === 401) {
+      const envTok = String(process.env.PW_ACCESS_TOKEN || '').trim();
+      if (envTok && userToken === envTok) {
+        // Expired server-side PW_ACCESS_TOKEN: cool down and fall through to shared/VidCloud path
+        envPwTokenRejectedUntil = Date.now() + ENV_PW_TOKEN_COOLDOWN_MS;
+      } else {
+        directRes.needsPwLogin = true;
+        return directRes;
+      }
+    } else {
+      return directRes;
+    }
   }
 
   // 2. Try shared token from vidcloud.eu.org/generate_token.php
@@ -744,31 +775,13 @@ function extractYoutubeEmbed(url: string): string | null {
 }
 
 function isAllowedProxyHost(targetUrl: string): boolean {
-  try {
-    const parsed = new URL(targetUrl);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
-    const h = parsed.hostname.toLowerCase();
-    // Block localhost/private metadata IPs
-    if (
-      h === 'localhost' ||
-      h === '127.0.0.1' ||
-      h === '0.0.0.0' ||
-      h.startsWith('10.') ||
-      h.startsWith('192.168.') ||
-      h.startsWith('169.254.') ||
-      h.endsWith('.local')
-    ) {
-      return false;
-    }
-    return true;
-  } catch {
-    return false;
-  }
+  return isSafeVaultProxyHost(targetUrl);
 }
 
 export function createApiApp(): express.Express {
   const app = express();
   app.use(express.json({ limit: '10mb' }));
+  registerInstituteAuthRoutes(app);
 
   function inferExamFromTitle(name: string): string {
     const n = name.toLowerCase();
@@ -1168,6 +1181,26 @@ export function createApiApp(): express.Express {
         (a: any) => (a?._id ? String(a._id) : null)
       ).map(normalizeAnnouncementItem);
 
+      let faqs: Array<{ _id?: string; title: string; description: string }> = [];
+      if (details?.faqCat) {
+        const faqRes = await fetchPublicPenPencilRaw(
+          `/v1/faq-category/${encodeURIComponent(String(details.faqCat))}/list?organizationId=5eb393ee95fab7468a79d189`
+        );
+        if (faqRes.ok && Array.isArray(faqRes.data?.data)) {
+          faqs = faqRes.data.data
+            .map((f: any) => ({
+              _id: f?._id ? String(f._id) : undefined,
+              title: String(f?.title || '').trim(),
+              description: String(f?.description || '').trim(),
+            }))
+            .filter((f: any) => f.title || f.description)
+            .slice(0, 12);
+        }
+      }
+
+      const announcementsNeedsLogin =
+        normalizedAnnouncements.length === 0 && !announcementsRes.ok && !spNotifsRes.ok;
+
       if (!hasClientAuthToken(req)) {
         res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=60, stale-while-revalidate=180');
       }
@@ -1179,6 +1212,8 @@ export function createApiApp(): express.Express {
           mb?._id || mb?.batchId ? String(mb._id || mb.batchId) : null
         ),
         announcements: normalizedAnnouncements,
+        announcementsNeedsLogin,
+        faqs,
       });
     } catch (err: any) {
       return res.status(500).json({ success: false, message: err?.message || 'Failed to fetch batch details' });
@@ -1267,11 +1302,12 @@ export function createApiApp(): express.Express {
           : result.status >= 400 && result.status < 600
           ? result.status
           : 502;
+        const needsLogin = Boolean(result.needsPwLogin || statusCode === 401);
         return res.status(statusCode).json({
           success: false,
-          needsPwLogin: Boolean(result.needsPwLogin),
-          message: result.needsPwLogin
-            ? result.errorText
+          needsPwLogin: needsLogin,
+          message: needsLogin
+            ? 'Physics Wallah OTP login required to load chapters, notices & lectures for this batch right now.'
             : extractPenPencilErrorMessage(result.errorText, `Failed to load chapters (${statusCode})`),
         });
       }
@@ -1290,7 +1326,7 @@ export function createApiApp(): express.Express {
     }
   });
 
-  // 4. Chapter contents (videos, notes, DppNotes, DppVideos)
+  // 4. Chapter contents (videos, notes, DppNotes, DppVideos, DppQuiz)
   app.get('/api/contents/:batchId/:subjectId', async (req, res) => {
     const { batchId, subjectId } = req.params;
     const topicId = String(req.query.topicId || '');
@@ -1298,11 +1334,76 @@ export function createApiApp(): express.Express {
     const page = String(req.query.page || '1');
     const pageNum = Math.max(1, Number(page) || 1);
     const isNotesType = contentType === 'notes' || contentType === 'DppNotes';
+    const isDppQuizType = contentType === 'DppQuiz';
     const userToken = getRequestUserToken(req);
+
+    const normalizeDppQuizItems = (rawList: any[]) => {
+      const out: any[] = [];
+      const seen = new Set<string>();
+      for (const item of rawList) {
+        const wrapper = item?.dppQuizDetails || item?.quizDetails || null;
+        const testObj = wrapper?.test || item?.exerciseDetails || item?.test || item;
+        const qId = String(testObj?._id || item?.exerciseId || item?._id || '').trim();
+        if (!qId || qId === '0' || seen.has(qId)) continue;
+        seen.add(qId);
+        out.push({
+          _id: qId,
+          exerciseId: qId,
+          title: String(testObj?.name || testObj?.title || item?.topic || item?.title || 'Chapter DPP Quiz').trim(),
+          totalQuestions: Number(testObj?.totalQuestions || item?.totalQuestions || 10),
+          totalMarks: Number(testObj?.totalMarks || item?.totalMarks || 40),
+          maxDuration: Number(testObj?.maxDuration || item?.maxDuration || 15),
+          isSubjective: Boolean(testObj?.isSubjective),
+          isDha: Boolean(
+            item?.type === 'DPP_QUIZ' ||
+              /dha|dpp/i.test(String(testObj?.name || testObj?.title || item?.topic || ''))
+          ),
+          createdAt: String(testObj?.createdAt || item?.createdAt || ''),
+          scheduleId: wrapper?.scheduleId ? String(wrapper.scheduleId) : '',
+          contentId: wrapper?.contentId ? String(wrapper.contentId) : '',
+          type: String(item?.type || 'DPP_QUIZ'),
+        });
+      }
+      return out;
+    };
 
     const fetchContentsViaStudyParcham = async () => {
       const resolvedSubjId = await resolveStudyParchamSubjectId(batchId, subjectId);
       if (!resolvedSubjId) return null;
+
+      if (isDppQuizType) {
+        let dppRes = await callStudyParchamPw('pw_dpp_lst', {
+          page: pageNum,
+          batchId,
+          subjectId: resolvedSubjId,
+          chapterId: topicId,
+          limit: 50,
+        });
+        let rawList: any[] = dppRes.ok && Array.isArray(dppRes.data) ? dppRes.data : [];
+        if (rawList.length === 0) {
+          const exRes = await callStudyParchamPw('pw_v2_list', {
+            batchId,
+            subjectId: resolvedSubjId,
+            tagId: topicId,
+            contentType: 'exercises',
+            page: pageNum,
+            limit: 50,
+          });
+          if (exRes.ok && Array.isArray(exRes.data) && exRes.data.length > 0) {
+            dppRes = exRes;
+            rawList = exRes.data;
+          }
+        }
+        if (dppRes.ok) {
+          const items = normalizeDppQuizItems(rawList);
+          return {
+            items,
+            paginate: dppRes.raw?.paginate || { totalCount: items.length },
+          };
+        }
+        return null;
+      }
+
       let spRes = await callStudyParchamPw('pw_v2_list', {
         batchId,
         subjectId: resolvedSubjId,
@@ -1334,6 +1435,7 @@ export function createApiApp(): express.Express {
         const items = isNotesType ? normalizeNoteItems(dedupedRaw) : dedupedRaw;
         return {
           items,
+          resolvedSubjectId: resolvedSubjId,
           paginate: spRes.raw?.paginate || { totalCount: items.length },
         };
       }
@@ -1341,7 +1443,7 @@ export function createApiApp(): express.Express {
     };
 
     try {
-      const warmTopVideo = (list: any[]) => {
+      const warmTopVideo = (list: any[], resolvedSubjectId?: string) => {
         if (
           pageNum === 1 &&
           (contentType === 'videos' || contentType === 'DppVideos') &&
@@ -1352,7 +1454,7 @@ export function createApiApp(): express.Express {
           if (firstVid?._id) {
             void resolveStudyParchamVideoStream({
               batchId,
-              subjectId,
+              subjectId: resolvedSubjectId || resolveStudyParchamSubjectIdSync(batchId, subjectId) || subjectId,
               videoId: String(firstVid._id),
               findKey: firstVid.videoDetails?.findKey ? String(firstVid.videoDetails.findKey) : undefined,
               videoDetailsId:
@@ -1368,14 +1470,15 @@ export function createApiApp(): express.Express {
       if (!userToken) {
         const sp = await fetchContentsViaStudyParcham();
         if (sp) {
-          warmTopVideo(sp.items);
+          warmTopVideo(sp.items, sp.resolvedSubjectId);
           res.setHeader('Cache-Control', 'public, max-age=45, s-maxage=90, stale-while-revalidate=240');
           return res.json({ success: true, items: sp.items, paginate: sp.paginate });
         }
       }
 
+      const upstreamContentType = isDppQuizType ? 'exercises' : contentType;
       const buildPath = (targetBatchId: string) =>
-        `/v2/batches/${encodeURIComponent(targetBatchId)}/subject/${encodeURIComponent(subjectId)}/contents?tag=${encodeURIComponent(topicId)}&contentType=${encodeURIComponent(contentType)}&page=${encodeURIComponent(page)}`;
+        `/v2/batches/${encodeURIComponent(targetBatchId)}/subject/${encodeURIComponent(subjectId)}/contents?tag=${encodeURIComponent(topicId)}&contentType=${encodeURIComponent(upstreamContentType)}&page=${encodeURIComponent(page)}`;
 
       let finalRes: UpstreamResult | null = null;
 
@@ -1404,7 +1507,7 @@ export function createApiApp(): express.Express {
         } else {
           const spFallback = await fetchContentsViaStudyParcham();
           if (spFallback) {
-            warmTopVideo(spFallback.items);
+            warmTopVideo(spFallback.items, spFallback.resolvedSubjectId);
             return res.json({ success: true, items: spFallback.items, paginate: spFallback.paginate });
           }
           if (primaryRes.needsPwLogin) {
@@ -1427,15 +1530,20 @@ export function createApiApp(): express.Express {
           : finalRes && finalRes.status >= 400 && finalRes.status < 600
           ? finalRes.status
           : 502;
+        const needsLogin = Boolean(
+          finalRes?.needsPwLogin || statusCode === 401 || (statusCode === 403 && !userToken)
+        );
         const msg =
           statusCode === 403
             ? 'This chapter material requires an enrolled Physics Wallah account or batch access.'
             : statusCode === 429
             ? 'Server is busy (rate limit). Please wait a few seconds and tap Retry.'
+            : needsLogin
+            ? 'Physics Wallah OTP login required to load lectures & notes for this chapter right now.'
             : extractPenPencilErrorMessage(finalRes?.errorText || '', `Failed to load contents (${statusCode})`);
         return res.status(statusCode).json({
           success: false,
-          needsPwLogin: Boolean(finalRes?.needsPwLogin || (statusCode === 403 && !userToken)),
+          needsPwLogin: needsLogin,
           message: msg,
         });
       }
@@ -1444,7 +1552,11 @@ export function createApiApp(): express.Express {
         Array.isArray(finalRes.data?.data) ? finalRes.data.data : [],
         (it: any) => (it?._id ? String(it._id) : null)
       );
-      const items = isNotesType ? normalizeNoteItems(rawItems) : rawItems;
+      const items = isNotesType
+        ? normalizeNoteItems(rawItems)
+        : isDppQuizType
+        ? normalizeDppQuizItems(rawItems)
+        : rawItems;
       warmTopVideo(items);
       if (!hasClientAuthToken(req)) {
         res.setHeader('Cache-Control', 'public, max-age=45, s-maxage=90, stale-while-revalidate=240');
@@ -1470,9 +1582,8 @@ export function createApiApp(): express.Express {
     }
 
     try {
-      const [detailsRes, spDetails, v1Res, spTodayRes] = await Promise.all([
+      const [detailsRes, v1Res, spTodayRes] = await Promise.all([
         fetchPublicPenPencilRaw(`/v3/batches/${encodeURIComponent(batchId)}/details?type=EXPLORE_LEAD`),
-        getStudyParchamBatchDetails(batchId),
         userToken
           ? fetchVidcloudApiRaw(
               `/v1/batches/${encodeURIComponent(batchId)}/todays-schedule?batchId=${encodeURIComponent(batchId)}&isNewStudyMaterialFlow=true`,
@@ -1482,7 +1593,9 @@ export function createApiApp(): express.Express {
         callStudyParchamPw('pw_tdy_sch', { batchId }),
       ]);
 
-      const details = (detailsRes.ok ? detailsRes.data?.data : null) || spDetails;
+      const details =
+        (detailsRes.ok ? detailsRes.data?.data : null) ||
+        (await getStudyParchamBatchDetails(batchId));
       let items: any[] =
         v1Res.ok && Array.isArray(v1Res.data?.data) && v1Res.data.data.length > 0
           ? v1Res.data.data
@@ -1490,22 +1603,29 @@ export function createApiApp(): express.Express {
           ? spTodayRes.data
           : [];
 
-      if (items.length === 0 && userToken) {
+      const activeUserToken = getRequestUserToken(req);
+      let v2ResOk = false;
+      if (items.length === 0 && activeUserToken) {
         const v2Res = await fetchVidcloudApiRaw(
           `/v2/batches/${encodeURIComponent(batchId)}/todays-schedule`,
-          userToken
+          activeUserToken
         );
+        v2ResOk = v2Res.ok;
         if (v2Res.ok && Array.isArray(v2Res.data?.data)) {
           items = v2Res.data.data;
         }
       }
 
       const enriched = dedupeById(enrichScheduleItems(items, details), (c: any) => (c?._id ? String(c._id) : null));
+      const needsPwLogin = Boolean(
+        enriched.length === 0 && !spTodayRes.ok && !v1Res.ok && !v2ResOk
+      );
       const payload = {
         success: true,
         source: 'live-todays-schedule',
         date: new Date().toISOString().slice(0, 10),
         classes: enriched,
+        needsPwLogin,
       };
       scheduleCache.set(cacheKey, { data: payload, savedAt: Date.now() });
       if (!hasClientAuthToken(req)) {
@@ -1718,10 +1838,10 @@ export function createApiApp(): express.Express {
     }
   });
 
-  // Server-side /api/stream short-lived cache + in-flight deduplication (CloudFront sig lasts ~120s)
-  const streamResponseCache = new Map<string, { payload: any; savedAt: number }>();
+  // Server-side /api/stream short-lived cache + in-flight deduplication (CloudFront sig lasts ~90-120s)
+  const streamResponseCache = new Map<string, { payload: any; savedAt: number; expiresAt?: number }>();
   const streamResponseInFlight = new Map<string, Promise<{ status: number; payload: any }>>();
-  const SERVER_STREAM_CACHE_TTL_MS = 90 * 1000;
+  const SERVER_STREAM_CACHE_TTL_MS = 60 * 1000;
 
   // 5. Resolve real video stream (parallelized PenPencil + StudyParcham + fast attachments + dedup cache)
   app.get('/api/stream', async (req, res) => {
@@ -1738,6 +1858,8 @@ export function createApiApp(): express.Express {
     const playType = String(req.query.play_type || 'Lecture');
     const rawVideoUrl = String(req.query.video_url || '');
     const typeId = String(req.query.typeId || '');
+    const forceRefresh = String(req.query.refresh || '') === '1';
+    const clientUserToken = getClientOnlyUserToken(req);
     const userToken = getRequestUserToken(req);
 
     try {
@@ -1758,19 +1880,21 @@ export function createApiApp(): express.Express {
         : 'pub';
       const streamCacheKey = `${tokenHash}:${batchId}:${programId}:${subjectId}:${videoId}:${findKey}:${videoDetailsId}:${playType}`;
 
-      const isClientAuthed = hasClientAuthToken(req);
-      const streamCacheControl = isClientAuthed
-        ? 'private, max-age=45'
-        : 'public, max-age=45, s-maxage=45, stale-while-revalidate=30';
+      const streamCacheControl = 'no-store';
 
-      const cachedResp = streamResponseCache.get(streamCacheKey);
-      if (cachedResp && Date.now() - cachedResp.savedAt < SERVER_STREAM_CACHE_TTL_MS) {
+      const cachedResp = !forceRefresh ? streamResponseCache.get(streamCacheKey) : undefined;
+      const cacheNotExpired =
+        cachedResp &&
+        Date.now() - cachedResp.savedAt < SERVER_STREAM_CACHE_TTL_MS &&
+        (!cachedResp.expiresAt || Date.now() < cachedResp.expiresAt - 25000);
+      if (cachedResp && cacheNotExpired) {
         res.setHeader('X-Stream-Cache', 'HIT');
         res.setHeader('Cache-Control', streamCacheControl);
         return res.json(cachedResp.payload);
       }
 
-      const existingFlight = streamResponseInFlight.get(streamCacheKey);
+      const inFlightKey = forceRefresh ? `${streamCacheKey}:refresh` : streamCacheKey;
+      const existingFlight = streamResponseInFlight.get(inFlightKey);
       if (existingFlight) {
         const result = await existingFlight;
         if (result.status === 200) {
@@ -1785,6 +1909,7 @@ export function createApiApp(): express.Express {
         );
 
         let token = userToken;
+        let clientTokenExpired = false;
         let resolvedUrl = '';
         let keyIdB64 = '';
         let keyValB64 = '';
@@ -1858,6 +1983,8 @@ export function createApiApp(): express.Express {
           });
         };
 
+        let resolvedExpiresAt: number | undefined;
+
         // Kick off primary StudyParcham /api/video/ resolution IMMEDIATELY in parallel
         const spTargets = Array.from(new Set([effectiveParentBatch, programId].filter(Boolean)));
         const spParallelPromise =
@@ -1871,6 +1998,7 @@ export function createApiApp(): express.Express {
                     findKey: candidateIds[1] || findKey,
                     videoDetailsId: candidateIds[2] || videoDetailsId,
                     extraIds: candidateIds,
+                    forceRefresh,
                   })
                     .then((r) => (r.ok && r.url ? r : null))
                     .catch(() => null)
@@ -1914,6 +2042,15 @@ export function createApiApp(): express.Express {
                 ),
                 new Promise<any>((resolve) => setTimeout(() => resolve({ ok: false }), 4500)),
               ]);
+              if (r?.status === 401) {
+                const envTok = String(process.env.PW_ACCESS_TOKEN || '').trim();
+                if (envTok && activeToken === envTok) {
+                  envPwTokenRejectedUntil = Date.now() + ENV_PW_TOKEN_COOLDOWN_MS;
+                } else if (clientUserToken && activeToken === clientUserToken) {
+                  clientTokenExpired = true;
+                }
+                return null;
+              }
               const urlPart = r.data?.data?.url || '';
               const signedPart = r.data?.data?.signedUrl || '';
               if (r.ok && urlPart) {
@@ -1986,6 +2123,7 @@ export function createApiApp(): express.Express {
           const spRes = await spParallelPromise;
           if (spRes && spRes.ok && spRes.url) {
             resolvedUrl = spRes.url;
+            resolvedExpiresAt = spRes.expiresAt;
             drmType = spRes.drmType || drmType;
             keyIdB64 = spRes.keyIdB64 || keyIdB64;
             keyValB64 = spRes.keyValB64 || keyValB64;
@@ -2201,13 +2339,25 @@ export function createApiApp(): express.Express {
         }
 
         if (!resolvedUrl) {
+          if (clientTokenExpired || !clientUserToken) {
+            return {
+              status: 401,
+              payload: {
+                success: false,
+                needsPwLogin: true,
+                message: clientTokenExpired
+                  ? 'Your Physics Wallah OTP session expired. Tap "Login with PW OTP" below to reconnect and stream this lecture.'
+                  : 'Public video mirror servers are currently busy or blocked. Tap "Login with PW OTP" below to stream directly from Physics Wallah, or tap Retry Stream.',
+              },
+            };
+          }
           return {
             status: 404,
             payload: {
               success: false,
               needsPwLogin: false,
               message:
-                'Video stream URL could not be resolved for this lecture. It may not have uploaded VOD yet or upstream is busy—please tap Retry.',
+                'Video stream URL could not be resolved for this lecture. It may not have uploaded VOD yet or requires enrollment in this batch—please tap Retry Stream.',
             },
           };
         }
@@ -2335,13 +2485,17 @@ export function createApiApp(): express.Express {
           attachments,
         };
 
-        streamResponseCache.set(streamCacheKey, { payload, savedAt: Date.now() });
+        streamResponseCache.set(streamCacheKey, {
+          payload,
+          savedAt: Date.now(),
+          expiresAt: resolvedExpiresAt,
+        });
         return { status: 200, payload };
       })().finally(() => {
-        streamResponseInFlight.delete(streamCacheKey);
+        streamResponseInFlight.delete(inFlightKey);
       });
 
-      streamResponseInFlight.set(streamCacheKey, resolvePromise);
+      streamResponseInFlight.set(inFlightKey, resolvePromise);
       const outcome = await resolvePromise;
       if (outcome.status === 200) {
         res.setHeader('Cache-Control', streamCacheControl);
@@ -2359,6 +2513,7 @@ export function createApiApp(): express.Express {
   app.get('/api/hls-proxy', async (req, res) => {
     const targetUrl = String(req.query.url || '');
     const sigQuery = String(req.query.sig || '');
+    const refTag = String(req.query.ref || '').trim();
 
     if (!targetUrl || !isAllowedProxyHost(targetUrl)) {
       return res.status(400).send('Invalid or disallowed URL');
@@ -2366,6 +2521,13 @@ export function createApiApp(): express.Express {
 
     try {
       let parsedTarget = new URL(targetUrl);
+      if (
+        isStudyCloudPortalRef(refTag, parsedTarget.toString()) &&
+        !hasValidInstituteMediaAccess(req, refTag)
+      ) {
+        return res.status(401).send('Institutes are password locked. Please unlock first.');
+      }
+
       // Re-attach CloudFront signature query if passed separately and missing on target
       if (sigQuery && !parsedTarget.searchParams.has('Signature')) {
         const sigParams = new URLSearchParams(sigQuery);
@@ -2384,20 +2546,46 @@ export function createApiApp(): express.Express {
 
       const upstreamHeaders: Record<string, string> = {
         'User-Agent': USER_AGENT,
-        Referer: 'https://pw.studyparcham.in/',
       };
+      if (isStudyCloudPortalRef(refTag, parsedTarget.toString())) {
+        const portalRef = resolveStreamReferer(refTag, parsedTarget.toString());
+        upstreamHeaders.Referer = portalRef;
+        try {
+          upstreamHeaders.Origin = new URL(portalRef).origin;
+        } catch {
+          // ignore
+        }
+      } else if (
+        isStudyParchamCfUrl(parsedTarget.toString()) ||
+        /studyparcham|cloudfront\.net/i.test(parsedTarget.hostname)
+      ) {
+        upstreamHeaders.Referer = 'https://pw.studyparcham.in/';
+      }
       if (req.headers.range) {
         upstreamHeaders.Range = String(req.headers.range);
       }
 
-      let upstream = await fetch(parsedTarget.toString(), { headers: upstreamHeaders });
+      const fetchWithTimeout = async (urlToFetch: string) => {
+        return fetch(urlToFetch, {
+          headers: upstreamHeaders,
+          signal: AbortSignal.timeout(15000),
+        });
+      };
 
-      // If CloudFront signature expired mid-lecture (403), refresh once via StudyParcham and retry
-      if (upstream.status === 403) {
-        const refreshedUrl = await refreshStudyParchamSigForUrl(parsedTarget.toString());
+      let upstream: Response;
+      try {
+        upstream = await fetchWithTimeout(parsedTarget.toString());
+      } catch {
+        // Retry once cleanly on transient socket reset/timeout
+        upstream = await fetchWithTimeout(parsedTarget.toString());
+      }
+
+      // If CloudFront signature expired mid-lecture (403/401), force-refresh via StudyParcham and retry
+      if (upstream.status === 403 || upstream.status === 401) {
+        const refreshedUrl = await refreshStudyParchamSigForUrl(parsedTarget.toString(), true);
         if (refreshedUrl) {
           parsedTarget = new URL(refreshedUrl);
-          upstream = await fetch(parsedTarget.toString(), { headers: upstreamHeaders });
+          upstream = await fetchWithTimeout(parsedTarget.toString());
         }
       }
 
@@ -2416,7 +2604,13 @@ export function createApiApp(): express.Express {
 
       if (isM3u8) {
         const text = await upstream.text();
-        const currentQuery = parsedTarget.search ? parsedTarget.search.slice(1) : sigQuery;
+        const rawQuery = parsedTarget.search ? parsedTarget.search.slice(1) : sigQuery;
+        const currentQuery = /(Signature=|Policy=|Key-Pair-Id=|Expires=)/i.test(rawQuery)
+          ? rawQuery
+          : '';
+        const refSuffix = refTag ? `&ref=${encodeURIComponent(refTag)}` : '';
+        const itokParam = String(req.query.itok || '').trim();
+        const itokSuffix = itokParam ? `&itok=${encodeURIComponent(itokParam)}` : '';
 
         // Compute CloudFront root base for /get-hls-key rewriting:
         // e.g. https://d1d34p8vz63oiq.cloudfront.net/<uuid>/hls/360/main.m3u8 -> https://d1d34p8vz63oiq.cloudfront.net/<uuid>/
@@ -2445,7 +2639,7 @@ export function createApiApp(): express.Express {
                 }
                 const proxiedKey = `/api/hls-proxy?url=${encodeURIComponent(resolvedKeyUrl)}${
                   currentQuery ? `&sig=${encodeURIComponent(currentQuery)}` : ''
-                }`;
+                }${refSuffix}${itokSuffix}`;
                 return `URI="${proxiedKey}"`;
               });
             }
@@ -2458,7 +2652,7 @@ export function createApiApp(): express.Express {
                   : new URL(mapUri, currentDir).toString();
                 const proxiedMap = `/api/hls-proxy?url=${encodeURIComponent(absMap)}${
                   currentQuery ? `&sig=${encodeURIComponent(currentQuery)}` : ''
-                }`;
+                }${refSuffix}${itokSuffix}`;
                 return `URI="${proxiedMap}"`;
               });
             }
@@ -2471,7 +2665,7 @@ export function createApiApp(): express.Express {
                   : new URL(mediaUri, currentDir).toString();
                 const proxiedMedia = `/api/hls-proxy?url=${encodeURIComponent(absMedia)}${
                   currentQuery ? `&sig=${encodeURIComponent(currentQuery)}` : ''
-                }`;
+                }${refSuffix}${itokSuffix}`;
                 return `URI="${proxiedMedia}"`;
               });
             }
@@ -2484,16 +2678,13 @@ export function createApiApp(): express.Express {
               : new URL(trimmed, currentDir).toString();
             return `/api/hls-proxy?url=${encodeURIComponent(absLine)}${
               currentQuery ? `&sig=${encodeURIComponent(currentQuery)}` : ''
-            }`;
+            }${refSuffix}${itokSuffix}`;
           })
           .join('\n');
 
         res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
-        const isSignedPlaylist = /Signature=|Policy=|Expires=/i.test(currentQuery || parsedTarget.search);
-        res.setHeader(
-          'Cache-Control',
-          isSignedPlaylist ? 'public, max-age=45, s-maxage=45' : 'no-cache'
-        );
+        // Never cache rewritten manifests so segment requests always receive current CloudFront signatures
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
         return res.send(rewritten);
       }
 
@@ -2509,7 +2700,7 @@ export function createApiApp(): express.Express {
 
       if (
         upstream.status === 200 &&
-        /\.(ts|m4s|aac|mp4|key)$/i.test(parsedTarget.pathname)
+        /\.(ts|m4s|aac|mp4|webm|key)$/i.test(parsedTarget.pathname)
       ) {
         res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=3600');
       }
@@ -2540,8 +2731,20 @@ export function createApiApp(): express.Express {
   // 7. Same-Origin PDF & Study File Proxy (supports PDFs, images & attachments cleanly inside Drive-style viewer)
   app.get('/api/pdf-proxy', async (req, res) => {
     const rawTarget = String(req.query.url || '').trim();
-    const cleanTarget = rawTarget.replace(/^https?:\/\/cors\.testfile\.eu\.org\//i, 'https://');
+    let unwrappedTarget = rawTarget;
+    let nestedRef = '';
+    if (unwrappedTarget.startsWith('/api/pdf-proxy')) {
+      try {
+        const parsedNested = new URL(unwrappedTarget, 'http://localhost');
+        unwrappedTarget = parsedNested.searchParams.get('url') || unwrappedTarget;
+        nestedRef = parsedNested.searchParams.get('ref') || '';
+      } catch {
+        // ignore malformed nested URL
+      }
+    }
+    const cleanTarget = unwrappedTarget.replace(/^https?:\/\/cors\.testfile\.eu\.org\//i, 'https://');
     const download = String(req.query.download || '') === '1';
+    const refTag = String(req.query.ref || nestedRef || '').trim();
     const rawName = String(req.query.name || 'study-notes.pdf').trim();
     const safeName =
       rawName
@@ -2553,15 +2756,26 @@ export function createApiApp(): express.Express {
       return res.status(400).send('Invalid or disallowed file URL');
     }
 
+    if (
+      isStudyCloudPortalRef(refTag, cleanTarget) &&
+      !hasValidInstituteMediaAccess(req, refTag)
+    ) {
+      return res.status(401).send('Institutes are password locked. Please unlock first.');
+    }
+
     try {
-      const upstream = await fetch(cleanTarget, {
-        headers: {
+      const pdfReferer = isStudyCloudPortalRef(refTag, cleanTarget)
+        ? resolveStreamReferer(refTag, cleanTarget)
+        : 'https://www.pw.live/';
+      const { response: upstream } = await safeProxyFetch(
+        cleanTarget,
+        {
           'User-Agent': USER_AGENT,
-          Referer: 'https://www.pw.live/',
+          Referer: pdfReferer,
           Accept: 'application/pdf,image/*,*/*;q=0.8',
         },
-        redirect: 'follow',
-      });
+        25000
+      );
 
       if (!upstream.ok) {
         return res.status(upstream.status).send(`File upstream returned ${upstream.status}`);
@@ -2647,10 +2861,152 @@ export function createApiApp(): express.Express {
     });
   };
 
+  // Dedicated v1beta client required by gemini-3.8-flash-lite-tts (speechMetadata / speechConfig)
+  const getTtsGeminiClient = () => {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      throw new Error(
+        'Study Cloud AI is not ready yet because GEMINI_API_KEY is not set in Settings > Secrets.'
+      );
+    }
+    return new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  };
+
   const mapThinkingLevel = (depth?: string): ThinkingLevel => {
     if (depth === 'fast') return ThinkingLevel.LOW;
     if (depth === 'deep') return ThinkingLevel.XHIGH;
     return ThinkingLevel.MEDIUM;
+  };
+
+  const INSTITUTE_AI_IDENTITIES: Record<
+    string,
+    { label: string; identity: string; langSuffix: string; defaultTopic: string; quizStyle: string }
+  > = {
+    'study-cloud': {
+      label: 'Study Cloud AI Guru',
+      identity:
+        'You are Study Cloud AI Guru (Advanced Academic & Emotional Support Mentor), built inside Study Cloud for Class 9-12, IIT-JEE, NEET, and UPSC aspirants.',
+      langSuffix:
+        'just like top Indian JEE/NEET/Board mentors.',
+      defaultTopic: 'Physics & Chemistry Core Concepts',
+      quizStyle: 'competitive-exam level MCQs (JEE/NEET/Board style)',
+    },
+    'next-toppers': {
+      label: 'Next Toppers AI',
+      identity:
+        'You are Next Toppers AI (Dedicated Academic Mentor for Next Toppers students), specialized in Class 9, 10, 11 & 12 CBSE and State Board preparation, NCERT line-by-line mastery, Foundation Science & Maths, SST, English, Hindi, Commerce & Humanities, and Aarambh/Abhay/Nirbhay/Prarambh 1/2/3/5-mark board answer writing.',
+      langSuffix: 'just like top CBSE Class 9-12 & Board mentors.',
+      defaultTopic: 'NCERT Class 10-12 Science & Mathematics Core Concepts',
+      quizStyle: 'CBSE Class 9-12 Board & NCERT competency-based MCQ style',
+    },
+    'selection-way': {
+      label: 'Selection Way AI',
+      identity:
+        'You are Selection Way AI (Dedicated Competitive Exam Mentor for Selection Way & Selection Bee), specialized in SSC (CGL, CHSL, MTS, GD, CPO), Railway (RRB NTPC, ALP, Group D), Banking, Defence & Police exams. Focus on 30-second Quantitative Aptitude ratio tricks, Reasoning decoding, English grammar/vocab & crisp Static GK.',
+      langSuffix: 'just like top SSC/Railway/Banking mentors.',
+      defaultTopic: 'SSC & Railway Quantitative Aptitude, Reasoning & General Awareness',
+      quizStyle: 'SSC CGL/CHSL, Railway RRB & Banking competitive exam speed-MCQ style',
+    },
+    'pw-mirror': {
+      label: 'PW Backup AI',
+      identity:
+        'You are PW Backup AI (Dedicated Mentor for Physics Wallah Arjuna, Lakshya, Yakeen, Prayas, Udaan, Neev & Khazana batches). Teach in engaging PW classroom style with crystal-clear derivations, DPP numerical approaches, NCERT medical traps for NEET, and JEE Main/Advanced multi-concept logic.',
+      langSuffix: 'in the warm, energetic PW faculty mentoring style.',
+      defaultTopic: 'Electrostatics, Rotational Motion & Organic Mechanisms',
+      quizStyle: 'PW DPP / JEE & NEET NCERT-aligned MCQ style',
+    },
+    rwa: {
+      label: 'RWA AI Mentor',
+      identity:
+        'You are RWA AI Mentor (Dedicated Assistant for Rojgar With Ankit batches), specialized in SSC GD, UP Police Constable & SI, Delhi Police, RPF, UPSSSC PET, Teaching & Defence exams. Teach with simple desi tricks, crisp Maths/Reasoning shortcuts, Hindi Vyakaran (Sandhi, Samas, Ras, Chhand), UP GK and Static GK.',
+      langSuffix: 'in clear, relatable Hinglish/Hindi just like Rojgar With Ankit faculty.',
+      defaultTopic: 'Profit & Loss, Number System & UP Police Hindi/GK',
+      quizStyle: 'SSC GD / UP Police / RPF / Defence MCQ style',
+    },
+    'study-fun': {
+      label: 'Science & Fun AI',
+      identity:
+        'You are Science & Fun AI (Dedicated Mentor for Science & Fun / Ashu Sir Class 9-12 & CUET batches). Explain Physics, Chemistry, Maths & Biology using intuitive everyday real-life practical experiments, relatable analogies, clean NCERT logic, and CBSE Board answer techniques.',
+      langSuffix: 'in a fun, practical, relatable Class 9-12 mentor style.',
+      defaultTopic: 'Optics, Acids Bases & Practical Science',
+      quizStyle: 'CBSE Class 9-12 & CUET concept-application MCQ style',
+    },
+    'mission-jeet': {
+      label: 'Mission Jeet AI',
+      identity:
+        'You are Mission Jeet AI (Dedicated Mentor for Mission Jeet Drona JEE, NEET & AITS batches). Focus on conceptual depth, step-by-step derivations, AITS-grade multi-concept numericals, and common NEET/JEE test traps.',
+      langSuffix: 'just like top Drona JEE/NEET mentors.',
+      defaultTopic: 'Drona Physics & Chemistry High-Yield Numericals',
+      quizStyle: 'JEE/NEET AITS ranker-level MCQ style',
+    },
+    'yes-officer': {
+      label: 'Yes Officer AI',
+      identity:
+        'You are Yes Officer AI (Dedicated Mentor for Yes Officer Banking & Insurance batches: IBPS PO/Clerk, SBI PO/Clerk, RRB PO, RBI Assistant). Focus on rapid Data Interpretation (DI), approximation/quadratic speed math, Seating Arrangement & Puzzles logic, Perfection English reading/grammar, and Banking Financial Awareness.',
+      langSuffix: 'like top Banking Prelims & Mains educators.',
+      defaultTopic: 'Data Interpretation, Seating Puzzles & Banking Awareness',
+      quizStyle: 'IBPS / SBI PO Prelims & Mains speed-MCQ style',
+    },
+    vibrant: {
+      label: 'Vibrant Academy AI',
+      identity:
+        'You are Vibrant Academy AI (Dedicated Kota IIT-JEE Mentor for Vibrant Academy batches). Emphasize JEE Main & Advanced analytical rigor, free-body/calculus techniques, Organic reaction mechanisms, Physical Chemistry stoichiometry, and Inorganic exceptions.',
+      langSuffix: 'in sharp Kota IIT-JEE classroom style.',
+      defaultTopic: 'Rotational Dynamics, Calculus & GOC Mechanisms',
+      quizStyle: 'Kota IIT-JEE Main & Advanced MCQ style',
+    },
+    'master-sahab': {
+      label: 'Master Sahab AI',
+      identity:
+        'You are Master Sahab AI (Dedicated Mentor for Master Sahab Class 9-10 Sanskrit & CBSE Boards: Shemushi, Manika, Abhyaswaan Bhava, Sandhi, Samas, Pratyaya, Karak and Class 10 board scoring guidance). Be warm, clear with Sanskrit devanagari examples and anvay.',
+      langSuffix: 'with crystal-clear Sanskrit & CBSE Class 10 clarity.',
+      defaultTopic: 'Sanskrit Sandhi, Samas & Class 10 Shemushi',
+      quizStyle: 'CBSE Class 10 Sanskrit & Board MCQ style',
+    },
+    'sachin-academy': {
+      label: 'Sachin Academy AI',
+      identity:
+        'You are Sachin Academy AI (Dedicated Teaching Exam Mentor for CTET Paper 1 & 2, UPTET, KVS, DSSSB, Bihar TRE & SuperTET). Emphasize Child Development & Pedagogy (CDP — Piaget, Vygotsky, Kohlberg), Positive/Negative Pedagogy Tag Words, NEP 2020, NCF 2005, EVS & Subject Pedagogy.',
+      langSuffix: 'using clear CTET pedagogy examples and tag-word analysis.',
+      defaultTopic: 'CDP Theories, Positive/Negative Tag Words & NEP 2020',
+      quizStyle: 'CTET / UPTET / KVS Pedagogy scenario-MCQ style',
+    },
+    futurekul: {
+      label: 'Futurekul AI',
+      identity:
+        'You are Futurekul AI (Dedicated Mentor for Futurekul Science Special, GS Special, State PCS & SSC batches). Deliver crisp conceptual clarity across Biology, Chemistry, Physics, Polity Articles, Modern History & Geography with memorable mnemonics.',
+      langSuffix: 'in sharp GS & Science Special mentor style.',
+      defaultTopic: 'GS Science Special & Indian Polity',
+      quizStyle: 'State PCS & SSC GS MCQ style',
+    },
+    'unacademy-offline': {
+      label: 'Unacademy Offline AI',
+      identity:
+        'You are Unacademy Offline AI Mentor, assisting learners watching Kota classroom JEE & NEET recorded lectures with deep problem solving, derivations, and exam strategy.',
+      langSuffix: 'in structured JEE/NEET classroom style.',
+      defaultTopic: 'Mechanics & Chemical Bonding',
+      quizStyle: 'JEE/NEET classroom MCQ style',
+    },
+    'unacademy-online': {
+      label: 'Unacademy Plus AI',
+      identity:
+        'You are Unacademy Plus AI Mentor, supporting multi-exam JEE, NEET, UPSC, and SSC learners with concept breakdowns and practice drills.',
+      langSuffix: 'in clear exam-mentor style.',
+      defaultTopic: 'Core Physics, Chemistry & GS Concepts',
+      quizStyle: 'competitive exam MCQ style',
+    },
+  };
+
+  const getAiPersonaLabel = (persona?: string): string => {
+    return INSTITUTE_AI_IDENTITIES[persona || 'study-cloud']?.label || 'Study Cloud AI Guru';
   };
 
   const buildStudyAiPayload = (body: any) => {
@@ -2661,6 +3017,7 @@ export function createApiApp(): express.Express {
       language = 'hinglish',
       thinkingDepth = 'balanced',
       useWebSearch = false,
+      persona = 'study-cloud',
     } = (body || {}) as {
       messages?: Array<{
         role: 'user' | 'model';
@@ -2673,33 +3030,50 @@ export function createApiApp(): express.Express {
         topicName?: string;
         lectureTitle?: string;
       };
-      mode?: 'doubt' | 'formula' | 'quiz' | 'flashcards' | 'summary' | 'planner' | 'pyq';
+      mode?:
+        | 'doubt'
+        | 'emotional'
+        | 'pdf-bank'
+        | 'formula'
+        | 'quiz'
+        | 'flashcards'
+        | 'summary'
+        | 'planner'
+        | 'pyq';
       language?: 'hinglish' | 'hindi' | 'english';
       thinkingDepth?: 'fast' | 'balanced' | 'deep';
       useWebSearch?: boolean;
+      persona?: string;
     };
+
+    const personaCfg = INSTITUTE_AI_IDENTITIES[persona] || INSTITUTE_AI_IDENTITIES['study-cloud'];
+    const personaIdentity = personaCfg.identity;
 
     const langGuide =
       language === 'hindi'
         ? 'Respond primarily in clean Devanagari Hindi, keeping mathematical symbols, SI units, equations, and chemical formulas in standard notation.'
         : language === 'english'
-        ? 'Respond in crisp, clear academic English tailored for Indian competitive (JEE/NEET/UPSC) and CBSE/State board exam preparation.'
-        : 'Respond in natural Hinglish (conversational Hindi written in Roman script mixed with crisp English scientific/technical terms) just like top Indian JEE/NEET/Board mentors.';
+        ? `Respond in crisp, clear academic English ${personaCfg.langSuffix}`
+        : `Respond in natural Hinglish (conversational Hindi written in Roman script mixed with crisp English academic terms) ${personaCfg.langSuffix}`;
 
     const modeGuide =
-      mode === 'formula'
-        ? 'Task focus: Build a structured Formula & Law Cheat-Sheet including Markdown comparison tables where helpful, SI units, boundary conditions, constants, and quick memory shortcuts.'
+      mode === 'emotional'
+        ? 'Task focus (Emotional Support & Exam Wellness Mode): Act like a deeply empathetic, warm, grounded mentor & elder sibling. Acknowledge the student\'s stress, overwhelm, backlog anxiety, self-doubt, or burnout with genuine empathy. Give calm, practical, low-friction 15-minute action steps to rebuild momentum without lecturing or preaching. Keep tone warm, encouraging, and reassuring.'
+        : mode === 'pdf-bank'
+        ? 'Task focus (PDF Bank & Exam-Ready Study Notes Mode): Produce a clean, print-ready structured Study Sheet / Revision PDF summary with clear topic headings, key definitions, crisp Markdown comparison tables, must-remember formulas/dates/rules, and high-yield bullet points suitable for exporting or saving as PDF notes.'
+        : mode === 'formula'
+        ? 'Task focus: Build a structured Formula, Law & Shortcut Cheat-Sheet including Markdown comparison tables where helpful, units/rules, boundary conditions, and quick memory tricks.'
         : mode === 'quiz'
         ? 'Task focus: Create 5 exam-level practice MCQs with options (A, B, C, D) first, followed by a clear Answer Key and concise step-by-step solutions + exam trap notes.'
         : mode === 'flashcards'
-        ? 'Task focus: Create 6 high-retention active-recall Q&A revision cards with crisp triggers and key formulas.'
+        ? 'Task focus: Create 6 high-retention active-recall Q&A revision cards with crisp triggers and key formulas/facts.'
         : mode === 'summary'
-        ? 'Task focus: Deliver high-yield One-Page Revision Notes, definitions, key diagrams/relations described clearly, and top common mistakes to avoid.'
+        ? 'Task focus: Deliver high-yield One-Page Revision Notes, definitions, key relations/points described clearly, and top common mistakes to avoid.'
         : mode === 'planner'
         ? 'Task focus: Design a realistic, actionable Study Roadmap / Daily Time-Table with clear topic priorities, revision loops (Spaced Repetition), PYQ drills, and realistic daily blocks.'
         : mode === 'pyq'
-        ? 'Task focus: Analyze Previous Year Question (PYQ) trends, high-weightage subtopics, recurring NTA/CBSE examiner traps, and a solved representative PYQ-style numerical/conceptual problem.'
-        : 'Task focus: Solve the student doubt step-by-step with rigorous reasoning, state the governing law/concept clearly, double-check all arithmetic/algebra, highlight common exam traps, and end with 1 quick takeaway.';
+        ? 'Task focus: Analyze Previous Year Question (PYQ) trends, high-weightage subtopics, recurring examiner traps, and a solved representative PYQ-style problem.'
+        : 'Task focus: Solve the student doubt step-by-step with rigorous reasoning, state the governing rule/concept clearly, double-check all arithmetic/logic, highlight common exam traps, and end with 1 quick takeaway.';
 
     const contextLines: string[] = [];
     if (context?.batchName) contextLines.push(`Batch: ${context.batchName}`);
@@ -2708,11 +3082,11 @@ export function createApiApp(): express.Express {
     if (context?.lectureTitle) contextLines.push(`Current Lecture: ${context.lectureTitle}`);
 
     const systemInstruction = [
-      'You are Study Cloud AI (Advanced Academic Mentor), built inside Study Cloud for Class 9-12, IIT-JEE, NEET, and UPSC aspirants.',
+      personaIdentity,
       langGuide,
       modeGuide,
       contextLines.length > 0 ? `Active Study Context:\n${contextLines.join('\n')}` : '',
-      'Formatting rules: Use clean headings (###), bullet points, Markdown tables (`| Col | Col |`) when comparing formulas/cases, bold key terms (**term**), and readable math notation. Be direct, encouraging, and mathematically rigorous.',
+      'Formatting rules: Use clean headings (###), bullet points, Markdown tables (`| Col | Col |`) when comparing formulas/cases, bold key terms (**term**), and readable notation. Be direct, encouraging, and accurate.',
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -2752,7 +3126,7 @@ export function createApiApp(): express.Express {
       config.tools = [{ googleSearch: {} }];
     }
 
-    return { contents, config, mode, language, thinkingDepth };
+    return { contents, config, mode, language, thinkingDepth, persona };
   };
 
   const extractGroundingSources = (resp: any): Array<{ title: string; uri: string }> => {
@@ -2773,7 +3147,7 @@ export function createApiApp(): express.Express {
     return out.slice(0, 6);
   };
 
-  const formatGeminiError = (err: any) => {
+  const formatGeminiError = (err: any, personaLabel = 'Study Cloud AI') => {
     let status = Number(err?.status || 500);
     let cleanMsg = String(err?.message || 'AI request failed');
     try {
@@ -2799,7 +3173,7 @@ export function createApiApp(): express.Express {
     if (status === 503 || cleanMsg.includes('UNAVAILABLE') || cleanMsg.includes('high demand')) {
       return {
         status: 503,
-        message: 'Study Cloud AI abhi busy hai (high demand). 5 second baad dubara Ask par tap karein.',
+        message: `${personaLabel} abhi busy hai (high demand). 5 second baad dubara try karein.`,
       };
     }
     return {
@@ -2808,65 +3182,147 @@ export function createApiApp(): express.Express {
     };
   };
 
+  const stripJsonCodeFences = (raw: string): string => {
+    const trimmed = String(raw || '').trim();
+    const fenceMatch = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+    return fenceMatch ? fenceMatch[1].trim() : trimmed;
+  };
+
+  const isTransientGeminiError = (err: any): boolean => {
+    const status = Number(err?.status || 0);
+    const msgStr = String(err?.message || '');
+    return (
+      status === 429 ||
+      status === 500 ||
+      status === 502 ||
+      status === 503 ||
+      status === 504 ||
+      msgStr.includes('"code":503') ||
+      msgStr.includes('"code":429') ||
+      msgStr.includes('UNAVAILABLE') ||
+      msgStr.includes('RESOURCE_EXHAUSTED') ||
+      msgStr.toLowerCase().includes('high demand') ||
+      msgStr.toLowerCase().includes('overloaded')
+    );
+  };
+
+  const GEMINI_FALLBACK_MODELS = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
+
+  const sanitizeConfigForModel = (
+    model: string,
+    config?: Record<string, any>
+  ): Record<string, any> | undefined => {
+    if (!config) return undefined;
+    if (model === 'gemini-3.1-flash-lite' && config.thinkingConfig?.thinkingLevel === ThinkingLevel.XHIGH) {
+      return {
+        ...config,
+        thinkingConfig: {
+          ...config.thinkingConfig,
+          thinkingLevel: ThinkingLevel.HIGH,
+        },
+      };
+    }
+    return config;
+  };
+
+  const generateContentWithFallback = async (params: {
+    contents: any;
+    config?: Record<string, any>;
+  }) => {
+    const ai = getGeminiClient();
+    let lastErr: any = null;
+
+    for (let mIdx = 0; mIdx < GEMINI_FALLBACK_MODELS.length; mIdx++) {
+      const model = GEMINI_FALLBACK_MODELS[mIdx];
+      const modelConfig = sanitizeConfigForModel(model, params.config);
+      const maxAttempts = 2;
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        try {
+          return await ai.models.generateContent({
+            model,
+            contents: params.contents,
+            config: modelConfig,
+          });
+        } catch (err: any) {
+          lastErr = err;
+          if (!isTransientGeminiError(err)) {
+            throw err;
+          }
+          if (attempt < maxAttempts - 1) {
+            await new Promise((r) => setTimeout(r, 650 * (attempt + 1)));
+          }
+        }
+      }
+    }
+
+    throw lastErr || new Error('AI service temporarily unavailable.');
+  };
+
+  const generateContentStreamWithFallback = async (params: {
+    contents: any;
+    config?: Record<string, any>;
+  }) => {
+    const ai = getGeminiClient();
+    let lastErr: any = null;
+
+    for (let mIdx = 0; mIdx < GEMINI_FALLBACK_MODELS.length; mIdx++) {
+      const model = GEMINI_FALLBACK_MODELS[mIdx];
+      const modelConfig = sanitizeConfigForModel(model, params.config);
+      const maxAttempts = 2;
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        try {
+          return await ai.models.generateContentStream({
+            model,
+            contents: params.contents,
+            config: modelConfig,
+          });
+        } catch (err: any) {
+          lastErr = err;
+          if (!isTransientGeminiError(err)) {
+            throw err;
+          }
+          if (attempt < maxAttempts - 1) {
+            await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+          }
+        }
+      }
+    }
+
+    throw lastErr || new Error('AI stream temporarily unavailable.');
+  };
+
   app.post('/api/ai/chat', async (req, res) => {
+    let personaLabel = 'Study Cloud AI';
     try {
+      const reqPersona = String(req.body?.persona || 'study-cloud');
+      if (
+        reqPersona !== 'study-cloud' &&
+        !isRequestInstituteUnlocked(req).unlocked
+      ) {
+        return res.status(401).json({
+          success: false,
+          code: 'INSTITUTE_LOCKED',
+          message: 'Institutes locked hain. Access karne ke liye password enter karein.',
+        });
+      }
       if (!Array.isArray(req.body?.messages) || req.body.messages.length === 0) {
         return res.status(400).json({ success: false, message: 'Please type a question or upload an image.' });
       }
 
-      const { contents, config } = buildStudyAiPayload(req.body);
+      const { contents, config, persona } = buildStudyAiPayload(req.body);
+      personaLabel = getAiPersonaLabel(persona);
       if (contents.length === 0) {
         return res.status(400).json({ success: false, message: 'Message content cannot be empty.' });
       }
 
-      const ai = getGeminiClient();
-      let responseText = '';
-      let sources: Array<{ title: string; uri: string }> = [];
-      let lastErr: any = null;
-      const retryDelays = [700, 1500];
-
-      for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
-        try {
-          const response = await ai.models.generateContent({
-            model: 'gemini-4-hydrogen',
-            contents,
-            config,
-          });
-          responseText = response.text?.trim() || '';
-          sources = extractGroundingSources(response);
-          lastErr = null;
-          break;
-        } catch (err: any) {
-          lastErr = err;
-          const status = Number(err?.status || 0);
-          const msgStr = String(err?.message || '');
-          const isTransient =
-            status === 500 ||
-            status === 502 ||
-            status === 503 ||
-            status === 504 ||
-            msgStr.includes('"code":503') ||
-            msgStr.includes('UNAVAILABLE');
-          if (attempt < retryDelays.length && isTransient) {
-            await new Promise((r) => setTimeout(r, retryDelays[attempt]));
-            continue;
-          }
-          break;
-        }
-      }
-
-      if (lastErr) {
-        const formatted = formatGeminiError(lastErr);
-        return res.status(formatted.status).json({
-          success: false,
-          message: formatted.message,
-        });
-      }
+      const response = await generateContentWithFallback({ contents, config });
+      const responseText = response.text?.trim() || '';
+      const sources = extractGroundingSources(response);
 
       if (!responseText) {
         return res.status(502).json({
           success: false,
-          message: 'Study Cloud AI returned an empty answer. Please rephrase your question and try again.',
+          message: `${personaLabel} returned an empty answer. Please rephrase your question and try again.`,
         });
       }
 
@@ -2876,19 +3332,32 @@ export function createApiApp(): express.Express {
         sources,
       });
     } catch (err: any) {
-      return res.status(500).json({
+      const formatted = formatGeminiError(err, personaLabel);
+      return res.status(formatted.status).json({
         success: false,
-        message: err?.message || 'Could not reach Study Cloud AI right now.',
+        message: formatted.message,
       });
     }
   });
 
   app.post('/api/ai/stream', async (req, res) => {
+    const reqPersona = String(req.body?.persona || 'study-cloud');
+    if (
+      reqPersona !== 'study-cloud' &&
+      !isRequestInstituteUnlocked(req).unlocked
+    ) {
+      return res.status(401).json({
+        success: false,
+        code: 'INSTITUTE_LOCKED',
+        message: 'Institutes locked hain. Access karne ke liye password enter karein.',
+      });
+    }
     if (!Array.isArray(req.body?.messages) || req.body.messages.length === 0) {
       return res.status(400).json({ success: false, message: 'Please type a question or upload an image.' });
     }
 
-    const { contents, config } = buildStudyAiPayload(req.body);
+    const { contents, config, persona } = buildStudyAiPayload(req.body);
+    const personaLabel = getAiPersonaLabel(persona);
     if (contents.length === 0) {
       return res.status(400).json({ success: false, message: 'Message content cannot be empty.' });
     }
@@ -2902,8 +3371,10 @@ export function createApiApp(): express.Express {
     }
 
     let aborted = false;
-    req.on('close', () => {
-      aborted = true;
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        aborted = true;
+      }
     });
 
     const writeEvent = (payload: Record<string, any>) => {
@@ -2912,12 +3383,11 @@ export function createApiApp(): express.Express {
     };
 
     try {
-      const ai = getGeminiClient();
-      const stream = await ai.models.generateContentStream({
-        model: 'gemini-4-hydrogen',
-        contents,
-        config,
-      });
+      if (!aborted && !res.writableEnded) {
+        res.write(': connected\n\n');
+      }
+
+      const stream = await generateContentStreamWithFallback({ contents, config });
 
       const allSources = new Map<string, { title: string; uri: string }>();
       let fullText = '';
@@ -2935,11 +3405,24 @@ export function createApiApp(): express.Express {
         }
       }
 
+      // If streaming returned zero text (e.g., empty first stream), retry once via generateContent
+      if (!aborted && !fullText.trim()) {
+        const fallbackResp = await generateContentWithFallback({ contents, config });
+        const fallbackText = fallbackResp.text?.trim() || '';
+        if (fallbackText) {
+          fullText = fallbackText;
+          writeEvent({ type: 'delta', text: fallbackText });
+        }
+        for (const s of extractGroundingSources(fallbackResp)) {
+          if (!allSources.has(s.uri)) allSources.set(s.uri, s);
+        }
+      }
+
       if (!aborted) {
         if (!fullText.trim()) {
           writeEvent({
             type: 'error',
-            message: 'Study Cloud AI returned an empty answer. Please rephrase and try again.',
+            message: `${personaLabel} returned an empty answer. Please rephrase and try again.`,
           });
         } else {
           writeEvent({
@@ -2947,10 +3430,10 @@ export function createApiApp(): express.Express {
             sources: Array.from(allSources.values()),
           });
         }
-        res.end();
+        if (!res.writableEnded) res.end();
       }
     } catch (err: any) {
-      const formatted = formatGeminiError(err);
+      const formatted = formatGeminiError(err, personaLabel);
       writeEvent({ type: 'error', message: formatted.message, status: formatted.status });
       if (!res.writableEnded) res.end();
     }
@@ -2963,21 +3446,38 @@ export function createApiApp(): express.Express {
         kind = 'quiz',
         language = 'hinglish',
         context = {},
+        persona = 'study-cloud',
         image,
       } = (req.body || {}) as {
         topic?: string;
         kind?: 'quiz' | 'flashcards';
         language?: 'hinglish' | 'hindi' | 'english';
         context?: { batchName?: string; subjectName?: string; topicName?: string; lectureTitle?: string };
+        persona?: string;
         image?: { mimeType: string; data: string };
       };
+
+      if (
+        persona !== 'study-cloud' &&
+        !isRequestInstituteUnlocked(req).unlocked
+      ) {
+        return res.status(401).json({
+          success: false,
+          code: 'INSTITUTE_LOCKED',
+          message: 'Institutes locked hain. Access karne ke liye password enter karein.',
+        });
+      }
+
+      const personaCfg = INSTITUTE_AI_IDENTITIES[persona] || INSTITUTE_AI_IDENTITIES['study-cloud'];
+      const personaLabel = personaCfg.label;
+      const defaultTopic = personaCfg.defaultTopic;
 
       const target =
         topic.trim() ||
         context?.lectureTitle ||
         context?.topicName ||
         context?.subjectName ||
-        'Physics & Chemistry Core Concepts';
+        defaultTopic;
 
       const langNote =
         language === 'hindi'
@@ -2986,7 +3486,8 @@ export function createApiApp(): express.Express {
           ? 'Use crisp academic English.'
           : 'Use clear Hinglish (Roman Hindi + English technical terms).';
 
-      const ai = getGeminiClient();
+      const examStyleLabel = personaCfg.quizStyle;
+
       const parts: Part[] = [];
       if (image?.mimeType && image?.data) {
         parts.push({ inlineData: { mimeType: image.mimeType, data: image.data } });
@@ -2994,10 +3495,9 @@ export function createApiApp(): express.Express {
 
       if (kind === 'flashcards') {
         parts.push({
-          text: `Create 6 high-yield active-recall flashcards for "${target}". ${langNote} Keep fronts concise and backs crystal clear with formulas where applicable.`,
+          text: `Create 6 high-yield active-recall flashcards for "${target}" tailored for ${personaLabel}. ${langNote} Keep fronts concise and backs crystal clear with formulas or rules where applicable.`,
         });
-        const response = await ai.models.generateContent({
-          model: 'gemini-4-hydrogen',
+        const response = await generateContentWithFallback({
           contents: [{ role: 'user', parts }],
           config: {
             thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
@@ -3022,16 +3522,15 @@ export function createApiApp(): express.Express {
             },
           },
         });
-        const parsed = JSON.parse((response.text || '{}').trim());
+        const parsed = JSON.parse(stripJsonCodeFences(response.text || '{}'));
         const flashcards = Array.isArray(parsed?.flashcards) ? parsed.flashcards : [];
         return res.json({ success: true, kind: 'flashcards', flashcards });
       }
 
       parts.push({
-        text: `Generate 5 competitive-exam level MCQs (JEE/NEET/Board style) on "${target}". ${langNote} Provide 4 distinct options per question, exact 0-based correctIndex (0..3), topic tag, and a concise solution explanation.`,
+        text: `Generate 5 ${examStyleLabel} on "${target}". ${langNote} Provide 4 distinct options per question, exact 0-based correctIndex (0..3), topic tag, and a concise solution explanation.`,
       });
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const response = await generateContentWithFallback({
         contents: [{ role: 'user', parts }],
         config: {
           thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
@@ -3061,7 +3560,7 @@ export function createApiApp(): express.Express {
           },
         },
       });
-      const parsed = JSON.parse((response.text || '{}').trim());
+      const parsed = JSON.parse(stripJsonCodeFences(response.text || '{}'));
       const questions = Array.isArray(parsed?.questions)
         ? parsed.questions
             .filter((q: any) => Array.isArray(q?.options) && q.options.length >= 2)
@@ -3130,7 +3629,7 @@ export function createApiApp(): express.Express {
         return res.status(400).json({ success: false, message: 'Nothing to read aloud.' });
       }
 
-      const ai = getGeminiClient();
+      const ai = getTtsGeminiClient();
       const style =
         language === 'hindi'
           ? 'Clear, friendly Indian teacher explaining a concept in Hindi'
@@ -3178,6 +3677,8 @@ export function createApiApp(): express.Express {
   // 9. Register AI Test, Community, Quizzes, Khazana, Pi OTT, and Lecture Download routes
   registerFeatureRoutes(app, {
     getGeminiClient,
+    generateContentWithFallback,
+    formatGeminiError,
     getCachedBatches: async () => {
       try {
         const cat = await ensureBatchesCatalog();
@@ -3190,7 +3691,6 @@ export function createApiApp(): express.Express {
       }
     },
     getUserToken: getRequestUserToken,
-    getBearerToken,
     fetchPublicPenPencilRaw,
     fetchVidcloudApiRaw,
     fetchPenPencilWithToken,
@@ -3257,6 +3757,14 @@ export function createApiApp(): express.Express {
     } catch {
       res.status(502).send('Auth proxy unavailable');
     }
+  });
+
+  // Ensure any unmatched /api/* route returns JSON instead of falling through to SPA <!doctype html>
+  app.use('/api', (_req, res) => {
+    return res.status(404).json({
+      success: false,
+      message: 'API endpoint not found.',
+    });
   });
 
   return app;

@@ -104,9 +104,17 @@ export const LiveClassView: React.FC = () => {
       wsRef.current = ws;
 
       ws.onopen = async () => {
-        if (closed || !ws) return;
+        if (closed || !ws) {
+          try {
+            if (ws && ws.readyState === WebSocket.OPEN) ws.close();
+          } catch {
+            // ignore
+          }
+          return;
+        }
         setWsConnected(true);
-        const token = await getIdToken();
+        const token = await getIdToken().catch(() => null);
+        if (closed || !ws || ws.readyState !== WebSocket.OPEN) return;
         ws.send(
           JSON.stringify({
             type: 'join',
@@ -119,6 +127,7 @@ export const LiveClassView: React.FC = () => {
       };
 
       ws.onmessage = (evt) => {
+        if (closed) return;
         try {
           const pkt = JSON.parse(evt.data);
           if (pkt.type === 'message' && pkt.data) {
@@ -159,7 +168,20 @@ export const LiveClassView: React.FC = () => {
       setWsConnected(false);
       window.clearInterval(pollTimer);
       try {
-        ws?.close();
+        if (ws) {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.close();
+          } else if (ws.readyState === WebSocket.CONNECTING) {
+            const pendingWs = ws;
+            pendingWs.onopen = () => {
+              try {
+                pendingWs.close();
+              } catch {
+                // ignore
+              }
+            };
+          }
+        }
       } catch {
         // ignore
       }
@@ -255,7 +277,7 @@ export const LiveClassView: React.FC = () => {
 
   const toggleClassReminder = async (cls: LiveClassSession) => {
     if ('Notification' in window && Notification.permission === 'default') {
-      await Notification.requestPermission();
+      await Notification.requestPermission().catch(() => 'denied');
     }
     setReminders((prev) => ({ ...prev, [cls.classId]: !prev[cls.classId] }));
     if ('Notification' in window && Notification.permission === 'granted' && !reminders[cls.classId]) {

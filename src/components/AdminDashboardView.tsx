@@ -83,31 +83,38 @@ export const AdminDashboardView: React.FC = () => {
   const loadAll = async () => {
     void fetch('/api/platform/courses')
       .then((r) => r.json())
-      .then((d) => d?.success && setCourses(d.courses || []));
+      .then((d) => d?.success && setCourses(d.courses || []))
+      .catch(() => {});
     void fetch('/api/live-classes')
       .then((r) => r.json())
-      .then((d) => d?.success && setLiveClasses(d.classes || []));
+      .then((d) => d?.success && setLiveClasses(d.classes || []))
+      .catch(() => {});
     void fetch('/api/platform/setup-status')
       .then((r) => r.json())
-      .then((d) => d?.success && setSetupStatus(d.integrations));
+      .then((d) => d?.success && setSetupStatus(d.integrations))
+      .catch(() => {});
 
-    const token = await getIdToken();
-    if (token) {
-      void fetch('/api/doubts', { headers: { Authorization: `Bearer ${token}` } })
-        .then((r) => r.json())
-        .then((d) => d?.success && setDoubts(d.doubts || []));
-      void fetch('/api/platform/admin/ad-config', { headers: { Authorization: `Bearer ${token}` } })
-        .then((r) => r.json())
-        .then((d) => {
-          if (d?.success && d.config) setAdConfig(d.config);
-          if (d?.success && d.stats) setAdStats(d.stats);
-        });
+    if (user && isAdmin) {
+      const token = await getIdToken().catch(() => null);
+      if (token) {
+        void fetch('/api/doubts', { headers: { Authorization: `Bearer ${token}` } })
+          .then((r) => r.json())
+          .then((d) => d?.success && setDoubts(d.doubts || []))
+          .catch(() => {});
+        void fetch('/api/platform/admin/ad-config', { headers: { Authorization: `Bearer ${token}` } })
+          .then((r) => r.json())
+          .then((d) => {
+            if (d?.success && d.config) setAdConfig(d.config);
+            if (d?.success && d.stats) setAdStats(d.stats);
+          })
+          .catch(() => {});
+      }
     }
   };
 
   useEffect(() => {
     void loadAll();
-  }, [user]);
+  }, [user, isAdmin]);
 
   if (!user || !isAdmin) {
     return (
@@ -133,19 +140,28 @@ export const AdminDashboardView: React.FC = () => {
   const adminPost = async (url: string, payload: any, method = 'POST') => {
     setMsg(null);
     setErr(null);
-    const token = await getIdToken();
-    const res = await fetch(url, {
-      method,
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: method === 'DELETE' ? undefined : JSON.stringify(payload),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data?.success) {
-      setErr(data?.message || 'Admin request failed.');
+    try {
+      const token = await getIdToken();
+      if (!token) {
+        setErr('Session expired. Please sign in again.');
+        return false;
+      }
+      const res = await fetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: method === 'DELETE' ? undefined : JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        setErr(data?.message || 'Admin request failed.');
+        return false;
+      }
+      await loadAll();
+      return true;
+    } catch (e: any) {
+      setErr(e?.message || 'Network error while updating admin data.');
       return false;
     }
-    await loadAll();
-    return true;
   };
 
   return (

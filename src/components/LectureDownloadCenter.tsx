@@ -3,12 +3,15 @@ import {
   AlertCircle,
   CheckCircle2,
   ChevronDown,
+  Clock,
   Download,
   ExternalLink,
+  FileText,
   Film,
   FolderDown,
   Headphones,
   Loader2,
+  Pause,
   Play,
   RotateCcw,
   Share2,
@@ -22,9 +25,13 @@ import {
   closeLectureDownloadModal,
   DownloadSaveTarget,
   formatBytes,
+  formatEta,
+  formatSpeed,
   openDownloadsTab,
   openLectureDownloadModal,
+  pauseDownloadQueue,
   playOfflineById,
+  resumeDownloadQueue,
   retryLectureDownload,
   saveJobToGallery,
   setDownloadQueueOpen,
@@ -64,13 +71,17 @@ export const LectureDownloadCenter: React.FC = () => {
     jobs,
     queueOpen,
     saveTarget,
+    queuePaused,
   } = useLectureDownloads();
 
   const activeJobs = jobs.filter(
     (j) => j.status === 'downloading' || j.status === 'preparing' || j.status === 'finalizing'
   );
+  const queuedJobs = jobs.filter((j) => j.status === 'queued');
   const activeCount = activeJobs.length;
+  const queuedCount = queuedJobs.length;
   const topActive = activeJobs[0];
+  const topSpeedStr = formatSpeed(topActive?.speedBytesPerSec);
 
   return (
     <>
@@ -89,9 +100,9 @@ export const LectureDownloadCenter: React.FC = () => {
               <div className="min-w-0">
                 <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-indigo-400">
                   <Download className="h-3.5 w-3.5" />
-                  <span>Download Lecture</span>
+                  <span>{target.isPdf ? 'Download Notes PDF' : 'Download Lecture'}</span>
                   {durationSecs > 0 && (
-                    <span className="rounded-md bg-white/10 px-2 py-0.5 font-mono text-[11px] text-[var(--text-secondary)]">
+                    <span className="rounded-md bg-white/10 px-2 py-0.5 font-mono text-[11px] text-[var(--text-secondary)] tabular-nums">
                       {formatDurationLabel(durationSecs)}
                     </span>
                   )}
@@ -152,7 +163,7 @@ export const LectureDownloadCenter: React.FC = () => {
                   <div>
                     <p className="text-sm font-bold">Fetching video qualities...</p>
                     <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                      Checking 360p / 480p / 720p / 1080p & Audio formats
+                      Checking 360p / 480p / 720p / 1080p &amp; Audio formats
                     </p>
                   </div>
                 </div>
@@ -200,6 +211,7 @@ export const LectureDownloadCenter: React.FC = () => {
                   <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
                     {options.map((opt) => {
                       const isAudio = opt.format === 'm4a';
+                      const isPdf = opt.format === 'pdf';
                       return (
                         <button
                           key={opt.id}
@@ -210,12 +222,16 @@ export const LectureDownloadCenter: React.FC = () => {
                           <div className="flex items-center gap-3 min-w-0">
                             <div
                               className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-                                isAudio
+                                isPdf
+                                  ? 'bg-sky-500/15 text-sky-400'
+                                  : isAudio
                                   ? 'bg-emerald-500/15 text-emerald-400'
                                   : 'bg-indigo-500/15 text-indigo-400'
                               }`}
                             >
-                              {isAudio ? (
+                              {isPdf ? (
+                                <FileText className="h-5 w-5" />
+                              ) : isAudio ? (
                                 <Headphones className="h-5 w-5" />
                               ) : (
                                 <Film className="h-5 w-5" />
@@ -245,7 +261,7 @@ export const LectureDownloadCenter: React.FC = () => {
         </div>
       )}
 
-      {/* 2. Floating Download Queue Pill + Expanded Drawer */}
+      {/* 2. Persistent Mini-Dock & Expanded Drawer */}
       {jobs.length > 0 && (
         <div className="fixed bottom-20 sm:bottom-5 right-3 sm:right-5 z-[75] flex flex-col items-end gap-2 max-w-[calc(100vw-24px)]">
           {queueOpen && (
@@ -253,16 +269,26 @@ export const LectureDownloadCenter: React.FC = () => {
               <div className="flex items-center justify-between border-b border-[var(--card-border)] bg-[var(--bg-secondary)] px-4 py-3">
                 <div className="flex items-center gap-2 text-xs sm:text-sm font-extrabold">
                   <Download className="h-4 w-4 text-[var(--primary-color)]" />
-                  <span>Downloads ({jobs.length})</span>
+                  <span>Queue ({jobs.length})</span>
                 </div>
                 <div className="flex items-center gap-1.5">
+                  {(activeCount > 0 || queuedCount > 0) && (
+                    <button
+                      type="button"
+                      onClick={() => (queuePaused ? resumeDownloadQueue() : pauseDownloadQueue())}
+                      className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--card-border)] bg-[var(--bg-tertiary)] text-[var(--text-secondary)] hover:text-[var(--primary-color)] transition"
+                      title={queuePaused ? 'Resume Queue' : 'Pause Queue'}
+                    >
+                      {queuePaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={openDownloadsTab}
-                    className="flex items-center gap-1 rounded-lg bg-[var(--primary-color)]/15 px-2 py-1 text-[11px] font-bold text-[var(--primary-color)] hover:bg-[var(--primary-color)] hover:text-white transition"
+                    className="flex items-center gap-1 rounded-lg bg-[var(--primary-color)]/15 px-2.5 py-1 text-[11px] font-bold text-[var(--primary-color)] hover:bg-[var(--primary-color)] hover:text-white transition whitespace-nowrap"
                   >
                     <FolderDown className="h-3 w-3" />
-                    <span>Vault</span>
+                    <span>Junction</span>
                   </button>
                   {jobs.some((j) => j.status === 'ready' || j.status === 'error') && (
                     <button
@@ -290,6 +316,9 @@ export const LectureDownloadCenter: React.FC = () => {
                     job.status === 'preparing' ||
                     job.status === 'downloading' ||
                     job.status === 'finalizing';
+                  const isQueued = job.status === 'queued';
+                  const spd = formatSpeed(job.speedBytesPerSec);
+                  const eta = formatEta(job.etaSecs);
                   return (
                     <div
                       key={job.id}
@@ -301,7 +330,7 @@ export const LectureDownloadCenter: React.FC = () => {
                             <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] font-extrabold text-indigo-400">
                               {job.qualityLabel}
                             </span>
-                            <span className="text-[11px] font-mono text-[var(--text-secondary)]">
+                            <span className="text-[11px] font-mono text-[var(--text-secondary)] tabular-nums">
                               {job.downloadedBytes > 0 ? formatBytes(job.downloadedBytes) : job.format.toUpperCase()}
                             </span>
                             {job.savedInApp && (
@@ -317,15 +346,20 @@ export const LectureDownloadCenter: React.FC = () => {
 
                         <button
                           type="button"
-                          onClick={() => cancelLectureDownload(job.id)}
+                          onClick={() => void cancelLectureDownload(job.id)}
                           className="rounded-lg p-1 text-[var(--text-secondary)] hover:bg-red-500/15 hover:text-red-400 transition"
-                          title={isRunning ? 'Cancel download' : 'Remove from list'}
+                          title={isRunning || isQueued ? 'Cancel download' : 'Remove from list'}
                         >
-                          {isRunning ? <X className="h-3.5 w-3.5" /> : <Trash2 className="h-3.5 w-3.5" />}
+                          {isRunning || isQueued ? <X className="h-3.5 w-3.5" /> : <Trash2 className="h-3.5 w-3.5" />}
                         </button>
                       </div>
 
-                      {isRunning ? (
+                      {isQueued ? (
+                        <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
+                          <Clock className="h-3 w-3" />
+                          <span>{queuePaused ? 'Paused in queue' : 'Waiting in queue...'}</span>
+                        </div>
+                      ) : isRunning ? (
                         <div className="space-y-1">
                           <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
                             <div
@@ -333,11 +367,13 @@ export const LectureDownloadCenter: React.FC = () => {
                               style={{ width: `${Math.max(4, job.percent)}%` }}
                             />
                           </div>
-                          <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
-                            <span>
-                              {job.status === 'finalizing'
+                          <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)] tabular-nums">
+                            <span className="truncate">
+                              {job.status === 'preparing'
+                                ? 'Inspecting stream...'
+                                : job.status === 'finalizing'
                                 ? 'Saving in App & Gallery...'
-                                : 'Downloading segments...'}
+                                : [spd, eta].filter(Boolean).join(' · ') || 'Downloading segments...'}
                             </span>
                             <span className="font-mono font-bold text-[var(--text-primary)]">
                               {job.percent}%
@@ -366,6 +402,8 @@ export const LectureDownloadCenter: React.FC = () => {
                                       title: job.title,
                                       batchName: job.batchName,
                                       subjectName: job.subjectName,
+                                      branch: job.branch,
+                                      instituteName: job.instituteName,
                                       qualityLabel: job.qualityLabel,
                                       format: job.format,
                                       fileName: job.fileName,
@@ -373,13 +411,22 @@ export const LectureDownloadCenter: React.FC = () => {
                                       durationSecs: job.totalDurationSecs,
                                       thumbnail: job.thumbnail,
                                       savedAt: Date.now(),
-                                      mimeType: job.format === 'm4a' ? 'audio/mp4' : 'video/mp4',
+                                      mimeType:
+                                        job.format === 'pdf'
+                                          ? 'application/pdf'
+                                          : job.format === 'm4a'
+                                          ? 'audio/mp4'
+                                          : 'video/mp4',
                                     })
                                   }
                                   className="sc-play-btn !rounded-lg !px-2.5 !py-1 text-[11px]"
                                 >
-                                  <Play className="h-3 w-3 fill-current" />
-                                  <span>Play</span>
+                                  {job.format === 'pdf' ? (
+                                    <FileText className="h-3 w-3" />
+                                  ) : (
+                                    <Play className="h-3 w-3 fill-current" />
+                                  )}
+                                  <span>{job.format === 'pdf' ? 'Open' : 'Play'}</span>
                                 </button>
                               )}
                               {job.galleryBlobUrl && !isMobileIosBrowser() ? (
@@ -390,7 +437,7 @@ export const LectureDownloadCenter: React.FC = () => {
                                   title="Save directly to Phone Gallery / Downloads"
                                 >
                                   <Smartphone className="h-3 w-3" />
-                                  <span>Gallery</span>
+                                  <span>{job.format === 'pdf' ? 'Save' : 'Gallery'}</span>
                                 </a>
                               ) : (
                                 <button
@@ -405,7 +452,7 @@ export const LectureDownloadCenter: React.FC = () => {
                                   ) : (
                                     <Smartphone className="h-3 w-3" />
                                   )}
-                                  <span>{job.savingToGallery ? 'Saving...' : 'Gallery'}</span>
+                                  <span>{job.savingToGallery ? 'Saving...' : job.format === 'pdf' ? 'Save' : 'Gallery'}</span>
                                 </button>
                               )}
                               {canShareMediaFiles() && (
@@ -413,7 +460,7 @@ export const LectureDownloadCenter: React.FC = () => {
                                   type="button"
                                   onClick={() => void saveJobToGallery(job.id, true)}
                                   className="flex h-6 w-6 items-center justify-center rounded-lg border border-[var(--card-border)] bg-[var(--bg-tertiary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition"
-                                  title="Share / Save Video to Photos"
+                                  title="Share / Save file"
                                 >
                                   <Share2 className="h-3 w-3" />
                                 </button>
@@ -445,23 +492,32 @@ export const LectureDownloadCenter: React.FC = () => {
             </div>
           )}
 
-          {/* Compact Pill Trigger */}
+          {/* Compact Mini-Dock Pill Trigger */}
           <button
             type="button"
             onClick={() => setDownloadQueueOpen(!queueOpen)}
-            className="flex items-center gap-2 rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] px-4 py-2.5 text-xs font-extrabold text-[var(--text-primary)] shadow-xl hover:border-[var(--primary-color)] transition"
+            className="flex items-center gap-2 rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] px-4 py-2.5 text-xs font-extrabold text-[var(--text-primary)] shadow-xl hover:border-[var(--primary-color)] transition whitespace-nowrap tabular-nums"
           >
             {activeCount > 0 ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin text-[var(--primary-color)]" />
                 <span>
-                  Downloading {topActive ? `${topActive.percent}%` : ''} ({activeCount})
+                  {topActive ? `${topActive.percent}%` : ''}
+                  {topSpeedStr ? ` · ${topSpeedStr}` : ''} ({activeCount} active
+                  {queuedCount > 0 ? `, ${queuedCount} queued` : ''})
+                </span>
+              </>
+            ) : queuedCount > 0 ? (
+              <>
+                <Clock className="h-4 w-4 text-amber-400" />
+                <span>
+                  Queue {queuePaused ? 'Paused' : 'Ready'} ({queuedCount})
                 </span>
               </>
             ) : (
               <>
                 <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                <span>Downloads ({jobs.length})</span>
+                <span>Junction ({jobs.length})</span>
               </>
             )}
           </button>

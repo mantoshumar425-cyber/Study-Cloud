@@ -13,24 +13,33 @@ export const DppView: React.FC = () => {
   const [subjectiveAnswer, setSubjectiveAnswer] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<DppSubmissionItem | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const loadDpps = async (subj = subjectFilter) => {
-    const res = await fetch(`/api/dpp?subject=${encodeURIComponent(subj)}`);
-    const data = await res.json().catch(() => ({}));
-    if (data?.success && Array.isArray(data.dpps)) {
-      setDpps(data.dpps);
+    try {
+      const res = await fetch(`/api/dpp?subject=${encodeURIComponent(subj)}`);
+      const data = await res.json().catch(() => ({}));
+      if (data?.success && Array.isArray(data.dpps)) {
+        setDpps(data.dpps);
+      }
+    } catch {
+      setErrorMsg('Could not load DPP sheets.');
     }
   };
 
   const loadSubmissions = async () => {
-    const token = await getIdToken();
-    if (!token) return;
-    const res = await fetch('/api/dpp/submissions', {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    const data = await res.json().catch(() => ({}));
-    if (data?.success && Array.isArray(data.submissions)) {
-      setSubmissions(data.submissions);
+    try {
+      const token = await getIdToken();
+      if (!token) return;
+      const res = await fetch('/api/dpp/submissions', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (data?.success && Array.isArray(data.submissions)) {
+        setSubmissions(data.submissions);
+      }
+    } catch {
+      // ignore transient failure
     }
   };
 
@@ -50,6 +59,7 @@ export const DppView: React.FC = () => {
       return;
     }
     setSubmitting(true);
+    setErrorMsg(null);
     try {
       const token = await getIdToken();
       const res = await fetch(`/api/dpp/${encodeURIComponent(activeDpp.dppId)}/submit`, {
@@ -61,10 +71,14 @@ export const DppView: React.FC = () => {
         body: JSON.stringify({ answers, subjectiveAnswer }),
       });
       const data = await res.json().catch(() => ({}));
-      if (data?.success && data.submission) {
-        setResult(data.submission);
-        void loadSubmissions();
+      if (!res.ok || !data?.success || !data.submission) {
+        setErrorMsg(data?.message || 'Could not submit DPP answers.');
+        return;
       }
+      setResult(data.submission);
+      void loadSubmissions();
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Network error while submitting DPP.');
     } finally {
       setSubmitting(false);
     }
@@ -89,6 +103,12 @@ export const DppView: React.FC = () => {
           Completed DPPs: {solvedCount}
         </div>
       </div>
+
+      {errorMsg && (
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs font-medium text-red-700 dark:text-red-300">
+          {errorMsg}
+        </div>
+      )}
 
       {activeDpp ? (
         <div className="space-y-4">

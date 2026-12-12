@@ -6,6 +6,8 @@ import path from 'path';
 import Stripe from 'stripe';
 import { WebSocketServer, WebSocket } from 'ws';
 import { readVaultJson, writeVaultJson } from './serverVault.ts';
+import { registerInstituteRoutes } from './serverInstituteRoutes.ts';
+import { requireInstituteUnlock, signInstituteProxyUrl } from './serverInstituteAuth.ts';
 
 const BOOTSTRAP_ADMIN_EMAIL = 'mantoshumar425@gmail.com';
 
@@ -344,14 +346,27 @@ async function fetchStudyBooksCatalog(): Promise<
 }
 
 const NEXT_TOPPERS_BASE = 'https://nt.studybeepro.site';
-let cachedNtBatches: Array<{
+const NT_BATCHES_FRESH_MS = 20 * 60 * 1000;
+const NT_BATCHES_STALE_MS = 12 * 60 * 60 * 1000;
+const NT_OVERVIEW_FRESH_MS = 30 * 60 * 1000;
+const NT_OVERVIEW_STALE_MS = 12 * 60 * 60 * 1000;
+const NT_CONTENT_FRESH_MS = 12 * 60 * 1000;
+const NT_CONTENT_STALE_MS = 6 * 60 * 60 * 1000;
+const NT_RESOLVE_STATIC_FRESH_MS = 6 * 60 * 60 * 1000;
+const NT_RESOLVE_SIGNED_FRESH_MS = 75 * 1000;
+
+type NtBatchEntry = {
   id: string;
   title: string;
   thumbnail: string;
   category: string;
-}> | null = null;
+};
+
+let cachedNtBatches: NtBatchEntry[] | null = null;
 let cachedNtBatchesAt = 0;
+let ntBatchesInFlight: Promise<NtBatchEntry[]> | null = null;
 const ntGenericCache = new Map<string, { data: any; savedAt: number }>();
+const ntInFlight = new Map<string, Promise<any>>();
 
 function inferNtCategory(title: string): string {
   const t = title.toLowerCase();
@@ -366,9 +381,16 @@ function inferNtCategory(title: string): string {
   return 'Boards & Foundation';
 }
 
-function extractNtYoutubeEmbed(rawUrl: string): string | null {
+function extractNtYoutubeEmbed(rawUrl: string): { embedUrl: string; watchUrl: string } | null {
+  const trimmed = String(rawUrl || '').trim();
+  if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) {
+    return {
+      embedUrl: `https://www.youtube.com/embed/${trimmed}?autoplay=1&rel=0&modestbranding=1`,
+      watchUrl: `https://www.youtube.com/watch?v=${trimmed}`,
+    };
+  }
   try {
-    const u = new URL(rawUrl);
+    const u = new URL(trimmed);
     const host = u.hostname.toLowerCase();
     let vid = '';
     if (host.includes('youtu.be')) {
@@ -383,7 +405,10 @@ function extractNtYoutubeEmbed(rawUrl: string): string | null {
       }
     }
     if (vid && /^[a-zA-Z0-9_-]{6,20}$/.test(vid)) {
-      return `https://www.youtube.com/embed/${vid}?autoplay=1&rel=0&modestbranding=1`;
+      return {
+        embedUrl: `https://www.youtube.com/embed/${vid}?autoplay=1&rel=0&modestbranding=1`,
+        watchUrl: `https://www.youtube.com/watch?v=${vid}`,
+      };
     }
   } catch {
     // not youtube
@@ -391,46 +416,99 @@ function extractNtYoutubeEmbed(rawUrl: string): string | null {
   return null;
 }
 
-async function fetchNtBatchesCatalog() {
-  if (cachedNtBatches && Date.now() - cachedNtBatchesAt < 15 * 60 * 1000) {
+async function fetchNtJsonWithRetry(url: string, headers: Record<string, string>, timeoutMs = 7500): Promise<any> {
+  let lastErr: any = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(url, {
+        headers,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!res.ok) {
+        lastErr = new Error(`HTTP ${res.status}`);
+        if (res.status >= 400 && res.status < 500 && res.status !== 429) {
+          throw lastErr;
+        }
+        continue;
+      }
+      return await res.json();
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error('Next Toppers upstream failed');
+}
+
+function refreshNtBatchesFromUpstream(): Promise<NtBatchEntry[]> {
+  if (ntBatchesInFlight) return ntBatchesInFlight;
+  ntBatchesInFlight = (async () => {
+    try {
+      const json = await fetchNtJsonWithRetry(
+        `${NEXT_TOPPERS_BASE}/batches.json`,
+        { 'User-Agent': 'Mozilla/5.0 StudyCloud/2.0', Accept: 'application/json' },
+        8000
+      );
+      const rawList = [
+        ...(Array.isArray(json?.new) ? json.new : []),
+        ...(Array.isArray(json?.old) ? json.old : []),
+        ...(Array.isArray(json) ? json : []),
+      ];
+      const seen = new Set<string>();
+      const normalized: NtBatchEntry[] = [];
+      for (const item of rawList) {
+        const id = String(item?.id || '').trim();
+        const title = String(item?.title || '').trim();
+        if (!id || !/^\d{1,10}$/.test(id) || !title || seen.has(id)) continue;
+        seen.add(id);
+        const rawPrice = Number(item?.offer_price ?? item?.selling_price ?? item?.price ?? 0);
+        const rawMrp = Number(item?.mrp ?? item?.actual_price ?? item?.original_price ?? 0);
+        const validity = String(item?.validity || item?.expire_date || item?.end_date || '').trim();
+        const discountPercent =
+          rawMrp > 0 && rawPrice >= 0 && rawMrp > rawPrice
+            ? Math.round(((rawMrp - rawPrice) / rawMrp) * 10000) / 100
+            : Number(item?.discount || 0) || undefined;
+        normalized.push({
+          id,
+          title,
+          thumbnail: sanitizeSafeHttpUrl(item?.thumbnail),
+          category: inferNtCategory(title),
+          ...(validity ? { validity } : {}),
+          ...(Number.isFinite(rawPrice) && rawPrice > 0 ? { price: rawPrice } : {}),
+          ...(Number.isFinite(rawMrp) && rawMrp > 0 ? { mrp: rawMrp } : {}),
+          ...(discountPercent ? { discountPercent } : {}),
+        });
+      }
+      if (normalized.length > 0) {
+        cachedNtBatches = normalized;
+        cachedNtBatchesAt = Date.now();
+        writeVaultJson('nt:batches', normalized);
+        return normalized;
+      }
+    } catch {
+      // fallback to cache/vault below
+    }
+    return cachedNtBatches || readVaultJson<NtBatchEntry[]>('nt:batches')?.data || [];
+  })().finally(() => {
+    ntBatchesInFlight = null;
+  });
+  return ntBatchesInFlight;
+}
+
+async function fetchNtBatchesCatalog(): Promise<NtBatchEntry[]> {
+  if (!cachedNtBatches) {
+    const vaulted = readVaultJson<NtBatchEntry[]>('nt:batches', NT_BATCHES_STALE_MS);
+    if (vaulted?.data?.length) {
+      cachedNtBatches = vaulted.data;
+      cachedNtBatchesAt = vaulted.savedAt;
+    }
+  }
+  if (cachedNtBatches && cachedNtBatches.length > 0) {
+    if (Date.now() - cachedNtBatchesAt >= NT_BATCHES_FRESH_MS) {
+      void refreshNtBatchesFromUpstream();
+    }
     return cachedNtBatches;
   }
-  try {
-    const res = await fetch(`${NEXT_TOPPERS_BASE}/batches.json`, {
-      headers: { 'User-Agent': 'Mozilla/5.0 StudyCloud/2.0', Accept: 'application/json' },
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const json = (await res.json()) as any;
-    const rawList = [
-      ...(Array.isArray(json?.new) ? json.new : []),
-      ...(Array.isArray(json?.old) ? json.old : []),
-      ...(Array.isArray(json) ? json : []),
-    ];
-    const seen = new Set<string>();
-    const normalized: Array<{ id: string; title: string; thumbnail: string; category: string }> =
-      [];
-    for (const item of rawList) {
-      const id = String(item?.id || '').trim();
-      const title = String(item?.title || '').trim();
-      if (!id || !/^\d{1,10}$/.test(id) || !title || seen.has(id)) continue;
-      seen.add(id);
-      normalized.push({
-        id,
-        title,
-        thumbnail: sanitizeSafeHttpUrl(item?.thumbnail),
-        category: inferNtCategory(title),
-      });
-    }
-    if (normalized.length > 0) {
-      cachedNtBatches = normalized;
-      cachedNtBatchesAt = Date.now();
-      return normalized;
-    }
-  } catch {
-    // fallback below
-  }
-  return cachedNtBatches || [];
+  return refreshNtBatchesFromUpstream();
 }
 
 function getSeedCourses() {
@@ -1979,7 +2057,7 @@ export function registerPlatformRoutes(app: express.Application, wsHub: Platform
   });
 
   // 11. Free Study Books Catalog Proxy (4,700+ Study Books from StudyBeePro)
-  app.get('/api/platform/books', async (_req, res) => {
+  app.get('/api/platform/books', requireInstituteUnlock, async (_req, res) => {
     const books = await fetchStudyBooksCatalog();
     return res.json({
       success: true,
@@ -1988,103 +2066,40 @@ export function registerPlatformRoutes(app: express.Application, wsHub: Platform
     });
   });
 
-  // 12. Next Toppers In-App Integration Routes
-  app.get('/api/platform/next-toppers/batches', async (_req, res) => {
-    const batches = await fetchNtBatchesCatalog();
-    return res.json({
-      success: true,
-      total: batches.length,
-      batches,
-    });
-  });
+  // 12. Next Toppers In-App Integration Routes (Vault + SWR + Request Coalescing + Background Prefetch)
+  const fetchNtFolderFromUpstream = async (
+    courseId: string,
+    tabId: string,
+    folderId: string,
+    page: number,
+    limit = 100
+  ) => {
+    const cacheKey = `nt:cnt:${courseId}:${tabId}:${folderId}:${page}`;
+    const existingFlight = ntInFlight.get(cacheKey);
+    if (existingFlight) return existingFlight;
 
-  app.get('/api/platform/next-toppers/course/:courseId/overview', async (req, res) => {
-    const courseId = String(req.params.courseId || '').trim();
-    if (!/^\d{1,10}$/.test(courseId)) {
-      return res.status(400).json({ success: false, message: 'Invalid courseId.' });
-    }
-    const cacheKey = `ov:${courseId}`;
-    const cached = ntGenericCache.get(cacheKey);
-    if (cached && Date.now() - cached.savedAt < 10 * 60 * 1000) {
-      return res.json(cached.data);
-    }
-
-    try {
-      const upstream = await fetch(
-        `${NEXT_TOPPERS_BASE}/api.php?action=overview&course_id=${encodeURIComponent(courseId)}`,
-        {
-          headers: { 'User-Agent': 'Mozilla/5.0 StudyCloud/2.0', Accept: 'application/json' },
-          signal: AbortSignal.timeout(10000),
-        }
-      );
-      const json = (await upstream.json()) as any;
-      if (!upstream.ok || !json?.success || !Array.isArray(json?.data)) {
-        return res.status(502).json({ success: false, message: 'Could not load Next Toppers course overview.' });
-      }
-
-      const tabs = json.data;
-      const contentTab = tabs.find((t: any) => t?.type === 'content') || tabs[0];
-      const overviewTab = tabs.find((t: any) => t?.type === 'overview');
-      let title = '';
-      let thumbnail = '';
-      if (overviewTab && Array.isArray(overviewTab.data)) {
-        const detailsBlock = overviewTab.data.find((b: any) => b?.layout_type === 'details');
-        const detailItem = detailsBlock?.layout_data?.[0];
-        if (detailItem) {
-          title = String(detailItem.title || '').trim();
-          thumbnail = sanitizeSafeHttpUrl(detailItem.thumbnail);
-        }
-      }
-
-      const payload = {
-        success: true,
-        courseId,
-        title,
-        thumbnail,
-        contentTabId: contentTab?.tab_id ? String(contentTab.tab_id) : '',
-      };
-      ntGenericCache.set(cacheKey, { data: payload, savedAt: Date.now() });
-      return res.json(payload);
-    } catch {
-      return res.status(502).json({ success: false, message: 'Failed to reach Next Toppers course overview.' });
-    }
-  });
-
-  app.get('/api/platform/next-toppers/course/:courseId/content', async (req, res) => {
-    const courseId = String(req.params.courseId || '').trim();
-    const tabId = String(req.query.tabId || '').trim();
-    const folderId = String(req.query.folderId || '0').trim() || '0';
-    const page = Math.min(50, Math.max(1, Number(req.query.page || 1)));
-    const limit = 100;
-
-    if (!/^\d{1,10}$/.test(courseId) || !/^\d{1,10}$/.test(tabId) || !/^\d{1,12}$/.test(folderId)) {
-      return res.status(400).json({ success: false, message: 'Invalid Next Toppers query parameters.' });
-    }
-
-    const cacheKey = `cnt:${courseId}:${tabId}:${folderId}:${page}`;
-    const cached = ntGenericCache.get(cacheKey);
-    if (cached && Date.now() - cached.savedAt < 5 * 60 * 1000) {
-      return res.json(cached.data);
-    }
-
-    try {
-      const upstream = await fetch(
+    const flight = (async () => {
+      const json = await fetchNtJsonWithRetry(
         `${NEXT_TOPPERS_BASE}/api.php?action=content&course_id=${encodeURIComponent(
           courseId
         )}&tab_id=${encodeURIComponent(tabId)}&folder_id=${encodeURIComponent(
           folderId
         )}&page=${page}&limit=${limit}`,
-        {
-          headers: { 'User-Agent': 'Mozilla/5.0 StudyCloud/2.0', Accept: 'application/json' },
-          signal: AbortSignal.timeout(12000),
-        }
+        { 'User-Agent': 'Mozilla/5.0 StudyCloud/2.0', Accept: 'application/json' },
+        9000
       );
-      const json = (await upstream.json()) as any;
       const rawItems = Array.isArray(json?.data) ? json.data : [];
 
+      const seenIds = new Set<string>();
       const items = rawItems.map((item: any, idx: number) => {
         const d = item?.data || {};
         const entityId = String(item?.entity_id || d?.id || `${folderId}_${idx}`);
+        let uniqueId = `${courseId}_${entityId}`;
+        if (seenIds.has(uniqueId)) {
+          uniqueId = `${courseId}_${entityId}_p${page}_${idx}`;
+        }
+        seenIds.add(uniqueId);
+
         const rawTitle = String(item?.title || 'Untitled').trim();
         let kind: 'folder' | 'video' | 'pdf' | 'test' = 'pdf';
         if (item?.type === 'folder') kind = 'folder';
@@ -2103,7 +2118,7 @@ export function registerPlatformRoutes(app: express.Application, wsHub: Platform
             : undefined;
 
         return {
-          id: `${courseId}_${entityId}`,
+          id: uniqueId,
           entityId,
           title: rawTitle,
           kind,
@@ -2125,56 +2140,866 @@ export function registerPlatformRoutes(app: express.Application, wsHub: Platform
         items,
       };
       ntGenericCache.set(cacheKey, { data: payload, savedAt: Date.now() });
+      writeVaultJson(cacheKey, payload);
+      return payload;
+    })().finally(() => {
+      ntInFlight.delete(cacheKey);
+    });
+
+    ntInFlight.set(cacheKey, flight);
+    return flight;
+  };
+
+  const getOrFetchNtContent = async (
+    courseId: string,
+    tabId: string,
+    folderId: string,
+    page = 1
+  ) => {
+    const cacheKey = `nt:cnt:${courseId}:${tabId}:${folderId}:${page}`;
+    const mem = ntGenericCache.get(cacheKey);
+    if (mem) {
+      if (Date.now() - mem.savedAt >= NT_CONTENT_FRESH_MS) {
+        void fetchNtFolderFromUpstream(courseId, tabId, folderId, page).catch(() => {});
+      }
+      return mem.data;
+    }
+    const vaulted = readVaultJson<any>(cacheKey, NT_CONTENT_STALE_MS);
+    if (vaulted?.data?.success) {
+      ntGenericCache.set(cacheKey, { data: vaulted.data, savedAt: vaulted.savedAt });
+      if (Date.now() - vaulted.savedAt >= NT_CONTENT_FRESH_MS) {
+        void fetchNtFolderFromUpstream(courseId, tabId, folderId, page).catch(() => {});
+      }
+      return vaulted.data;
+    }
+    return fetchNtFolderFromUpstream(courseId, tabId, folderId, page);
+  };
+
+  const fetchNtOverviewFromUpstream = async (courseId: string) => {
+    const cacheKey = `nt:ov:${courseId}`;
+    const existingFlight = ntInFlight.get(cacheKey);
+    if (existingFlight) return existingFlight;
+
+    const flight = (async () => {
+      const json = await fetchNtJsonWithRetry(
+        `${NEXT_TOPPERS_BASE}/api.php?action=overview&course_id=${encodeURIComponent(courseId)}`,
+        { 'User-Agent': 'Mozilla/5.0 StudyCloud/2.0', Accept: 'application/json' },
+        8000
+      );
+      if (!json?.success || !Array.isArray(json?.data)) {
+        throw new Error('Could not load Next Toppers course overview.');
+      }
+
+      const tabs = json.data;
+      const contentTab = tabs.find((t: any) => t?.type === 'content') || tabs[0];
+      const freeTab = tabs.find((t: any) => /free/i.test(String(t?.type || t?.title || '')));
+      const overviewTab = tabs.find((t: any) => t?.type === 'overview');
+      let title = '';
+      let thumbnail = '';
+      let description = '';
+      let validity = '';
+      let price = 0;
+      let mrp = 0;
+      if (overviewTab && Array.isArray(overviewTab.data)) {
+        const detailsBlock = overviewTab.data.find((b: any) => b?.layout_type === 'details');
+        const detailItem = detailsBlock?.layout_data?.[0];
+        if (detailItem) {
+          title = String(detailItem.title || '').trim();
+          thumbnail = sanitizeSafeHttpUrl(detailItem.thumbnail);
+          validity = String(detailItem.validity || detailItem.expire_date || '').trim();
+          price = Number(detailItem.offer_price ?? detailItem.price ?? 0) || 0;
+          mrp = Number(detailItem.mrp ?? detailItem.actual_price ?? 0) || 0;
+          description = String(detailItem.description || detailItem.short_desc || '')
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+        }
+        if (!description) {
+          const descBlock = overviewTab.data.find(
+            (b: any) =>
+              b?.layout_type === 'description' ||
+              b?.layout_type === 'html' ||
+              b?.layout_type === 'text'
+          );
+          const rawDesc =
+            descBlock?.layout_data?.[0]?.description ||
+            descBlock?.layout_data?.[0]?.text ||
+            descBlock?.layout_data?.[0]?.value ||
+            '';
+          if (rawDesc) {
+            description = String(rawDesc).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+          }
+        }
+      }
+
+      const contentTabId = contentTab?.tab_id ? String(contentTab.tab_id) : '';
+      const freeContentTabId = freeTab?.tab_id ? String(freeTab.tab_id) : '';
+      const payload = {
+        success: true,
+        courseId,
+        title,
+        thumbnail,
+        contentTabId,
+        ...(freeContentTabId ? { freeContentTabId } : {}),
+        ...(description ? { description: description.slice(0, 1200) } : {}),
+        ...(validity ? { validity } : {}),
+        ...(price > 0 ? { price } : {}),
+        ...(mrp > 0 ? { mrp } : {}),
+      };
+      ntGenericCache.set(cacheKey, { data: payload, savedAt: Date.now() });
+      writeVaultJson(cacheKey, payload);
+      if (contentTabId) {
+        void getOrFetchNtContent(courseId, contentTabId, '0', 1).catch(() => {});
+      }
+      return payload;
+    })().finally(() => {
+      ntInFlight.delete(cacheKey);
+    });
+
+    ntInFlight.set(cacheKey, flight);
+    return flight;
+  };
+
+  // Warm Next Toppers batches catalog right after startup so first open is instant
+  setTimeout(() => {
+    void fetchNtBatchesCatalog();
+  }, 1200);
+
+  app.get('/api/platform/next-toppers/batches', requireInstituteUnlock, async (_req, res) => {
+    const batches = await fetchNtBatchesCatalog();
+    res.setHeader('Cache-Control', 'public, max-age=180, stale-while-revalidate=600');
+    return res.json({
+      success: true,
+      total: batches.length,
+      batches,
+    });
+  });
+
+  app.get('/api/platform/next-toppers/course/:courseId/overview', requireInstituteUnlock, async (req, res) => {
+    const courseId = String(req.params.courseId || '').trim();
+    if (!/^\d{1,10}$/.test(courseId)) {
+      return res.status(400).json({ success: false, message: 'Invalid courseId.' });
+    }
+    const cacheKey = `nt:ov:${courseId}`;
+    const mem = ntGenericCache.get(cacheKey);
+    if (mem) {
+      if (Date.now() - mem.savedAt >= NT_OVERVIEW_FRESH_MS) {
+        void fetchNtOverviewFromUpstream(courseId).catch(() => {});
+      }
+      if (mem.data?.contentTabId) {
+        void getOrFetchNtContent(courseId, mem.data.contentTabId, '0', 1).catch(() => {});
+      }
+      res.setHeader('Cache-Control', 'public, max-age=180, stale-while-revalidate=600');
+      return res.json(mem.data);
+    }
+
+    const vaulted = readVaultJson<any>(cacheKey, NT_OVERVIEW_STALE_MS);
+    if (vaulted?.data?.success) {
+      ntGenericCache.set(cacheKey, { data: vaulted.data, savedAt: vaulted.savedAt });
+      if (Date.now() - vaulted.savedAt >= NT_OVERVIEW_FRESH_MS) {
+        void fetchNtOverviewFromUpstream(courseId).catch(() => {});
+      }
+      if (vaulted.data?.contentTabId) {
+        void getOrFetchNtContent(courseId, vaulted.data.contentTabId, '0', 1).catch(() => {});
+      }
+      res.setHeader('Cache-Control', 'public, max-age=180, stale-while-revalidate=600');
+      return res.json(vaulted.data);
+    }
+
+    try {
+      const payload = await fetchNtOverviewFromUpstream(courseId);
+      res.setHeader('Cache-Control', 'public, max-age=180, stale-while-revalidate=600');
+      return res.json(payload);
+    } catch {
+      return res.status(502).json({ success: false, message: 'Failed to reach Next Toppers course overview.' });
+    }
+  });
+
+  app.get('/api/platform/next-toppers/course/:courseId/content', requireInstituteUnlock, async (req, res) => {
+    const courseId = String(req.params.courseId || '').trim();
+    const tabId = String(req.query.tabId || '').trim();
+    const folderId = String(req.query.folderId || '0').trim() || '0';
+    const page = Math.min(50, Math.max(1, Number(req.query.page || 1)));
+
+    if (!/^\d{1,10}$/.test(courseId) || !/^\d{1,10}$/.test(tabId) || !/^\d{1,12}$/.test(folderId)) {
+      return res.status(400).json({ success: false, message: 'Invalid Next Toppers query parameters.' });
+    }
+
+    try {
+      const payload = await getOrFetchNtContent(courseId, tabId, folderId, page);
+      res.setHeader('Cache-Control', 'public, max-age=120, stale-while-revalidate=600');
       return res.json(payload);
     } catch {
       return res.status(502).json({ success: false, message: 'Could not load Next Toppers folder items.' });
     }
   });
 
-  app.get('/api/platform/next-toppers/resolve', async (req, res) => {
+  const signNtResolvePayload = (data: any) => {
+    if (!data?.success || data.isYoutube || data.isPdf || !data.fileUrl) return data;
+    const baseProxy = `/api/hls-proxy?ref=nt&url=${encodeURIComponent(data.fileUrl)}`;
+    return {
+      ...data,
+      hlsProxyUrl: signInstituteProxyUrl(baseProxy, 'nt', data.fileUrl),
+    };
+  };
+
+  app.get('/api/platform/next-toppers/resolve', requireInstituteUnlock, async (req, res) => {
     const courseId = String(req.query.courseId || '').trim();
     const contentId = String(req.query.contentId || '').trim();
+    const forceRefresh = String(req.query.refresh || '') === '1';
     if (!/^\d{1,10}$/.test(courseId) || !/^\d{1,12}$/.test(contentId)) {
       return res.status(400).json({ success: false, message: 'Invalid courseId or contentId.' });
     }
 
-    try {
-      const upstream = await fetch(
+    const cacheKey = `nt:res:${courseId}:${contentId}`;
+    if (!forceRefresh) {
+      const mem = ntGenericCache.get(cacheKey);
+      if (mem?.data?.success) {
+        const ttl = mem.data.isSigned ? NT_RESOLVE_SIGNED_FRESH_MS : NT_RESOLVE_STATIC_FRESH_MS;
+        if (Date.now() - mem.savedAt < ttl) {
+          return res.json(signNtResolvePayload(mem.data));
+        }
+      }
+      const vaulted = readVaultJson<any>(cacheKey, NT_RESOLVE_STATIC_FRESH_MS);
+      if (vaulted?.data?.success && !vaulted.data.isSigned) {
+        ntGenericCache.set(cacheKey, { data: vaulted.data, savedAt: vaulted.savedAt });
+        return res.json(signNtResolvePayload(vaulted.data));
+      }
+    }
+
+    const inFlightKey = forceRefresh ? `${cacheKey}:refresh` : cacheKey;
+    const existingFlight = ntInFlight.get(inFlightKey);
+    if (existingFlight) {
+      try {
+        const outcome = await existingFlight;
+        return res.status(outcome.status).json(outcome.payload);
+      } catch {
+        return res.status(502).json({ success: false, message: 'Failed to resolve Next Toppers media.' });
+      }
+    }
+
+    const flight = (async (): Promise<{ status: number; payload: any }> => {
+      const json = await fetchNtJsonWithRetry(
         `${NEXT_TOPPERS_BASE}/mj.php?content_id=${encodeURIComponent(
           contentId
         )}&course_id=${encodeURIComponent(courseId)}`,
         {
-          headers: { 'User-Agent': 'Mozilla/5.0 StudyCloud/2.0', Accept: 'application/json' },
-          signal: AbortSignal.timeout(10000),
-        }
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          Referer: `${NEXT_TOPPERS_BASE}/player.html?course_id=${encodeURIComponent(
+            courseId
+          )}&content_id=${encodeURIComponent(contentId)}`,
+          Origin: NEXT_TOPPERS_BASE,
+          Accept: 'application/json, text/plain, */*',
+        },
+        8500
       );
-      const json = (await upstream.json()) as any;
       const d = json?.data || {};
-      const fileUrl = sanitizeSafeHttpUrl(d?.file_url);
-      if (!json?.success || !fileUrl) {
-        return res.status(404).json({
-          success: false,
-          message: 'Media or PDF link not available for this Next Toppers item.',
-        });
+      const rawFileUrl = String(d?.file_url || '').trim();
+      const ytInfo = extractNtYoutubeEmbed(rawFileUrl);
+
+      let fileUrl = ytInfo ? ytInfo.watchUrl : sanitizeSafeHttpUrl(rawFileUrl);
+      if (!fileUrl && Array.isArray(d?.download_urls)) {
+        for (const entry of d.download_urls) {
+          const candidate = sanitizeSafeHttpUrl(entry?.url || entry);
+          if (candidate) {
+            fileUrl = candidate;
+            break;
+          }
+        }
       }
 
-      const youtubeEmbedUrl = extractNtYoutubeEmbed(fileUrl);
-      const isPdf = d?.file_type === 1 || /\.pdf(\?|$)/i.test(fileUrl);
-      const isDirectMp4 = /\.mp4(\?|$)/i.test(fileUrl);
+      if (!json?.success || !fileUrl) {
+        return {
+          status: 404,
+          payload: {
+            success: false,
+            message: 'Media or PDF link not available for this Next Toppers item.',
+          },
+        };
+      }
 
-      return res.json({
+      const isPdf =
+        d?.file_type === 1 || /\.pdf(\?|$)/i.test(fileUrl) || /\/content\/pdf\//i.test(fileUrl);
+      const isDirectMp4 = /\.mp4(\?|$)/i.test(fileUrl);
+      const isSigned = /Signature=|Policy=|Expires=|token=|hdnts=/i.test(fileUrl);
+
+      const payload = {
         success: true,
         title: String(d?.title || 'Next Toppers Lecture').trim(),
         thumbnail: sanitizeSafeHttpUrl(d?.thumbnail),
         fileUrl,
         isPdf,
-        isYoutube: Boolean(youtubeEmbedUrl),
-        youtubeEmbedUrl: youtubeEmbedUrl || undefined,
+        isYoutube: Boolean(ytInfo),
+        youtubeEmbedUrl: ytInfo?.embedUrl || undefined,
         isDirectMp4,
-        hlsProxyUrl: youtubeEmbedUrl || isPdf ? '' : `/api/hls-proxy?url=${encodeURIComponent(fileUrl)}`,
-      });
+        isSigned,
+        hlsProxyUrl: ytInfo || isPdf ? '' : `/api/hls-proxy?ref=nt&url=${encodeURIComponent(fileUrl)}`,
+      };
+
+      ntGenericCache.set(cacheKey, { data: payload, savedAt: Date.now() });
+      if (!isSigned) {
+        writeVaultJson(cacheKey, payload);
+      }
+      return { status: 200, payload };
+    })().finally(() => {
+      ntInFlight.delete(inFlightKey);
+    });
+
+    ntInFlight.set(inFlightKey, flight);
+    try {
+      const outcome = await flight;
+      return res
+        .status(outcome.status)
+        .json(outcome.status === 200 ? signNtResolvePayload(outcome.payload) : outcome.payload);
     } catch {
       return res.status(502).json({ success: false, message: 'Failed to resolve Next Toppers media.' });
+    }
+  });
+
+  // 13. PW Backup / PW Mirror Portal In-App Integration Routes
+  const PW_MIRROR_BASE = 'https://physicswallah.studybeepro.in';
+  const pwMirrorCache = new Map<string, { data: any; savedAt: number }>();
+  const pwMirrorSubBatchesMap = new Map<string, any[]>();
+
+  function getLocalServerPort(): number {
+    return Number(process.env.PORT) || 3000;
+  }
+
+  function extractUpstreamCookies(res: Response): string {
+    const rawCookies: string[] =
+      typeof (res.headers as any).getSetCookie === 'function'
+        ? ((res.headers as any).getSetCookie() as string[])
+        : res.headers.get('set-cookie')
+        ? [String(res.headers.get('set-cookie'))]
+        : [];
+    return rawCookies
+      .map((c) => String(c || '').split(';')[0]?.trim())
+      .filter(Boolean)
+      .join('; ');
+  }
+
+  function normalizePwMirrorBatch(raw: any, source: 'mirror' | 'backup', spVerified = false) {
+    const id = String(raw?.batch_id || raw?._id || raw?.id || '').trim();
+    const title = String(raw?.name || raw?.title || '').trim();
+    if (!id || !title) return null;
+    const rawPhoto =
+      raw?.photo ||
+      (raw?.previewImage?.baseUrl && raw?.previewImage?.key
+        ? `${raw.previewImage.baseUrl}${raw.previewImage.key}`
+        : typeof raw?.previewImage === 'string'
+        ? raw.previewImage
+        : raw?.image || '');
+    const subBatches = Array.isArray(raw?.subBatches) ? raw.subBatches : [];
+    if (subBatches.length > 0) {
+      pwMirrorSubBatchesMap.set(id, subBatches);
+    }
+    return {
+      id,
+      title,
+      thumbnail: sanitizeSafeHttpUrl(rawPhoto),
+      byName: String(raw?.byName || raw?.exam || '').trim(),
+      exam: String(raw?.exam || '').trim(),
+      classLevel: String(raw?.class || raw?.classLevel || '').trim(),
+      language: String(raw?.language || 'Hinglish').trim(),
+      startDate: String(raw?.start_date || raw?.startDate || '').trim(),
+      endDate: String(raw?.end_date || raw?.endDate || '').trim(),
+      amount: Number(raw?.amount ?? raw?.feeTotal ?? 0),
+      isVidyapeeth: Boolean(raw?.isVidyapeeth),
+      batchType: String(raw?.type || '').trim(),
+      spVerified,
+      source,
+    };
+  }
+
+  function matchesPwMirrorCategory(batch: any, category: string): boolean {
+    if (!category || category === 'All') return true;
+    const hay = `${batch.title} ${batch.exam} ${batch.classLevel} ${batch.byName}`.toLowerCase();
+    switch (category) {
+      case 'IIT-JEE':
+        return /\bjee\b|iit|mains|advance|arjuna jee|lakshya jee|prayas/.test(hay);
+      case 'NEET':
+        return /\bneet\b|yakeen|lakshya neet|arjuna neet|medical/.test(hay);
+      case 'Class 12':
+        return /\b12\b|12th|class 12|lakshya|parishram|vijeta/.test(hay);
+      case 'Class 11':
+        return /\b11\b|11th|class 11|arjuna|uday/.test(hay);
+      case 'Class 10':
+        return /\b10\b|10th|class 10|udaan/.test(hay);
+      case 'Class 9':
+        return /\b9\b|9th|class 9|neev/.test(hay);
+      case 'Foundation':
+        return /foundation|olympiad|ntse|boards|cbse|icse|class [6789]|class 10/.test(hay);
+      case 'Vidyapeeth':
+        return Boolean(batch.isVidyapeeth) || /vidyapeeth|pathshala/.test(hay);
+      default:
+        return true;
+    }
+  }
+
+  async function callPwMirrorUpstream(
+    upstreamPath: string,
+    mirrorToken: string,
+    init: RequestInit = {}
+  ): Promise<{ ok: boolean; status: number; json: any }> {
+    const headers: Record<string, string> = {
+      'User-Agent': 'Mozilla/5.0 StudyCloud/2.0',
+      Accept: 'application/json',
+      ...(init.headers as Record<string, string> | undefined),
+    };
+    if (mirrorToken) {
+      if (mirrorToken.includes('=')) {
+        headers.Cookie = mirrorToken;
+      } else {
+        headers.Authorization = `Bearer ${mirrorToken}`;
+        headers.Cookie = `token=${mirrorToken}; access_token=${mirrorToken}`;
+      }
+    }
+    const res = await fetch(`${PW_MIRROR_BASE}${upstreamPath}`, {
+      ...init,
+      headers,
+      signal: AbortSignal.timeout(10000),
+    });
+    const json = (await res.json().catch(() => null)) as any;
+    return { ok: res.ok && json !== null, status: res.status, json };
+  }
+
+  app.post('/api/platform/pw-mirror/auth/send-otp', requireInstituteUnlock, async (req, res) => {
+    const rawPhone = String(req.body?.phoneNumber || req.body?.phone || '').replace(/\D/g, '');
+    const phoneNumber = rawPhone.slice(-10);
+    if (!/^[6-9]\d{9}$/.test(phoneNumber)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please enter a valid 10-digit Indian mobile number.',
+      });
+    }
+
+    try {
+      const upstream = await fetch(`${PW_MIRROR_BASE}/api/auth/login`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': 'Mozilla/5.0 StudyCloud/2.0',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({ phoneNumber, smsType: '1', fallback: 'false' }),
+        signal: AbortSignal.timeout(10000),
+      });
+      const json = (await upstream.json().catch(() => ({}))) as any;
+      if (!upstream.ok || json?.success === false) {
+        return res.status(upstream.status >= 400 && upstream.status < 500 ? upstream.status : 502).json({
+          success: false,
+          message: json?.message || 'Could not send OTP via PW Mirror Portal.',
+        });
+      }
+      return res.json({
+        success: true,
+        message: json?.message || 'OTP sent to your registered PW number.',
+      });
+    } catch {
+      return res.status(502).json({
+        success: false,
+        message: 'PW Mirror OTP service unreachable. Please try again.',
+      });
+    }
+  });
+
+  app.post('/api/platform/pw-mirror/auth/verify-otp', requireInstituteUnlock, async (req, res) => {
+    const rawPhone = String(req.body?.phoneNumber || req.body?.phone || '').replace(/\D/g, '');
+    const phoneNumber = rawPhone.slice(-10);
+    const otp = String(req.body?.otp || '').replace(/\D/g, '').slice(0, 8);
+    if (!/^[6-9]\d{9}$/.test(phoneNumber) || otp.length < 4) {
+      return res.status(400).json({
+        success: false,
+        message: 'Valid 10-digit mobile number and OTP are required.',
+      });
+    }
+
+    try {
+      const upstream = await fetch(`${PW_MIRROR_BASE}/api/auth/verify-otp`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': 'Mozilla/5.0 StudyCloud/2.0',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({ phoneNumber, otp }),
+        signal: AbortSignal.timeout(10000),
+      });
+      const json = (await upstream.json().catch(() => ({}))) as any;
+      const cookieStr = extractUpstreamCookies(upstream);
+      const tokenVal = String(json?.token || json?.access_token || cookieStr || '').trim();
+      if (!upstream.ok || !json?.success || !tokenVal) {
+        return res.status(upstream.status >= 400 && upstream.status < 500 ? upstream.status : 401).json({
+          success: false,
+          message: json?.message || 'Invalid OTP or expired session.',
+        });
+      }
+      return res.json({
+        success: true,
+        mirrorToken: tokenVal,
+        user: json?.user || { phoneNumber },
+      });
+    } catch {
+      return res.status(502).json({
+        success: false,
+        message: 'Failed to verify OTP with PW Mirror Portal.',
+      });
+    }
+  });
+
+  app.get('/api/platform/pw-mirror/batches', requireInstituteUnlock, async (req, res) => {
+    const page = Math.max(1, Math.min(200, Number(req.query.page || 1)));
+    const limit = Math.max(12, Math.min(48, Number(req.query.limit || 24)));
+    const search = String(req.query.search || '').trim().slice(0, 80);
+    const category = String(req.query.category || 'All').trim().slice(0, 40);
+    const mirrorToken = String(req.headers['x-pwm-token'] || '').trim().slice(0, 2000);
+
+    // 1. If student linked StudyBeePro PW Mirror OTP token, try upstream StudyBeePro portal first
+    if (mirrorToken) {
+      try {
+        const upPath = search
+          ? `/api/searchBatch?name=${encodeURIComponent(search)}&page=${page}`
+          : `/api/AllBatches?page=${page}`;
+        const up = await callPwMirrorUpstream(upPath, mirrorToken);
+        const rawArr = Array.isArray(up.json?.data)
+          ? up.json.data
+          : Array.isArray(up.json?.batches)
+          ? up.json.batches
+          : Array.isArray(up.json)
+          ? up.json
+          : null;
+        if (up.ok && rawArr) {
+          const normalized = rawArr
+            .map((item: any) => normalizePwMirrorBatch(item, 'mirror'))
+            .filter((b: any) => b && matchesPwMirrorCategory(b, category));
+          return res.json({
+            success: true,
+            source: 'mirror',
+            page,
+            total: normalized.length,
+            hasMore: normalized.length >= 16,
+            batches: normalized,
+          });
+        }
+      } catch {
+        // seamlessly fall through to Study Cloud PW Backup catalog
+      }
+    }
+
+    // 2. Built-in PW Backup catalog: prioritize verified active StudyParcham batches first,
+    //    then merge the full 19k+ /api/batches catalog so all batches remain searchable.
+    try {
+      let allList = pwMirrorCache.get('catalog_all')?.data as any[] | undefined;
+      const cachedAt = pwMirrorCache.get('catalog_all')?.savedAt || 0;
+      if (!allList || Date.now() - cachedAt > 10 * 60 * 1000) {
+        const [spAllResult, localResult] = await Promise.allSettled([
+          fetch('https://pw.studyparcham.in/data/allbatches.json', {
+            headers: {
+              'User-Agent': 'Mozilla/5.0 StudyCloud/2.0',
+              Referer: 'https://pw.studyparcham.in/',
+            },
+            signal: AbortSignal.timeout(12000),
+          }).then((r) => (r.ok ? r.json() : null)),
+          fetch(`http://127.0.0.1:${getLocalServerPort()}/api/batches`, {
+            signal: AbortSignal.timeout(10000),
+          }).then((r) => (r.ok ? r.json() : null)),
+        ]);
+
+        const spAllJson = spAllResult.status === 'fulfilled' ? (spAllResult.value as any) : null;
+        const localJson = localResult.status === 'fulfilled' ? (localResult.value as any) : null;
+
+        const seen = new Set<string>();
+        const verifiedPrimary: any[] = [];
+        const secondaryRest: any[] = [];
+
+        const isPassOrTestPlaceholder = (b: any) =>
+          /\b(pass|test series|prelims test)\b/i.test(String(b?.title || '')) &&
+          String(b?.batchType || '') !== 'E_BATCH';
+
+        const spAllBatches = Array.isArray(spAllJson?.batches)
+          ? spAllJson.batches
+          : Array.isArray(spAllJson)
+          ? spAllJson
+          : [];
+        for (const item of spAllBatches) {
+          const norm = normalizePwMirrorBatch(item, 'backup', true);
+          if (!norm || seen.has(norm.id)) continue;
+          seen.add(norm.id);
+          if (isPassOrTestPlaceholder(norm)) {
+            secondaryRest.push(norm);
+          } else {
+            verifiedPrimary.push(norm);
+          }
+        }
+
+        const localCombined = [
+          ...(Array.isArray(localJson?.data)
+            ? localJson.data.map((b: any) => ({ ...b, isVidyapeeth: false }))
+            : []),
+          ...(Array.isArray(localJson?.vidyapeeth_batches)
+            ? localJson.vidyapeeth_batches.map((b: any) => ({ ...b, isVidyapeeth: true }))
+            : []),
+        ];
+        for (const item of localCombined) {
+          const norm = normalizePwMirrorBatch(item, 'backup', false);
+          if (!norm || seen.has(norm.id)) continue;
+          seen.add(norm.id);
+          secondaryRest.push(norm);
+        }
+
+        allList = [...verifiedPrimary, ...secondaryRest];
+        if (allList.length > 0) {
+          pwMirrorCache.set('catalog_all', { data: allList, savedAt: Date.now() });
+        }
+      }
+
+      const q = search.toLowerCase();
+      const filtered = (allList || []).filter((b) => {
+        if (!matchesPwMirrorCategory(b, category)) return false;
+        if (q) {
+          const hay = `${b.title} ${b.exam} ${b.classLevel} ${b.byName} ${b.language}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        } else if (!b.spVerified && /\b(pass|test series|prelims test)\b/i.test(String(b.title || ''))) {
+          return false;
+        }
+        return true;
+      });
+
+      const start = (page - 1) * limit;
+      const paged = filtered.slice(start, start + limit);
+      return res.json({
+        success: true,
+        source: 'backup',
+        page,
+        total: filtered.length,
+        totalCatalog: (allList || []).length,
+        hasMore: start + limit < filtered.length,
+        batches: paged,
+      });
+    } catch {
+      return res.status(502).json({
+        success: false,
+        message: 'Could not load PW Backup batches right now.',
+      });
+    }
+  });
+
+  app.get('/api/platform/pw-mirror/batch/:batchId/info', requireInstituteUnlock, async (req, res) => {
+    const batchId = String(req.params.batchId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{4,80}$/.test(batchId)) {
+      return res.status(400).json({ success: false, message: 'Invalid batchId.' });
+    }
+    const mirrorToken = String(req.headers['x-pwm-token'] || '').trim().slice(0, 2000);
+    const pwToken = String(req.headers['x-pw-token'] || '').trim().slice(0, 2000);
+
+    if (mirrorToken) {
+      try {
+        const up = await callPwMirrorUpstream(
+          `/api/BatchInfo?BatchId=${encodeURIComponent(batchId)}&Type=overview`,
+          mirrorToken
+        );
+        const d = up.json?.data || up.json;
+        if (up.ok && (Array.isArray(d?.subjects) || d?.batch)) {
+          return res.json({
+            success: true,
+            source: 'mirror',
+            batch: d?.batch || d,
+            subjects: Array.isArray(d?.subjects) ? d.subjects : [],
+            mahapackBatches: Array.isArray(d?.mahapackBatches) ? d.mahapackBatches : [],
+            announcements: Array.isArray(d?.announcements) ? d.announcements : [],
+          });
+        }
+      } catch {
+        // fallback below
+      }
+    }
+
+    try {
+      const localRes = await fetch(
+        `http://127.0.0.1:${getLocalServerPort()}/api/batch/${encodeURIComponent(batchId)}`,
+        {
+          headers: pwToken ? { 'x-pw-token': pwToken } : undefined,
+          signal: AbortSignal.timeout(12000),
+        }
+      );
+      const json = (await localRes.json().catch(() => ({}))) as any;
+      if (!localRes.ok || !json?.success) {
+        return res.status(localRes.status || 502).json({
+          success: false,
+          needsPwLogin: Boolean(json?.needsPwLogin),
+          message: json?.message || 'Could not load PW Backup batch details.',
+        });
+      }
+      const fallbackSubBatches = (pwMirrorSubBatchesMap.get(batchId) || []).map((sb: any) => ({
+        _id: String(sb?.batchId || sb?._id || sb?.id || ''),
+        batchId: String(sb?.batchId || sb?._id || sb?.id || ''),
+        name: String(sb?.name || sb?.title || 'Included Batch'),
+        byName: String(sb?.byName || ''),
+        previewImage: sb?.previewImage || null,
+      })).filter((sb: any) => sb._id);
+      const mahapackBatches =
+        Array.isArray(json.mahapackBatches) && json.mahapackBatches.length > 0
+          ? json.mahapackBatches
+          : fallbackSubBatches;
+      return res.json({
+        success: true,
+        source: 'backup',
+        batch: json.batch,
+        subjects: Array.isArray(json.subjects) ? json.subjects : [],
+        mahapackBatches,
+        announcements: Array.isArray(json.announcements) ? json.announcements : [],
+        announcementsNeedsLogin: Boolean(json.announcementsNeedsLogin),
+        faqs: Array.isArray(json.faqs) ? json.faqs : [],
+      });
+    } catch {
+      return res.status(502).json({
+        success: false,
+        message: 'Failed to reach PW Backup batch service.',
+      });
+    }
+  });
+
+  app.get('/api/platform/pw-mirror/batch/:batchId/topics', requireInstituteUnlock, async (req, res) => {
+    const batchId = String(req.params.batchId || '').trim();
+    const subjectId = String(req.query.subjectId || '').trim();
+    const page = Math.max(1, Math.min(50, Number(req.query.page || 1)));
+    if (!/^[a-zA-Z0-9_-]{4,80}$/.test(batchId) || !/^[a-zA-Z0-9_-]{1,120}$/.test(subjectId)) {
+      return res.status(400).json({ success: false, message: 'Invalid batchId or subjectId.' });
+    }
+    const mirrorToken = String(req.headers['x-pwm-token'] || '').trim().slice(0, 2000);
+    const pwToken = String(req.headers['x-pw-token'] || '').trim().slice(0, 2000);
+
+    if (mirrorToken) {
+      try {
+        const up = await callPwMirrorUpstream(
+          `/api/SubjectInfo?BatchId=${encodeURIComponent(batchId)}&SubjectId=${encodeURIComponent(
+            subjectId
+          )}&page=${page}`,
+          mirrorToken
+        );
+        const list = up.json?.data || up.json?.topics;
+        if (up.ok && Array.isArray(list)) {
+          return res.json({
+            success: true,
+            source: 'mirror',
+            topics: list,
+            paginate: up.json?.paginate || null,
+          });
+        }
+      } catch {
+        // fallback below
+      }
+    }
+
+    try {
+      const localRes = await fetch(
+        `http://127.0.0.1:${getLocalServerPort()}/api/topics/${encodeURIComponent(
+          batchId
+        )}/${encodeURIComponent(subjectId)}?page=${page}`,
+        {
+          headers: pwToken ? { 'x-pw-token': pwToken } : undefined,
+          signal: AbortSignal.timeout(12000),
+        }
+      );
+      const json = (await localRes.json().catch(() => ({}))) as any;
+      if (!localRes.ok || !json?.success) {
+        return res.status(localRes.status || 502).json({
+          success: false,
+          needsPwLogin: Boolean(json?.needsPwLogin),
+          message: json?.message || 'Could not load PW Backup chapters.',
+        });
+      }
+      return res.json({
+        success: true,
+        source: 'backup',
+        topics: Array.isArray(json.topics) ? json.topics : [],
+        paginate: json.paginate || null,
+      });
+    } catch {
+      return res.status(502).json({
+        success: false,
+        message: 'Failed to load PW Backup chapters.',
+      });
+    }
+  });
+
+  app.get('/api/platform/pw-mirror/batch/:batchId/contents', requireInstituteUnlock, async (req, res) => {
+    const batchId = String(req.params.batchId || '').trim();
+    const subjectId = String(req.query.subjectId || '').trim();
+    const topicId = String(req.query.topicId || '').trim();
+    const rawType = String(req.query.contentType || 'videos').trim();
+    const contentType = ['videos', 'notes', 'DppNotes', 'DppVideos', 'DppQuiz'].includes(rawType)
+      ? rawType
+      : 'videos';
+    const page = Math.max(1, Math.min(50, Number(req.query.page || 1)));
+
+    if (
+      !/^[a-zA-Z0-9_-]{4,80}$/.test(batchId) ||
+      !/^[a-zA-Z0-9_-]{1,120}$/.test(subjectId) ||
+      !/^[a-zA-Z0-9_-]{1,120}$/.test(topicId)
+    ) {
+      return res.status(400).json({ success: false, message: 'Invalid query parameters.' });
+    }
+
+    const mirrorToken = String(req.headers['x-pwm-token'] || '').trim().slice(0, 2000);
+    const pwToken = String(req.headers['x-pw-token'] || '').trim().slice(0, 2000);
+
+    if (mirrorToken) {
+      try {
+        const up = await callPwMirrorUpstream(
+          `/api/TopicInfo?BatchId=${encodeURIComponent(batchId)}&SubjectId=${encodeURIComponent(
+            subjectId
+          )}&TopicId=${encodeURIComponent(topicId)}&ContentType=${encodeURIComponent(
+            contentType
+          )}&page=${page}`,
+          mirrorToken
+        );
+        const list = up.json?.data || up.json?.items;
+        if (up.ok && Array.isArray(list)) {
+          return res.json({
+            success: true,
+            source: 'mirror',
+            items: list,
+            paginate: up.json?.paginate || null,
+          });
+        }
+      } catch {
+        // fallback below
+      }
+    }
+
+    try {
+      const localRes = await fetch(
+        `http://127.0.0.1:${getLocalServerPort()}/api/contents/${encodeURIComponent(
+          batchId
+        )}/${encodeURIComponent(subjectId)}?topicId=${encodeURIComponent(
+          topicId
+        )}&contentType=${encodeURIComponent(contentType)}&page=${page}`,
+        {
+          headers: pwToken ? { 'x-pw-token': pwToken } : undefined,
+          signal: AbortSignal.timeout(14000),
+        }
+      );
+      const json = (await localRes.json().catch(() => ({}))) as any;
+      if (!localRes.ok || !json?.success) {
+        return res.status(localRes.status || 502).json({
+          success: false,
+          needsPwLogin: Boolean(json?.needsPwLogin),
+          message: json?.message || 'Could not load PW Backup lectures or notes.',
+        });
+      }
+      return res.json({
+        success: true,
+        source: 'backup',
+        items: Array.isArray(json.items) ? json.items : [],
+        paginate: json.paginate || null,
+      });
+    } catch {
+      return res.status(502).json({
+        success: false,
+        message: 'Failed to load PW Backup contents.',
+      });
     }
   });
 
@@ -2268,4 +3093,7 @@ export function registerPlatformRoutes(app: express.Application, wsHub: Platform
       stats: getAdStats(),
     });
   });
+
+  // 14. Multi-Institute In-App Portal Routes (RWA, Mission Jeet, Science & Fun, Master Sahab, Vibrant, Yes Officer, Sachin, Selection Way, Futurekul)
+  registerInstituteRoutes(app);
 }

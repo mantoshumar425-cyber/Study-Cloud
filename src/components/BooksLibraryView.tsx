@@ -8,6 +8,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { StudyBookItem } from '../types';
+import { instituteFetch } from '../services/instituteLockService';
 
 const BOOK_CATEGORIES = [
   { id: 'all', label: 'All Books', match: '' },
@@ -29,7 +30,7 @@ export const BooksLibraryView: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/platform/books');
+      const res = await instituteFetch('/api/platform/books');
       const data = await res.json();
       if (!res.ok || !data?.success) {
         throw new Error(data?.message || 'Could not load study books.');

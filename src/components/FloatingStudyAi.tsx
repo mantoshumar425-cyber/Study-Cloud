@@ -1,5 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { NavTab } from '../types';
 import { StudyAiPanel } from './StudyAiPanel';
+import { InstituteLockGate } from './InstituteLockGate';
+import { isInstituteUnlocked, subscribeInstituteLock } from '../services/instituteLockService';
+import { getAiPersonaMeta, resolveAiPersonaFromTab } from '../data/aiPersonas';
 
 const STORAGE_KEY = 'studycloud_floating_ai_pos_v1';
 const BUBBLE_SIZE = 56;
@@ -36,10 +40,27 @@ function getInitialPosition(): Position {
   return clampPosition(window.innerWidth - BUBBLE_SIZE - 18, window.innerHeight - BUBBLE_SIZE - 22);
 }
 
-export const FloatingStudyAi: React.FC = () => {
+interface FloatingStudyAiProps {
+  currentTab?: NavTab;
+}
+
+export const FloatingStudyAi: React.FC<FloatingStudyAiProps> = ({ currentTab = 'batches' }) => {
   const [pos, setPos] = useState<Position>(() => getInitialPosition());
   const [isDragging, setIsDragging] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
+  const [instUnlocked, setInstUnlocked] = useState(() => isInstituteUnlocked());
+
+  useEffect(() => {
+    return subscribeInstituteLock(() => {
+      setInstUnlocked(isInstituteUnlocked());
+    });
+  }, []);
+
+  const activePersona = resolveAiPersonaFromTab(currentTab);
+  const personaMeta = getAiPersonaMeta(activePersona);
+  const personaTitle = personaMeta.title;
+  const scopeKey =
+    activePersona === 'study-cloud' ? 'home:global' : `${activePersona}:floating`;
 
   const dragStartRef = useRef<{
     pointerX: number;
@@ -126,20 +147,31 @@ export const FloatingStudyAi: React.FC = () => {
           height: `${BUBBLE_SIZE}px`,
         }}
         className={`fixed z-40 touch-none select-none overflow-hidden rounded-full ring-2 ring-[var(--primary-color)] shadow-[0_8px_28px_rgba(var(--primary-color-rgb),0.38)] transition-transform ${
-          isDragging ? 'scale-110 cursor-grabbing shadow-[0_12px_36px_rgba(var(--primary-color-rgb),0.6)]' : 'cursor-grab hover:scale-105 active:scale-95'
+          isDragging
+            ? 'scale-110 cursor-grabbing shadow-[0_12px_36px_rgba(var(--primary-color-rgb),0.6)]'
+            : 'cursor-grab hover:scale-105 active:scale-95'
         }`}
-        aria-label="Study Cloud AI Doubt Solver"
-        title="Drag anywhere or tap to open Study Cloud AI"
+        aria-label={`${personaTitle} Doubt Solver`}
+        title={`Drag anywhere or tap to open ${personaTitle}`}
       >
         <img
-          src="/assets/aistudio/Screenshot_2026_1126_234908_5c427dc1.png"
-          alt="Study Cloud AI"
+          src={
+            activePersona === 'study-cloud'
+              ? '/assets/aistudio/Screenshot_2026_1126_234908_5c427dc1.png'
+              : personaMeta.logoUrl
+          }
+          alt={personaTitle}
           draggable={false}
-          className="h-full w-full rounded-full object-cover scale-[2.02] -translate-x-[1.5%] pointer-events-none"
+          referrerPolicy="no-referrer"
+          className={
+            activePersona === 'study-cloud'
+              ? 'h-full w-full rounded-full object-cover scale-[2.02] -translate-x-[1.5%] pointer-events-none'
+              : 'h-full w-full rounded-full object-cover pointer-events-none'
+          }
         />
       </button>
 
-      {/* Study Cloud AI Drawer / Modal */}
+      {/* Branch-Aware AI Drawer / Modal */}
       {isOpen && (
         <div
           onClick={() => setIsOpen(false)}
@@ -147,13 +179,23 @@ export const FloatingStudyAi: React.FC = () => {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="h-[88dvh] sm:h-[82dvh] w-full sm:max-w-md overflow-hidden rounded-t-3xl sm:rounded-3xl border border-[var(--card-border)] shadow-2xl"
+            className="h-[88dvh] sm:h-[82dvh] w-full sm:max-w-md overflow-hidden rounded-t-3xl sm:rounded-3xl border border-[var(--card-border)] bg-[var(--card-bg)] shadow-2xl overflow-y-auto"
           >
-            <StudyAiPanel
-              variant="drawer"
-              scopeKey="home:global"
-              onClose={() => setIsOpen(false)}
-            />
+            {activePersona !== 'study-cloud' && !instUnlocked ? (
+              <InstituteLockGate
+                title={`${personaTitle} Locked`}
+                onUnlocked={() => setInstUnlocked(true)}
+                onBack={() => setIsOpen(false)}
+              />
+            ) : (
+              <StudyAiPanel
+                variant="drawer"
+                aiPersona={activePersona}
+                scopeKey={scopeKey}
+                context={{ branch: activePersona }}
+                onClose={() => setIsOpen(false)}
+              />
+            )}
           </div>
         </div>
       )}

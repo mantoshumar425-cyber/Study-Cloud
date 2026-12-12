@@ -12,6 +12,7 @@ import {
   FileText,
   Gem,
   Heart,
+  KeyRound,
   Loader2,
   Plus,
   Share2,
@@ -21,6 +22,7 @@ import {
 } from 'lucide-react';
 import {
   AdventureState,
+  BatchFaqItem,
   BatchItem,
   BatchSubject,
   BatchVideoItem,
@@ -29,6 +31,7 @@ import {
 } from '../types';
 import {
   buildPdfProxyUrl,
+  clearBatchDetailsCache,
   downloadPdfFile,
   fetchBatchDetails,
   fetchTodaySchedule,
@@ -57,6 +60,7 @@ import { BatchDescriptionTab } from './batch/BatchDescriptionTab';
 import { BatchInfinityTab, StudyMaterialCardItem } from './batch/BatchInfinityTab';
 import { BatchScheduleTab } from './batch/BatchScheduleTab';
 import { InfinityAdGateModal } from './InfinityAdGateModal';
+import { PwLoginModal } from './PwLoginModal';
 import {
   fetchInfinityAdStatus,
   getLocalInfinityUnlock,
@@ -138,11 +142,15 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
   const [subjects, setSubjects] = useState<BatchSubject[]>([]);
   const [mahapackBatches, setMahapackBatches] = useState<any[]>([]);
   const [announcements, setAnnouncements] = useState<any[]>([]);
+  const [announcementsNeedsLogin, setAnnouncementsNeedsLogin] = useState(false);
+  const [batchFaqs, setBatchFaqs] = useState<BatchFaqItem[]>([]);
+  const [showPwLoginModal, setShowPwLoginModal] = useState(false);
 
   // Today's Classes & Weekly Schedule State
   const todayStr = getIstTodayStr();
   const [todayClasses, setTodayClasses] = useState<ScheduledClassItem[]>([]);
   const [loadingToday, setLoadingToday] = useState(false);
+  const [todayNeedsPwLogin, setTodayNeedsPwLogin] = useState(false);
   const [selectedScheduleDate, setSelectedScheduleDate] = useState<string>(todayStr);
   const [weeklyClasses, setWeeklyClasses] = useState<ScheduledClassItem[]>([]);
   const [weeklyRoutine, setWeeklyRoutine] = useState<WeeklyRoutineSlot[]>([]);
@@ -237,6 +245,9 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
     setScheduleNoticeMsg(null);
     setPdfDownloadError(null);
     setBatchDetails(null);
+    setAnnouncementsNeedsLogin(false);
+    setBatchFaqs([]);
+    setTodayNeedsPwLogin(false);
 
     setLoadingDetails(true);
     setDetailsError(null);
@@ -246,6 +257,8 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
         setSubjects(res.subjects || []);
         setMahapackBatches(res.mahapackBatches || []);
         setAnnouncements(res.announcements || []);
+        setAnnouncementsNeedsLogin(Boolean(res.announcementsNeedsLogin));
+        setBatchFaqs(Array.isArray(res.faqs) ? res.faqs : []);
       })
       .catch((err) => {
         setDetailsError(err.message || 'Could not load batch subjects.');
@@ -258,9 +271,11 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
     fetchTodaySchedule(batch.batch_id)
       .then((res) => {
         setTodayClasses(res.classes || []);
+        setTodayNeedsPwLogin(Boolean(res.needsPwLogin));
       })
       .catch(() => {
         setTodayClasses([]);
+        setTodayNeedsPwLogin(false);
       })
       .finally(() => {
         setLoadingToday(false);
@@ -806,8 +821,69 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
             /* NOTICES & ANNOUNCEMENTS SCREEN (with inline Images, Links & PDFs) */
             <div className="space-y-4">
               {announcements.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-[var(--card-border)] bg-[var(--card-bg)] p-12 text-center text-sm text-[var(--text-secondary)]">
-                  No announcements posted for this batch yet.
+                <div className="space-y-4">
+                  <div className="rounded-2xl border border-dashed border-[var(--card-border)] bg-[var(--card-bg)] p-6 sm:p-8 text-center space-y-3">
+                    <Bell className="mx-auto h-7 w-7 text-[var(--primary-color)]" />
+                    <p className="text-sm font-semibold text-[var(--text-primary)]">
+                      {announcementsNeedsLogin
+                        ? 'Connect your Physics Wallah OTP session to sync live batch announcements.'
+                        : 'No announcements posted for this batch yet.'}
+                    </p>
+                    <div className="flex flex-wrap items-center justify-center gap-2.5">
+                      {announcementsNeedsLogin && (
+                        <button
+                          type="button"
+                          onClick={() => setShowPwLoginModal(true)}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--primary-color)] px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-sm hover:opacity-90 transition"
+                        >
+                          <KeyRound className="h-4 w-4" />
+                          <span>Connect PW OTP</span>
+                        </button>
+                      )}
+                      {(() => {
+                        const noticesSubject = subjects.find((s) =>
+                          /^notices?\b/i.test(String(s.subject || '').trim())
+                        );
+                        if (!noticesSubject) return null;
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenSubjectFolder(noticesSubject)}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-4 py-2 text-xs sm:text-sm font-bold text-[var(--text-primary)] hover:border-[var(--primary-color)] transition"
+                          >
+                            <span>Open Notices Subject Folder</span>
+                            <ChevronRight className="h-4 w-4" />
+                          </button>
+                        );
+                      })()}
+                    </div>
+                  </div>
+
+                  {batchFaqs.length > 0 && (
+                    <div className="space-y-2.5">
+                      <h3 className="font-['Sora'] text-xs font-extrabold uppercase tracking-wider text-[var(--text-secondary)]">
+                        Official Batch Information &amp; FAQs ({batchFaqs.length})
+                      </h3>
+                      {batchFaqs.map((faq, fIdx) => {
+                        const cleanAnswer = stripHtmlTags(faq.description);
+                        return (
+                          <div
+                            key={`${faq._id || 'faq'}-${fIdx}`}
+                            className="rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4 space-y-1.5"
+                          >
+                            <h4 className="font-['Sora'] text-sm font-bold text-[var(--text-primary)]">
+                              {faq.title}
+                            </h4>
+                            {cleanAnswer && (
+                              <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap">
+                                {cleanAnswer}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               ) : (
                 announcements.map((ann, idx) => {
@@ -982,6 +1058,8 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
               announcements={announcements}
               todayClasses={todayClasses}
               loadingToday={loadingToday}
+              todayNeedsPwLogin={todayNeedsPwLogin}
+              announcementsNeedsLogin={announcementsNeedsLogin}
               mahapackBatches={mahapackBatches}
               adventureState={adventureState}
               selectedSubject={folderNav.selectedSubject}
@@ -991,6 +1069,7 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
               topics={folderNav.topics}
               hasMoreTopics={folderNav.hasMoreTopics}
               topicsError={folderNav.topicsError}
+              topicsNeedsPwLogin={folderNav.topicsNeedsPwLogin}
               treeTopicsBySubject={folderNav.treeTopicsBySubject}
               treeLoadingSubjects={folderNav.treeLoadingSubjects}
               loadingContents={folderNav.loadingContents}
@@ -999,8 +1078,12 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
               notes={folderNav.notes}
               dppNotes={folderNav.dppNotes}
               dppVideos={folderNav.dppVideos}
+              dppQuizzes={folderNav.dppQuizzes}
               hasMoreByTab={folderNav.hasMoreByTab}
               contentsError={folderNav.contentsError}
+              contentsNeedsPwLogin={folderNav.contentsNeedsPwLogin}
+              onActivityUpdate={onAdventureUpdate}
+              onOpenPwLogin={() => setShowPwLoginModal(true)}
               onSelectSubject={folderNav.selectSubject}
               onLoadSubjectTree={folderNav.loadSubjectTopicsForTree}
               onLoadMoreTopics={folderNav.loadMoreTopics}
@@ -1245,6 +1328,46 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
           setShowInfinityAdGate(false);
         }}
       />
+
+      {/* Physics Wallah OTP Login Modal */}
+      {showPwLoginModal && (
+        <PwLoginModal
+          onClose={() => setShowPwLoginModal(false)}
+          onSuccess={() => {
+            clearBatchDetailsCache(batch.batch_id);
+            setShowPwLoginModal(false);
+            setLoadingDetails(true);
+            fetchBatchDetails(batch.batch_id)
+              .then((res) => {
+                setBatchDetails(res.batch || null);
+                setSubjects(res.subjects || []);
+                setMahapackBatches(res.mahapackBatches || []);
+                setAnnouncements(res.announcements || []);
+                setAnnouncementsNeedsLogin(Boolean(res.announcementsNeedsLogin));
+                setBatchFaqs(Array.isArray(res.faqs) ? res.faqs : []);
+              })
+              .catch(() => {})
+              .finally(() => setLoadingDetails(false));
+
+            setLoadingToday(true);
+            fetchTodaySchedule(batch.batch_id)
+              .then((res) => {
+                setTodayClasses(res.classes || []);
+                setTodayNeedsPwLogin(Boolean(res.needsPwLogin));
+              })
+              .catch(() => {
+                setTodayClasses([]);
+              })
+              .finally(() => setLoadingToday(false));
+
+            folderNav.refreshAfterAuth(
+              folderNav.selectedSubject,
+              folderNav.selectedTopic,
+              folderNav.contentTab
+            );
+          }}
+        />
+      )}
     </div>
   );
 };

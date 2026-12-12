@@ -2,7 +2,7 @@ import { AdventureState, BatchSubject } from '../../types';
 
 export type BatchTopTab = 'description' | 'classes' | 'infinity' | 'tests' | 'schedule';
 export type InfinitySubView = 'menu' | 'khazana' | 'complimentary';
-export type ChapterContentTab = 'videos' | 'notes' | 'DppNotes' | 'DppVideos';
+export type ChapterContentTab = 'videos' | 'notes' | 'DppNotes' | 'DppVideos' | 'DppQuiz';
 
 export function getIstTodayStr(): string {
   const nowIst = new Date(Date.now() + 330 * 60 * 1000);

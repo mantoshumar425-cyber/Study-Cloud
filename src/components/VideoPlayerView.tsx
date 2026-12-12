@@ -26,12 +26,12 @@ import {
   MoreVertical,
   Settings,
   List,
-  Captions,
   Send,
   Eye,
   ExternalLink,
+  KeyRound,
 } from 'lucide-react';
-import { ResolvedStream } from '../types';
+import { AiPersonaId, ResolvedStream } from '../types';
 import {
   buildPdfProxyUrl,
   downloadPdfFile,
@@ -48,8 +48,14 @@ import {
   toggleLectureCompleted,
 } from '../services/adventureService';
 import { StudyAiPanel } from './StudyAiPanel';
+import { getAiPersonaMeta, resolveAiPersonaFromLecture } from '../data/aiPersonas';
+import { PwLoginModal } from './PwLoginModal';
 import { getOfflineLectureRecord } from '../services/offlineLectureDb';
 import { openLectureDownloadModal } from '../services/lectureDownloadManager';
+import {
+  instituteFetch,
+  signInstituteProxyUrlClient,
+} from '../services/instituteLockService';
 
 export interface ActiveLectureInput {
   batchId: string;
@@ -71,6 +77,7 @@ export interface ActiveLectureInput {
   resumeSeconds?: number;
   offlineId?: string;
   offlineFormat?: 'mp4' | 'm4a';
+  aiPersona?: AiPersonaId;
 }
 
 interface VideoPlayerViewProps {
@@ -91,10 +98,14 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
   const seekFeedbackTimerRef = useRef<number | null>(null);
   const offlineBlobUrlRef = useRef<string | null>(null);
   const scrubBarRef = useRef<HTMLDivElement>(null);
+  const resumeOverrideRef = useRef<number | null>(null);
+  const stallRecoveryAttemptRef = useRef<number>(0);
 
   // Stream resolution state
   const [resolving, setResolving] = useState(true);
   const [resolveError, setResolveError] = useState<string | null>(null);
+  const [resolveNeedsPwLogin, setResolveNeedsPwLogin] = useState(false);
+  const [showPwLoginModal, setShowPwLoginModal] = useState(false);
   const [streamData, setStreamData] = useState<ResolvedStream | null>(null);
 
   // Video playback state
@@ -241,15 +252,25 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
     scheduleAutoHide();
   }, [scheduleAutoHide]);
 
-  // 1. Resolve real stream (or load offline saved Blob) on mount
-  const loadStream = async () => {
+  // 1. Resolve real stream (or load offline saved Blob) on mount or recovery refresh
+  const loadStream = useCallback(async (forceRefresh = false, resumeAtSeconds?: number) => {
+    if (resumeAtSeconds && resumeAtSeconds > 3) {
+      resumeOverrideRef.current = resumeAtSeconds;
+    } else if (!forceRefresh) {
+      resumeOverrideRef.current = null;
+      stallRecoveryAttemptRef.current = 0;
+    }
+
     setResolving(true);
     setResolveError(null);
+    setResolveNeedsPwLogin(false);
     setIsBuffering(false);
     setIsPlaying(false);
-    setCurrentTime(0);
-    setDuration(0);
-    setBufferedPercent(0);
+    if (!forceRefresh) {
+      setCurrentTime(0);
+      setDuration(0);
+      setBufferedPercent(0);
+    }
     try {
       if (lecture.offlineId) {
         const rec = await getOfflineLectureRecord(lecture.offlineId);
@@ -271,33 +292,120 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
         return;
       }
 
-      if (lecture.batchId.startsWith('nt_')) {
-        const courseId = lecture.batchId.replace(/^nt_/, '');
-        let rawUrl = (lecture.rawVideoUrl || '').trim();
+      if (lecture.batchId.startsWith('inst_')) {
+        const rest = lecture.batchId.slice(5);
+        const sepIdx = rest.indexOf('_');
+        const instituteId = sepIdx > 0 ? rest.slice(0, sepIdx) : rest;
+        const courseId = sepIdx > 0 ? rest.slice(sepIdx + 1) : '';
+        let rawUrl = forceRefresh ? '' : (lecture.rawVideoUrl || '').trim();
         let ytEmbed: string | undefined;
         let isDirectMp4 = false;
+        let attachments: any[] = [];
+
+        let signedProxyUrl = '';
+
+        if (instituteId && courseId && lecture.videoId) {
+          const instRes = await instituteFetch(
+            `/api/platform/institute/${encodeURIComponent(
+              instituteId
+            )}/resolve?courseId=${encodeURIComponent(courseId)}&contentId=${encodeURIComponent(
+              lecture.videoId
+            )}${forceRefresh ? '&refresh=1' : ''}`
+          );
+          const instData = await instRes.json().catch(() => ({}));
+          if (instRes.ok && instData?.success && instData?.fileUrl) {
+            rawUrl = instData.fileUrl;
+            if (typeof instData.hlsProxyUrl === 'string' && instData.hlsProxyUrl) {
+              signedProxyUrl = instData.hlsProxyUrl;
+            }
+            if (instData.isYoutube && instData.youtubeEmbedUrl) {
+              ytEmbed = instData.youtubeEmbedUrl;
+            }
+            isDirectMp4 = Boolean(instData.isDirectMp4);
+            if (Array.isArray(instData.attachments)) {
+              attachments = instData.attachments;
+            }
+          } else if (!rawUrl) {
+            throw new Error(instData?.message || 'Unable to load institute lecture.');
+          }
+        }
+
+        if (rawUrl && !ytEmbed) {
+          const trimmedRaw = rawUrl.trim();
+          const ytIdOnly = /^[a-zA-Z0-9_-]{11}$/.test(trimmedRaw) ? trimmedRaw : null;
+          const ytMatch = trimmedRaw.match(
+            /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{6,20})/
+          );
+          const resolvedYtId = ytIdOnly || ytMatch?.[1];
+          if (resolvedYtId) {
+            ytEmbed = `https://www.youtube.com/embed/${resolvedYtId}?autoplay=1&rel=0&modestbranding=1`;
+            rawUrl = `https://www.youtube.com/watch?v=${resolvedYtId}`;
+          }
+          isDirectMp4 = isDirectMp4 || /\.(mp4|webm)(\?|$)/i.test(rawUrl);
+        }
+
+        if (!rawUrl) {
+          throw new Error('Institute video URL not found.');
+        }
+
+        const finalInstStreamUrl = ytEmbed
+          ? rawUrl
+          : signedProxyUrl ||
+            (await signInstituteProxyUrlClient(
+              `/api/hls-proxy?ref=${encodeURIComponent(instituteId)}&url=${encodeURIComponent(
+                rawUrl
+              )}`,
+              instituteId
+            ));
+
+        setStreamData({
+          success: true,
+          isYoutube: Boolean(ytEmbed),
+          youtubeEmbedUrl: ytEmbed,
+          isDirectMp4,
+          streamUrl: finalInstStreamUrl,
+          hlsUrl: rawUrl,
+          rawUrl,
+          attachments,
+        });
+        return;
+      }
+
+      if (lecture.batchId.startsWith('nt_')) {
+        const courseId = lecture.batchId.replace(/^nt_/, '');
+        let rawUrl = forceRefresh ? '' : (lecture.rawVideoUrl || '').trim();
+        let ytEmbed: string | undefined;
+        let isDirectMp4 = false;
+        let signedProxyUrl = '';
 
         if (!rawUrl && courseId && lecture.videoId) {
-          const ntRes = await fetch(
+          const ntRes = await instituteFetch(
             `/api/platform/next-toppers/resolve?courseId=${encodeURIComponent(
               courseId
-            )}&contentId=${encodeURIComponent(lecture.videoId)}`
+            )}&contentId=${encodeURIComponent(lecture.videoId)}${forceRefresh ? '&refresh=1' : ''}`
           );
           const ntData = await ntRes.json().catch(() => ({}));
           if (!ntRes.ok || !ntData?.success || !ntData?.fileUrl) {
             throw new Error(ntData?.message || 'Unable to load Next Toppers lecture.');
           }
           rawUrl = ntData.fileUrl;
+          if (typeof ntData.hlsProxyUrl === 'string' && ntData.hlsProxyUrl) {
+            signedProxyUrl = ntData.hlsProxyUrl;
+          }
           if (ntData.isYoutube && ntData.youtubeEmbedUrl) {
             ytEmbed = ntData.youtubeEmbedUrl;
           }
           isDirectMp4 = Boolean(ntData.isDirectMp4);
         } else if (rawUrl) {
-          const ytMatch = rawUrl.match(
+          const trimmedRaw = rawUrl.trim();
+          const ytIdOnly = /^[a-zA-Z0-9_-]{11}$/.test(trimmedRaw) ? trimmedRaw : null;
+          const ytMatch = trimmedRaw.match(
             /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{6,20})/
           );
-          if (ytMatch?.[1]) {
-            ytEmbed = `https://www.youtube.com/embed/${ytMatch[1]}?autoplay=1&rel=0&modestbranding=1`;
+          const resolvedYtId = ytIdOnly || ytMatch?.[1];
+          if (resolvedYtId) {
+            ytEmbed = `https://www.youtube.com/embed/${resolvedYtId}?autoplay=1&rel=0&modestbranding=1`;
+            rawUrl = `https://www.youtube.com/watch?v=${resolvedYtId}`;
           }
           isDirectMp4 = /\.mp4(\?|$)/i.test(rawUrl);
         }
@@ -306,12 +414,20 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
           throw new Error('Next Toppers video URL not found.');
         }
 
+        const finalNtStreamUrl = ytEmbed
+          ? rawUrl
+          : signedProxyUrl ||
+            (await signInstituteProxyUrlClient(
+              `/api/hls-proxy?ref=nt&url=${encodeURIComponent(rawUrl)}`,
+              'nt'
+            ));
+
         setStreamData({
           success: true,
           isYoutube: Boolean(ytEmbed),
           youtubeEmbedUrl: ytEmbed,
           isDirectMp4,
-          streamUrl: ytEmbed ? rawUrl : `/api/hls-proxy?url=${encodeURIComponent(rawUrl)}`,
+          streamUrl: finalNtStreamUrl,
           hlsUrl: rawUrl,
           rawUrl,
           attachments: [],
@@ -333,20 +449,23 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
         videoType: lecture.videoType || 'new',
         playType: lecture.playType || 'Lecture',
         videoUrl: lecture.rawVideoUrl,
+        forceRefresh,
       });
       setStreamData(data);
     } catch (err: any) {
       setResolveError(err?.message || 'Unable to load video stream.');
+      setResolveNeedsPwLogin(Boolean(err?.needsPwLogin || err?.status === 401));
     } finally {
       setResolving(false);
     }
-  };
+  }, [lecture]);
 
   useEffect(() => {
+    stallRecoveryAttemptRef.current = 0;
     recordStudyActivity();
     setCompleted(isLectureCompleted(lecture.batchId, lecture.videoId));
     onAdventureUpdate?.();
-    loadStream();
+    void loadStream(false);
   }, [lecture.batchId, lecture.programId, lecture.subjectId, lecture.topicId, lecture.videoId, lecture.offlineId]);
 
   // 2. Attach HLS.js or native <video> source
@@ -361,26 +480,30 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
     }
 
     const src = streamData.streamUrl;
+    const targetResume = resumeOverrideRef.current ?? lecture.resumeSeconds ?? 0;
 
     const safeAttemptPlay = () => {
       videoEl
         .play()
         .then(() => {
           setIsPlaying(true);
+          setIsBuffering(false);
         })
         .catch(() => {
           setIsPlaying(false);
+          setIsBuffering(false);
           setControlsVisible(true);
         });
     };
 
     if (streamData.isDirectMp4) {
       videoEl.src = src;
-      if (lecture.resumeSeconds && lecture.resumeSeconds > 5) {
+      if (targetResume > 3) {
         const onMeta = () => {
-          if (videoEl.duration && lecture.resumeSeconds && lecture.resumeSeconds < videoEl.duration - 5) {
-            videoEl.currentTime = lecture.resumeSeconds;
+          if (videoEl.duration && targetResume < videoEl.duration - 4) {
+            videoEl.currentTime = targetResume;
           }
+          resumeOverrideRef.current = null;
           videoEl.removeEventListener('loadedmetadata', onMeta);
         };
         videoEl.addEventListener('loadedmetadata', onMeta);
@@ -392,6 +515,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
     if (Hls.isSupported()) {
       let networkRetries = 0;
       let mediaRetries = 0;
+      let consecutiveFragFails = 0;
 
       const hls = new Hls({
         enableWorker: true,
@@ -399,14 +523,19 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
         startLevel: -1,
         abrEwmaDefaultEstimate: 500000,
         startFragPrefetch: true,
-        backBufferLength: 60,
-        maxBufferLength: 24,
-        maxMaxBufferLength: 60,
+        backBufferLength: 45,
+        maxBufferLength: 35,
+        maxMaxBufferLength: 90,
         manifestLoadingTimeOut: 15000,
-        manifestLoadingMaxRetry: 3,
+        manifestLoadingMaxRetry: 4,
         levelLoadingTimeOut: 15000,
-        fragLoadingTimeOut: 20000,
-        fragLoadingMaxRetry: 4,
+        levelLoadingMaxRetry: 4,
+        fragLoadingTimeOut: 18000,
+        fragLoadingMaxRetry: 6,
+        fragLoadingRetryDelay: 750,
+        fragLoadingMaxRetryTimeout: 12000,
+        nudgeOffset: 0.15,
+        nudgeMaxRetry: 5,
       });
       hlsRef.current = hls;
       hls.loadSource(src);
@@ -415,6 +544,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
       hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
         networkRetries = 0;
         mediaRetries = 0;
+        consecutiveFragFails = 0;
         const levels = (data.levels || []).map((lvl, idx) => ({
           index: idx,
           label: lvl.height ? `${lvl.height}p` : `Level ${idx + 1}`,
@@ -427,10 +557,16 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
           lang: t.lang,
         }));
         setSubtitleTracks(hlsSubs);
-        if (lecture.resumeSeconds && lecture.resumeSeconds > 5) {
-          videoEl.currentTime = lecture.resumeSeconds;
+        if (targetResume > 3) {
+          videoEl.currentTime = targetResume;
+          resumeOverrideRef.current = null;
         }
         safeAttemptPlay();
+      });
+
+      hls.on(Hls.Events.FRAG_LOADED, () => {
+        consecutiveFragFails = 0;
+        networkRetries = 0;
       });
 
       hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, (_event, data) => {
@@ -443,8 +579,35 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
       });
 
       hls.on(Hls.Events.ERROR, (_event, data) => {
-        if (!data.fatal) return;
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRetries < 3) {
+        // Recover proactively on non-fatal buffer stalls or repeated fragment errors so 2-min mark never freezes
+        if (!data.fatal) {
+          if (data.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR) {
+            if (videoEl && !videoEl.paused && videoEl.readyState < 3 && videoEl.currentTime > 0.5) {
+              try {
+                videoEl.currentTime = videoEl.currentTime + 0.05;
+              } catch {
+                // ignore seek error
+              }
+            }
+            hls.startLoad();
+          } else if (
+            data.details === Hls.ErrorDetails.FRAG_LOAD_ERROR ||
+            data.details === Hls.ErrorDetails.FRAG_LOAD_TIMEOUT
+          ) {
+            consecutiveFragFails += 1;
+            const code = Number((data as any)?.response?.code || 0);
+            if ((code === 403 || code === 502 || consecutiveFragFails >= 4) && stallRecoveryAttemptRef.current < 2) {
+              stallRecoveryAttemptRef.current += 1;
+              const curPos = videoEl?.currentTime || 0;
+              void loadStream(true, curPos);
+            } else if (consecutiveFragFails >= 2) {
+              hls.startLoad();
+            }
+          }
+          return;
+        }
+
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRetries < 4) {
           networkRetries++;
           setTimeout(() => {
             if (hlsRef.current === hls) hls.startLoad();
@@ -452,6 +615,10 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
         } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 2) {
           mediaRetries++;
           hls.recoverMediaError();
+        } else if (stallRecoveryAttemptRef.current < 2) {
+          stallRecoveryAttemptRef.current += 1;
+          const curPos = videoEl?.currentTime || 0;
+          void loadStream(true, curPos);
         } else {
           setIsBuffering(false);
           setResolveError('Stream connection failed or expired. Tap Retry Stream to reload.');
@@ -460,8 +627,9 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
     } else if (videoEl.canPlayType('application/vnd.apple.mpegurl')) {
       videoEl.src = src;
       const onLoaded = () => {
-        if (lecture.resumeSeconds && lecture.resumeSeconds > 5) {
-          videoEl.currentTime = lecture.resumeSeconds;
+        if (targetResume > 3) {
+          videoEl.currentTime = targetResume;
+          resumeOverrideRef.current = null;
         }
         safeAttemptPlay();
         videoEl.removeEventListener('loadedmetadata', onLoaded);
@@ -477,7 +645,42 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
         hlsRef.current = null;
       }
     };
-  }, [streamData]);
+  }, [streamData, lecture.resumeSeconds, loadStream]);
+
+  // 2b. Mid-lecture stall watchdog: auto-nudge & refresh if buffering stalls >5s / >13s
+  useEffect(() => {
+    if (!isBuffering || !isPlaying || resolving || resolveError || streamData?.isYoutube || streamData?.isDirectMp4) {
+      return;
+    }
+
+    const nudgeTimer = window.setTimeout(() => {
+      const vid = videoRef.current;
+      if (hlsRef.current) {
+        hlsRef.current.startLoad();
+      }
+      if (vid && !vid.paused && vid.readyState < 3 && vid.currentTime > 0.5) {
+        try {
+          vid.currentTime = vid.currentTime + 0.05;
+        } catch {
+          // ignore
+        }
+        vid.play().catch(() => {});
+      }
+    }, 4500);
+
+    const recoverTimer = window.setTimeout(() => {
+      const vid = videoRef.current;
+      if (vid && !vid.paused && vid.readyState < 3 && stallRecoveryAttemptRef.current < 2) {
+        stallRecoveryAttemptRef.current += 1;
+        void loadStream(true, vid.currentTime);
+      }
+    }, 13000);
+
+    return () => {
+      window.clearTimeout(nudgeTimer);
+      window.clearTimeout(recoverTimer);
+    };
+  }, [isBuffering, isPlaying, resolving, resolveError, streamData, loadStream]);
 
   // 3. Persist watch history periodically
   useEffect(() => {
@@ -572,20 +775,6 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
     } catch {
       // ignore invalid subtitle file
     }
-  };
-
-  const toggleCaptions = () => {
-    if (captionsEnabled) {
-      setCaptionsEnabled(false);
-    } else if (subtitleTracks.length > 0 || customSubtitleUrl || (videoRef.current?.textTracks?.length || 0) > 0) {
-      if (activeSubtitleTrack < 0 && subtitleTracks.length > 0) {
-        setActiveSubtitleTrack(0);
-      }
-      setCaptionsEnabled(true);
-    } else {
-      setShowSettingsMenu(true);
-    }
-    revealControls();
   };
 
   const togglePlayPause = useCallback(() => {
@@ -837,76 +1026,133 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
         isCssRotatedLandscape ? 'origin-center' : 'inset-0 h-[100dvh] w-full'
       }`}
     >
-      {/* Full-Bleed Black Viewport */}
+      {/* Split-View Workspace: Video Viewport + Side ASK AI Panel */}
       <div
-        onClick={() => {
-          setShowSettingsMenu(false);
-          setShowMoreMenu(false);
-          if (streamData?.isYoutube || resolving || resolveError) return;
-          setControlsVisible((prev) => {
-            const next = !prev;
-            if (next) scheduleAutoHide();
-            return next;
-          });
-        }}
-        className="relative flex flex-1 items-center justify-center bg-black overflow-hidden"
+        className={`flex flex-1 min-h-0 overflow-hidden bg-black ${
+          isCssRotatedLandscape ? 'flex-row' : 'flex-col sm:flex-row'
+        }`}
       >
-        {/* Top Minimal Header Bar (Back + Title + 3-dots menu) */}
+        {/* Full-Bleed Black Viewport */}
         <div
-          onClick={(e) => e.stopPropagation()}
-          className={`absolute top-0 left-0 right-0 z-20 flex h-14 sm:h-16 items-center justify-between gap-3 px-3 sm:px-5 bg-gradient-to-b from-black/90 via-black/45 to-transparent transition-all duration-200 ${
-            isHudVisible || resolving || resolveError || streamData?.isYoutube
-              ? 'opacity-100 translate-y-0'
-              : 'opacity-0 -translate-y-4 pointer-events-none'
-          }`}
+          onClick={() => {
+            setShowSettingsMenu(false);
+            setShowMoreMenu(false);
+            if (streamData?.isYoutube || resolving || resolveError) return;
+            setControlsVisible((prev) => {
+              const next = !prev;
+              if (next) scheduleAutoHide();
+              return next;
+            });
+          }}
+          className="relative flex flex-1 min-w-0 min-h-0 items-center justify-center bg-black overflow-hidden"
         >
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              onClick={() => {
-                if (isImmersiveFullscreen) {
-                  exitLandscapeFullscreen();
-                } else {
-                  onBack();
-                }
-              }}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white hover:bg-[#2563EB]/25 hover:text-[#60A5FA] active:scale-95 transition"
-              title={isImmersiveFullscreen ? 'Exit Fullscreen' : 'Back'}
-            >
-              <ArrowLeft className="h-5 w-5" />
-            </button>
-            <h2 className="font-['Sora'] text-sm sm:text-base font-semibold tracking-tight text-white truncate">
-              {lecture.title}
-            </h2>
-          </div>
+          {/* Top Minimal Header Bar (Back + Title + Download + 3-dots menu) */}
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`absolute top-0 left-0 right-0 z-20 flex h-14 sm:h-16 items-center justify-between gap-2.5 px-3 sm:px-5 bg-gradient-to-b from-black/90 via-black/45 to-transparent transition-all duration-200 ${
+              isHudVisible || resolving || resolveError || streamData?.isYoutube
+                ? 'opacity-100 translate-y-0'
+                : 'opacity-0 -translate-y-4 pointer-events-none'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+              <button
+                onClick={() => {
+                  if (isImmersiveFullscreen) {
+                    exitLandscapeFullscreen();
+                  } else {
+                    onBack();
+                  }
+                }}
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white hover:bg-white/10 active:scale-95 transition"
+                title={isImmersiveFullscreen ? 'Exit Fullscreen' : 'Back'}
+              >
+                <ArrowLeft className="h-5 w-5" />
+              </button>
+              <h2 className="font-['Sora'] text-sm sm:text-base font-semibold tracking-tight text-white truncate">
+                {lecture.title}
+              </h2>
+            </div>
 
-          {/* 3-Dots Overflow Menu */}
-          <div className="relative shrink-0">
-            <button
-              onClick={() => {
-                setShowMoreMenu((prev) => !prev);
-                setShowSettingsMenu(false);
-                revealControls();
-              }}
-              className={`flex h-10 w-10 items-center justify-center rounded-full transition ${
-                showMoreMenu
-                  ? 'bg-[#2563EB] text-white'
-                  : 'text-white hover:bg-[#2563EB]/25 hover:text-[#60A5FA]'
-              }`}
-              title="More options"
-            >
-              <MoreVertical className="h-5 w-5" />
-            </button>
+            {/* Right Top Utility Actions: Direct Download + 3-Dots Overflow Menu */}
+            <div className="flex items-center gap-1 shrink-0">
+              {!lecture.offlineId && !streamData?.isYoutube && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const isNt =
+                      lecture.batchId.startsWith('nt_') || lecture.videoType === 'nexttoppers';
+                    const isInst =
+                      lecture.batchId.startsWith('inst_') || lecture.videoType === 'institute';
+                    const instId = isInst
+                      ? lecture.batchId.slice(5).split('_')[0]
+                      : undefined;
+                    setShowMoreMenu(false);
+                    openLectureDownloadModal({
+                      batchId: lecture.batchId,
+                      batchName: lecture.batchName,
+                      programId: lecture.programId,
+                      subjectId: lecture.subjectId,
+                      subjectName: lecture.subjectName,
+                      topicId: lecture.topicId,
+                      videoId: lecture.videoId,
+                      findKey: lecture.findKey,
+                      videoDetailsId: lecture.videoDetailsId,
+                      typeId: lecture.typeId,
+                      title: lecture.title,
+                      videoImg: lecture.videoImg,
+                      videoType: lecture.videoType || 'new',
+                      playType: lecture.playType || 'Lecture',
+                      rawVideoUrl: lecture.rawVideoUrl,
+                      branch: isNt ? 'next-toppers' : 'pw',
+                      ref: isNt ? 'nt' : instId,
+                      resolvedStream: streamData,
+                    });
+                  }}
+                  className="flex h-10 w-10 items-center justify-center rounded-full text-white hover:bg-white/10 active:scale-95 transition"
+                  title="Download Lecture (MP4/Audio)"
+                  aria-label="Download Lecture"
+                >
+                  <Download className="h-5 w-5" />
+                </button>
+              )}
+
+              <div className="relative">
+                <button
+                  onClick={() => {
+                    setShowMoreMenu((prev) => !prev);
+                    setShowSettingsMenu(false);
+                    revealControls();
+                  }}
+                  className={`flex h-10 w-10 items-center justify-center rounded-full transition ${
+                    showMoreMenu
+                      ? 'bg-[#5B5CE6] text-white'
+                      : 'text-white hover:bg-white/10'
+                  }`}
+                  title="More options"
+                >
+                  <MoreVertical className="h-5 w-5" />
+                </button>
 
             {showMoreMenu && (
               <div className="absolute right-0 top-12 z-50 w-56 rounded-xl border border-white/15 bg-neutral-950/95 p-1.5 shadow-2xl backdrop-blur-xl text-xs">
                 {!lecture.offlineId && !streamData?.isYoutube && (
                   <button
                     onClick={() => {
+                      const isNt =
+                        lecture.batchId.startsWith('nt_') || lecture.videoType === 'nexttoppers';
+                      const isInst =
+                        lecture.batchId.startsWith('inst_') || lecture.videoType === 'institute';
+                      const instId = isInst
+                        ? lecture.batchId.slice(5).split('_')[0]
+                        : undefined;
                       setShowMoreMenu(false);
                       openLectureDownloadModal({
                         batchId: lecture.batchId,
+                        batchName: lecture.batchName,
                         programId: lecture.programId,
                         subjectId: lecture.subjectId,
+                        subjectName: lecture.subjectName,
                         topicId: lecture.topicId,
                         videoId: lecture.videoId,
                         findKey: lecture.findKey,
@@ -917,12 +1163,14 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                         videoType: lecture.videoType || 'new',
                         playType: lecture.playType || 'Lecture',
                         rawVideoUrl: lecture.rawVideoUrl,
+                        branch: isNt ? 'next-toppers' : 'pw',
+                        ref: isNt ? 'nt' : instId,
                         resolvedStream: streamData,
                       });
                     }}
-                    className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left font-semibold text-white hover:bg-[#2563EB]/20"
+                    className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left font-semibold text-white hover:bg-[#5B5CE6]/20"
                   >
-                    <Download className="h-4 w-4 text-[#2563EB]" />
+                    <Download className="h-4 w-4 text-[#818CF8]" />
                     <span>Download Lecture (MP4/Audio)</span>
                   </button>
                 )}
@@ -940,10 +1188,10 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                     onAdventureUpdate?.();
                     setShowMoreMenu(false);
                   }}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left font-semibold text-white hover:bg-[#2563EB]/20"
+                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left font-semibold text-white hover:bg-[#5B5CE6]/20"
                 >
                   <CheckCircle2
-                    className={`h-4 w-4 ${completed ? 'text-emerald-400' : 'text-[#2563EB]'}`}
+                    className={`h-4 w-4 ${completed ? 'text-emerald-400' : 'text-[#818CF8]'}`}
                   />
                   <span>{completed ? 'Lecture Cleared (+50 XP)' : 'Mark Lecture Complete'}</span>
                 </button>
@@ -953,9 +1201,9 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                     setFillMode((prev) => (prev === 'contain' ? 'cover' : 'contain'));
                     setShowMoreMenu(false);
                   }}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left font-semibold text-white hover:bg-[#2563EB]/20"
+                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left font-semibold text-white hover:bg-[#5B5CE6]/20"
                 >
-                  <Expand className="h-4 w-4 text-[#2563EB]" />
+                  <Expand className="h-4 w-4 text-[#818CF8]" />
                   <span>Screen Scaling: {fillMode === 'cover' ? 'Fill' : 'Fit'}</span>
                 </button>
 
@@ -964,26 +1212,31 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                     setShowMoreMenu(false);
                     toggleLandscapeRotate();
                   }}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left font-semibold text-white hover:bg-[#2563EB]/20"
+                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left font-semibold text-white hover:bg-[#5B5CE6]/20"
                 >
-                  <Smartphone className="h-4 w-4 -rotate-90 text-[#2563EB]" />
+                  <Smartphone className="h-4 w-4 -rotate-90 text-[#818CF8]" />
                   <span>{forceCssLandscape ? 'Exit Landscape Rotate' : 'Rotate to Landscape'}</span>
                 </button>
 
-                <a
-                  href={STUDY_CLOUD_TELEGRAM_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => setShowMoreMenu(false)}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left font-semibold text-white hover:bg-[#229ED9]/20"
-                >
-                  <Send className="h-4 w-4 text-[#229ED9]" />
-                  <span>Join Telegram</span>
-                </a>
+                {!lecture.batchId.startsWith('nt_') &&
+                  !lecture.batchId.startsWith('inst_') &&
+                  lecture.videoType !== 'nexttoppers' &&
+                  lecture.videoType !== 'institute' && (
+                  <a
+                    href={STUDY_CLOUD_TELEGRAM_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setShowMoreMenu(false)}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left font-semibold text-white hover:bg-[#229ED9]/20"
+                  >
+                    <Send className="h-4 w-4 text-[#229ED9]" />
+                    <span>Join Telegram</span>
+                  </a>
+                )}
 
                 <div className="my-1 border-t border-white/10" />
                 <div className="px-3 py-1 text-[11px] font-bold text-neutral-400 flex items-center gap-1.5">
-                  <Moon className="h-3.5 w-3.5 text-[#2563EB]" />
+                  <Moon className="h-3.5 w-3.5 text-[#818CF8]" />
                   <span>Sleep Timer {sleepTimerMinutes ? `(${sleepTimerMinutes}m)` : ''}</span>
                 </div>
                 <div className="grid grid-cols-4 gap-1 px-2 pb-1">
@@ -996,8 +1249,8 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                       }}
                       className={`rounded-md py-1.5 font-mono text-[11px] font-bold transition ${
                         sleepTimerMinutes === mins
-                          ? 'bg-[#2563EB] text-white'
-                          : 'bg-white/10 text-neutral-200 hover:bg-[#2563EB]/30'
+                          ? 'bg-[#5B5CE6] text-white'
+                          : 'bg-white/10 text-neutral-200 hover:bg-[#5B5CE6]/30'
                       }`}
                     >
                       {mins}m
@@ -1006,10 +1259,11 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                 </div>
               </div>
             )}
+              </div>
+            </div>
           </div>
-        </div>
 
-        {/* Left Middle Screen Lock / Unlock Button */}
+        {/* Left Middle Screen Lock / Unlock Button (Exact frosted circular ring) */}
         {!streamData?.isYoutube && !resolving && !resolveError && (isHudVisible || isLocked) && (
           <button
             onClick={(e) => {
@@ -1019,8 +1273,8 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
             }}
             className={`absolute left-3 sm:left-5 top-1/2 -translate-y-1/2 z-20 flex h-11 w-11 items-center justify-center rounded-full border backdrop-blur-md transition active:scale-95 ${
               isLocked
-                ? 'border-[#2563EB] bg-[#2563EB] text-white shadow-[0_0_20px_rgba(37,99,235,0.6)]'
-                : 'border-white/30 bg-black/55 text-white hover:border-[#2563EB] hover:bg-[#2563EB]/85'
+                ? 'border-[#5B5CE6] bg-[#5B5CE6] text-white shadow-[0_0_20px_rgba(91,92,230,0.6)]'
+                : 'border-white/25 bg-white/[0.06] text-white hover:border-white/50 hover:bg-white/15'
             }`}
             title={isLocked ? 'Unlock Player Controls' : 'Lock Screen Controls'}
           >
@@ -1028,28 +1282,40 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
           </button>
         )}
 
-        {/* Loading State */}
+        {/* Loading State (Indigo arc spinner + "Loading..." matching screenshot) */}
         {resolving ? (
           <div className="flex flex-col items-center gap-3 text-center p-6">
-            <Loader2 className="h-12 w-12 animate-spin text-[#2563EB]" />
-            <p className="text-sm sm:text-base font-medium text-neutral-200">
-              Loading Lecture...
+            <div className="h-11 w-11 rounded-full border-[3.5px] border-white/10 border-t-[#5B5CE6] border-r-[#5B5CE6] animate-spin" />
+            <p className="text-xs sm:text-sm font-medium text-neutral-300 tracking-wide">
+              Loading...
             </p>
           </div>
         ) : resolveError ? (
           <div className="flex flex-col items-center gap-3.5 text-center p-6 max-w-md">
-            <AlertTriangle className="h-12 w-12 text-[#2563EB]" />
+            <AlertTriangle className="h-12 w-12 text-[#5B5CE6]" />
             <h3 className="font-['Sora'] text-lg font-bold text-white">
               Could Not Play Video
             </h3>
             <p className="text-xs sm:text-sm text-neutral-300 leading-relaxed">{resolveError}</p>
             <div className="flex flex-wrap justify-center gap-2.5 mt-2">
+              {resolveNeedsPwLogin && (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowPwLoginModal(true);
+                  }}
+                  className="inline-flex items-center gap-2 rounded-lg bg-amber-500 px-6 py-2.5 text-sm font-bold text-white hover:bg-amber-600 transition shadow-lg shadow-amber-500/30"
+                >
+                  <KeyRound className="h-4 w-4" />
+                  <span>Login with PW OTP</span>
+                </button>
+              )}
               <button
                 onClick={(e) => {
                   e.stopPropagation();
-                  loadStream();
+                  void loadStream(true, currentTime);
                 }}
-                className="rounded-lg bg-[#2563EB] px-6 py-2.5 text-sm font-bold text-white hover:bg-[#3B82F6] transition shadow-lg"
+                className="rounded-lg bg-[#5B5CE6] px-6 py-2.5 text-sm font-bold text-white hover:bg-[#4F46E5] transition shadow-lg shadow-[#5B5CE6]/30"
               >
                 Retry Stream
               </button>
@@ -1082,13 +1348,21 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                 setIsPlaying(true);
                 setIsBuffering(false);
               }}
-              onPause={() => setIsPlaying(false)}
-              onWaiting={() => setIsBuffering(true)}
+              onPause={() => {
+                setIsPlaying(false);
+                setIsBuffering(false);
+              }}
+              onWaiting={() => {
+                const vid = videoRef.current;
+                if (!vid || !vid.paused) setIsBuffering(true);
+              }}
               onPlaying={() => {
                 setIsPlaying(true);
                 setIsBuffering(false);
               }}
               onCanPlay={() => setIsBuffering(false)}
+              onCanPlayThrough={() => setIsBuffering(false)}
+              onSeeked={() => setIsBuffering(false)}
               onError={() => {
                 if (streamData?.isDirectMp4) {
                   setResolveError('Offline or direct video file could not be played.');
@@ -1103,6 +1377,9 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
               }}
               onTimeUpdate={(e) => {
                 const vid = e.currentTarget;
+                if (isBuffering && !vid.paused && vid.readyState >= 3) {
+                  setIsBuffering(false);
+                }
                 const cur = vid.currentTime;
                 const dur = vid.duration || 0;
                 setCurrentTime(cur);
@@ -1138,14 +1415,14 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
               )}
             </video>
 
-            {/* Center Red Play Overlay when paused & not buffering */}
+            {/* Center Play Overlay when paused & not buffering */}
             {!isLocked && !isPlaying && !isBuffering && !isAudioOnly && (
               <button
                 onClick={(e) => {
                   e.stopPropagation();
                   togglePlayPause();
                 }}
-                className="pointer-events-auto absolute z-10 flex h-16 w-16 sm:h-20 sm:w-20 items-center justify-center rounded-full bg-[#2563EB] text-white shadow-[0_0_32px_rgba(37,99,235,0.65)] hover:bg-[#3B82F6] hover:scale-105 active:scale-95 transition"
+                className="pointer-events-auto absolute z-10 flex h-16 w-16 sm:h-20 sm:w-20 items-center justify-center rounded-full bg-[#5B5CE6]/90 text-white shadow-[0_0_32px_rgba(91,92,230,0.6)] hover:bg-[#5B5CE6] hover:scale-105 active:scale-95 transition"
                 title="Play Lecture"
               >
                 <Play className="h-8 w-8 sm:h-9 sm:w-9 fill-current ml-1" />
@@ -1154,17 +1431,17 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
 
             {/* Quick Seek Toast */}
             {seekToast && (
-              <div className="pointer-events-none absolute top-20 z-20 rounded-full bg-[#2563EB] px-4 py-1.5 font-mono text-xs sm:text-sm font-bold text-white shadow-xl">
+              <div className="pointer-events-none absolute top-20 z-20 rounded-full bg-[#5B5CE6] px-4 py-1.5 font-mono text-xs sm:text-sm font-bold text-white shadow-xl">
                 {seekToast}
               </div>
             )}
 
-            {/* Red Buffering Spinner ("Loading Lecture...") */}
+            {/* Buffering Spinner ("Loading...") matching screenshot */}
             {isBuffering && !isAudioOnly && (
-              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-black/35">
-                <Loader2 className="h-12 w-12 animate-spin text-[#2563EB]" />
-                <span className="text-xs sm:text-sm font-medium text-neutral-200">
-                  Loading Lecture...
+              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/35">
+                <div className="h-11 w-11 rounded-full border-[3.5px] border-white/10 border-t-[#5B5CE6] border-r-[#5B5CE6] animate-spin" />
+                <span className="text-xs sm:text-sm font-medium text-neutral-300 tracking-wide">
+                  Loading...
                 </span>
               </div>
             )}
@@ -1172,8 +1449,8 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
             {/* Audio-Only Overlay */}
             {isAudioOnly && (
               <div className="flex flex-col items-center justify-center p-6 text-center z-10">
-                <div className="flex h-24 w-24 items-center justify-center rounded-full bg-[#2563EB]/20 border border-[#2563EB] shadow-2xl">
-                  <Headphones className="h-12 w-12 text-[#2563EB] animate-pulse" />
+                <div className="flex h-24 w-24 items-center justify-center rounded-full bg-[#5B5CE6]/20 border border-[#5B5CE6] shadow-2xl">
+                  <Headphones className="h-12 w-12 text-[#818CF8] animate-pulse" />
                 </div>
                 <h3 className="mt-5 font-['Sora'] text-lg sm:text-xl font-bold text-white max-w-md">
                   {lecture.title}
@@ -1186,14 +1463,14 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                     e.stopPropagation();
                     setIsAudioOnly(false);
                   }}
-                  className="mt-5 rounded-lg bg-[#2563EB] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#3B82F6] transition"
+                  className="mt-5 rounded-lg bg-[#5B5CE6] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#4F46E5] transition"
                 >
                   Turn Video Back On
                 </button>
               </div>
             )}
 
-            {/* Bottom Controls Scrim (Matches screenshot layout, all buttons & accents RED!) */}
+            {/* Bottom Controls Scrim (Same-to-same exact screenshot layout) */}
             <div
               onClick={(e) => e.stopPropagation()}
               className={`absolute bottom-0 left-0 right-0 z-20 bg-gradient-to-t from-black/95 via-black/80 to-transparent px-3 sm:px-6 pb-3 sm:pb-4 pt-8 transition-all duration-200 ${
@@ -1203,25 +1480,25 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
               }`}
             >
               {/* Time & Speed Row above Seek Bar */}
-              <div className="flex items-center justify-between mb-1.5 px-0.5">
-                <div className="flex items-center gap-2">
-                  <span className="font-mono text-xs sm:text-sm font-semibold tabular-nums text-white">
+              <div className="flex items-center justify-between mb-2 px-0.5">
+                <div className="flex items-center gap-2.5">
+                  <span className="font-mono text-xs sm:text-sm font-medium tabular-nums text-white">
                     {formatTime(effectiveTime)}
                   </span>
                   <button
                     onClick={cycleSpeed}
-                    className="rounded-md bg-[#2563EB] hover:bg-[#3B82F6] px-2 py-0.5 font-mono text-[11px] font-bold text-white shadow-sm transition active:scale-95"
+                    className="rounded-[5px] bg-[#5B5CE6] hover:bg-[#4F46E5] px-2 py-0.5 font-mono text-[11px] font-bold text-white shadow-sm transition active:scale-95"
                     title="Tap to change playback speed"
                   >
                     {playbackSpeed}x
                   </button>
                 </div>
-                <span className="font-mono text-xs sm:text-sm font-semibold tabular-nums text-white">
+                <span className="font-mono text-xs sm:text-sm font-medium tabular-nums text-white">
                   {formatTime(duration)}
                 </span>
               </div>
 
-              {/* Draggable Red Scrub Bar (grab & drag to jump to any time) */}
+              {/* Sleek Scrub Bar */}
               <div
                 ref={scrubBarRef}
                 onPointerDown={handleScrubPointerDown}
@@ -1235,10 +1512,10 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                 }}
                 className="group relative w-full py-2 -my-1 mb-2 cursor-pointer touch-none select-none"
               >
-                <div className={`relative w-full rounded-full bg-white/25 transition-all ${isScrubbing ? 'h-2.5' : 'h-1.5 group-hover:h-2.5'}`}>
+                <div className={`relative w-full rounded-full bg-white/20 transition-all ${isScrubbing ? 'h-2' : 'h-[3px] group-hover:h-1.5'}`}>
                   {(hoverTime || isScrubbing) && (
                     <div
-                      className="pointer-events-none absolute -top-9 -translate-x-1/2 rounded-md bg-[#2563EB] px-2.5 py-0.5 font-mono text-[11px] font-bold text-white shadow-lg"
+                      className="pointer-events-none absolute -top-9 -translate-x-1/2 rounded-md bg-[#5B5CE6] px-2.5 py-0.5 font-mono text-[11px] font-bold text-white shadow-lg"
                       style={{ left: `${(hoverTime ? hoverTime.ratio : progressPercent / 100) * 100}%` }}
                     >
                       {formatTime(hoverTime ? hoverTime.time : effectiveTime)}
@@ -1249,88 +1526,144 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                     style={{ width: `${bufferedPercent}%` }}
                   />
                   <div
-                    className="relative h-full rounded-full bg-[#2563EB]"
+                    className="relative h-full rounded-full bg-[#5B5CE6]"
                     style={{ width: `${progressPercent}%` }}
                   />
                   <div
-                    className={`absolute top-1/2 -translate-y-1/2 -ml-2 rounded-full bg-[#2563EB] ring-2 ring-white shadow-md transition-transform ${
-                      isScrubbing ? 'h-4.5 w-4.5 scale-125' : 'h-3.5 w-3.5 group-hover:scale-125'
+                    className={`absolute top-1/2 -translate-y-1/2 -ml-1.5 rounded-full bg-[#5B5CE6] ring-2 ring-white shadow-md transition-all ${
+                      isScrubbing
+                        ? 'h-4 w-4 scale-110 opacity-100'
+                        : 'h-3 w-3 opacity-0 group-hover:opacity-100'
                     }`}
                     style={{ left: `${progressPercent}%` }}
                   />
                 </div>
               </div>
 
-              {/* Bottom Controls Row: Left [Play, -10s, +10s, Vol] | Right [Ask AI, Notes, PiP, Audio, Download, Settings, Fullscreen] */}
-              <div className="flex items-center justify-between gap-2">
-                {/* Left Transport Icons */}
-                <div className="flex items-center gap-1.5 sm:gap-3">
+              {/* Bottom Controls Row: Left [Play, -10s, +10s, Vol] | Right [Ask AI Pill, Screen Fit, Notes, Audio, Settings, PiP, Fullscreen] */}
+              <div className="flex items-center justify-between gap-1 sm:gap-2 pt-0.5">
+                {/* Left Transport Icons (Crisp White matching screenshot) */}
+                <div className={`flex items-center shrink-0 ${showAiDrawer ? 'gap-0 sm:gap-1' : 'gap-0 min-[400px]:gap-0.5 sm:gap-2'}`}>
                   <button
                     onClick={togglePlayPause}
-                    className="flex h-10 w-10 items-center justify-center rounded-full bg-[#2563EB] text-white hover:bg-[#3B82F6] active:scale-95 transition shadow-[0_0_14px_rgba(37,99,235,0.55)]"
+                    className={`flex items-center justify-center rounded-full text-white hover:bg-white/10 active:scale-95 transition ${
+                      showAiDrawer ? 'h-7 w-7 sm:h-8 sm:w-8' : 'h-7 w-7 min-[400px]:h-8 min-[400px]:w-8 sm:h-10 sm:w-10'
+                    }`}
                     title={isPlaying ? 'Pause' : 'Play'}
                   >
                     {isPlaying ? (
-                      <Pause className="h-5 w-5 fill-current" />
+                      <Pause className="h-4 w-4 sm:h-5 sm:w-5 fill-current" />
                     ) : (
-                      <Play className="h-5 w-5 fill-current ml-0.5" />
+                      <Play className="h-4 w-4 sm:h-5 sm:w-5 fill-current" />
                     )}
                   </button>
 
                   <button
                     onClick={() => seekBy(-10)}
-                    className="relative flex h-10 w-10 items-center justify-center rounded-full text-white hover:bg-[#2563EB] active:scale-95 transition"
+                    className={`relative flex items-center justify-center rounded-full text-white hover:bg-white/10 active:scale-95 transition ${
+                      showAiDrawer ? 'h-7 w-7 sm:h-8 sm:w-8' : 'h-7 w-7 min-[400px]:h-8 min-[400px]:w-8 sm:h-10 sm:w-10'
+                    }`}
                     title="Rewind 10s"
                   >
-                    <RotateCcw className="h-5 w-5" />
-                    <span className="absolute text-[8px] font-extrabold leading-none mt-0.5">10</span>
+                    <RotateCcw className="h-4 w-4 sm:h-5 sm:w-5" />
+                    <span className="absolute text-[7px] sm:text-[8px] font-extrabold leading-none mt-0.5">10</span>
                   </button>
 
                   <button
                     onClick={() => seekBy(10)}
-                    className="relative flex h-10 w-10 items-center justify-center rounded-full text-white hover:bg-[#2563EB] active:scale-95 transition"
+                    className={`relative flex items-center justify-center rounded-full text-white hover:bg-white/10 active:scale-95 transition ${
+                      showAiDrawer ? 'h-7 w-7 sm:h-8 sm:w-8' : 'h-7 w-7 min-[400px]:h-8 min-[400px]:w-8 sm:h-10 sm:w-10'
+                    }`}
                     title="Forward 10s"
                   >
-                    <RotateCw className="h-5 w-5" />
-                    <span className="absolute text-[8px] font-extrabold leading-none mt-0.5">10</span>
+                    <RotateCw className="h-4 w-4 sm:h-5 sm:w-5" />
+                    <span className="absolute text-[7px] sm:text-[8px] font-extrabold leading-none mt-0.5">10</span>
                   </button>
 
                   <button
                     onClick={() => setIsMuted(!isMuted)}
-                    className={`flex h-10 w-10 items-center justify-center rounded-full transition active:scale-95 ${
+                    className={`flex items-center justify-center rounded-full transition active:scale-95 ${
+                      showAiDrawer ? 'h-7 w-7 sm:h-8 sm:w-8' : 'h-7 w-7 min-[400px]:h-8 min-[400px]:w-8 sm:h-10 sm:w-10'
+                    } ${
                       isMuted
-                        ? 'bg-[#2563EB] text-white'
-                        : 'text-white hover:bg-[#2563EB]'
+                        ? 'text-[#818CF8] bg-white/10'
+                        : 'text-white hover:bg-white/10'
                     }`}
                     title={isMuted ? 'Unmute' : 'Mute'}
                   >
-                    {isMuted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
+                    {isMuted ? <VolumeX className="h-4 w-4 sm:h-5 sm:w-5" /> : <Volume2 className="h-4 w-4 sm:h-5 sm:w-5 fill-current" />}
                   </button>
                 </div>
 
-                {/* Right Utility Icons + Full-Circle AI Button */}
-                <div className="flex items-center gap-1.5 sm:gap-2">
-                  {/* AI Avatar Button (Full circle fill, zero gap, icon only) */}
+                {/* Right Utility Icons (Exact screenshot order & styling) */}
+                <div className={`flex items-center shrink-0 ${showAiDrawer ? 'gap-0 sm:gap-1' : 'gap-0 min-[400px]:gap-0.5 sm:gap-1.5'}`}>
+                  {/* Gradient-Bordered Institute-Aware Ask AI Pill */}
+                  {(() => {
+                    const pillPersona = resolveAiPersonaFromLecture(lecture);
+                    const pillMeta = getAiPersonaMeta(pillPersona);
+                    const isGuruPill = pillPersona === 'study-cloud';
+                    return (
+                      <button
+                        onClick={() => {
+                          setShowAiDrawer((prev) => !prev);
+                          setShowNotesDrawer(false);
+                          setShowSettingsMenu(false);
+                          revealControls();
+                        }}
+                        className={`group relative rounded-full p-[1.5px] bg-gradient-to-r from-[#38BDF8] via-[#A78BFA] to-[#FB7185] transition active:scale-95 shrink-0 mr-0.5 sm:mr-1 ${
+                          showAiDrawer ? 'shadow-[0_0_18px_rgba(244,114,182,0.55)]' : ''
+                        }`}
+                        aria-label={`Open ${pillMeta.title}`}
+                        title={pillMeta.title}
+                      >
+                        <span className={`flex items-center gap-1 sm:gap-2 rounded-full bg-[#090B10] ${
+                          showAiDrawer
+                            ? 'h-7 px-2 sm:h-8 sm:px-3'
+                            : 'h-7 min-[400px]:h-8 sm:h-9 px-2 min-[400px]:px-2.5 sm:px-3.5'
+                        }`}>
+                          <span className="flex h-4 w-4 min-[400px]:h-5 min-[400px]:w-5 sm:h-6 sm:w-6 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#C7D2FE]">
+                            <img
+                              src={
+                                isGuruPill
+                                  ? '/assets/aistudio/Screenshot_2026_1126_234908_5c427dc1.png'
+                                  : pillMeta.logoUrl
+                              }
+                              alt={pillMeta.shortName}
+                              referrerPolicy="no-referrer"
+                              className={
+                                isGuruPill
+                                  ? 'h-full w-full rounded-full object-cover scale-[2.02] -translate-x-[1.5%]'
+                                  : 'h-full w-full rounded-full object-cover'
+                              }
+                            />
+                          </span>
+                          <span className="text-[10px] min-[400px]:text-[11px] sm:text-xs font-semibold tracking-tight text-white whitespace-nowrap">
+                            {pillMeta.shortName}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })()}
+
+                  {/* Aspect / Fit Screen Icon |[▶]| */}
                   <button
                     onClick={() => {
-                      setShowAiDrawer((prev) => !prev);
-                      setShowNotesDrawer(false);
-                      setShowSettingsMenu(false);
+                      setFillMode((prev) => (prev === 'contain' ? 'cover' : 'contain'));
                       revealControls();
                     }}
-                    className={`relative flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center overflow-hidden rounded-full transition active:scale-95 ${
-                      showAiDrawer
-                        ? 'ring-2 ring-[#3B82F6] shadow-[0_0_18px_rgba(37,99,235,0.8)]'
-                        : 'ring-2 ring-[#3B82F6]/85 hover:ring-[#3B82F6]'
+                    className={`flex h-7 w-7 min-[400px]:h-8 min-[400px]:w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full transition active:scale-95 ${
+                      fillMode === 'cover'
+                        ? 'text-[#818CF8] bg-white/10'
+                        : 'text-white hover:bg-white/10'
                     }`}
-                    aria-label="Study Cloud AI Doubt Solver"
-                    title="Study Cloud AI Doubt Solver"
+                    title={`Screen Scaling: ${fillMode === 'cover' ? 'Fill' : 'Fit'}`}
                   >
-                    <img
-                      src="/assets/aistudio/Screenshot_2026_1126_234908_5c427dc1.png"
-                      alt="Study Cloud AI"
-                      className="h-full w-full rounded-full object-cover scale-[2.02] -translate-x-[1.5%]"
-                    />
+                    <svg className="h-4 w-4 sm:h-5 sm:w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                      <line x1="2.5" y1="5" x2="2.5" y2="19" />
+                      <rect x="6" y="6" width="12" height="12" rx="1.5" />
+                      <polygon points="10.5,9.5 15,12 10.5,14.5" fill="currentColor" stroke="none" />
+                      <line x1="21.5" y1="5" x2="21.5" y2="19" />
+                    </svg>
                   </button>
 
                   {/* Notes / Attachments */}
@@ -1341,82 +1674,32 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                       setShowSettingsMenu(false);
                       revealControls();
                     }}
-                    className={`relative flex h-10 w-10 items-center justify-center rounded-full transition active:scale-95 ${
+                    className={`relative flex h-7 w-7 min-[400px]:h-8 min-[400px]:w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full transition active:scale-95 ${
                       showNotesDrawer
-                        ? 'bg-[#2563EB] text-white'
-                        : 'text-white hover:bg-[#2563EB]'
+                        ? 'text-[#818CF8] bg-white/10'
+                        : 'text-white hover:bg-white/10'
                     }`}
                     title={`Lecture Notes (${attachments.length})`}
                   >
-                    <List className="h-5 w-5" />
+                    <List className="h-4 w-4 sm:h-5 sm:w-5" />
                     {attachments.length > 0 && (
-                      <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#2563EB] px-1 font-mono text-[9px] font-bold text-white ring-1 ring-black">
+                      <span className="absolute -top-0.5 -right-0.5 flex h-3.5 min-w-[14px] sm:h-4 sm:min-w-[16px] items-center justify-center rounded-full bg-[#5B5CE6] px-1 font-mono text-[8px] sm:text-[9px] font-bold text-white ring-1 ring-black">
                         {attachments.length}
                       </span>
                     )}
                   </button>
 
-                  {/* Picture in Picture */}
-                  <button
-                    onClick={togglePiP}
-                    className="flex h-8 w-8 sm:h-10 sm:w-10 items-center justify-center rounded-full text-white hover:bg-[#2563EB] transition active:scale-95"
-                    title="Picture in Picture"
-                  >
-                    <PictureInPicture2 className="h-4 w-4 sm:h-5 sm:w-5" />
-                  </button>
-
                   {/* Audio-Only Toggle */}
                   <button
                     onClick={() => setIsAudioOnly(!isAudioOnly)}
-                    className={`flex h-8 w-8 sm:h-10 sm:w-10 items-center justify-center rounded-full transition active:scale-95 ${
+                    className={`flex h-7 w-7 min-[400px]:h-8 min-[400px]:w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full transition active:scale-95 ${
                       isAudioOnly
-                        ? 'bg-[#2563EB] text-white'
-                        : 'text-white hover:bg-[#2563EB]'
+                        ? 'text-[#818CF8] bg-white/10'
+                        : 'text-white hover:bg-white/10'
                     }`}
                     title="Audio-Only Mode"
                   >
                     <Headphones className="h-4 w-4 sm:h-5 sm:w-5" />
-                  </button>
-
-                  {/* Lecture Download */}
-                  {!lecture.offlineId && (
-                    <button
-                      onClick={() => {
-                        openLectureDownloadModal({
-                          batchId: lecture.batchId,
-                          programId: lecture.programId,
-                          subjectId: lecture.subjectId,
-                          topicId: lecture.topicId,
-                          videoId: lecture.videoId,
-                          findKey: lecture.findKey,
-                          videoDetailsId: lecture.videoDetailsId,
-                          typeId: lecture.typeId,
-                          title: lecture.title,
-                          videoImg: lecture.videoImg,
-                          videoType: lecture.videoType || 'new',
-                          playType: lecture.playType || 'Lecture',
-                          rawVideoUrl: lecture.rawVideoUrl,
-                          resolvedStream: streamData,
-                        });
-                      }}
-                      className="flex h-8 w-8 sm:h-10 sm:w-10 items-center justify-center rounded-full text-white hover:bg-[#2563EB] transition active:scale-95"
-                      title="Download Lecture (MP4 / Audio)"
-                    >
-                      <Download className="h-4 w-4 sm:h-5 sm:w-5" />
-                    </button>
-                  )}
-
-                  {/* Captions / Subtitles Toggle */}
-                  <button
-                    onClick={toggleCaptions}
-                    className={`flex h-8 w-8 sm:h-10 sm:w-10 items-center justify-center rounded-full transition active:scale-95 ${
-                      captionsEnabled
-                        ? 'bg-[#2563EB] text-white'
-                        : 'text-white hover:bg-[#2563EB]'
-                    }`}
-                    title={captionsEnabled ? 'Disable Captions (CC)' : 'Captions & Subtitles (CC)'}
-                  >
-                    <Captions className="h-4 w-4 sm:h-5 sm:w-5" />
                   </button>
 
                   {/* Settings (Quality, Speed & Captions) */}
@@ -1427,14 +1710,14 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                         setShowMoreMenu(false);
                         revealControls();
                       }}
-                      className={`flex h-10 w-10 items-center justify-center rounded-full transition active:scale-95 ${
+                      className={`flex h-7 w-7 min-[400px]:h-8 min-[400px]:w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full transition active:scale-95 ${
                         showSettingsMenu
-                          ? 'bg-[#2563EB] text-white'
-                          : 'text-white hover:bg-[#2563EB]'
+                          ? 'text-[#818CF8] bg-white/10'
+                          : 'text-white hover:bg-white/10'
                       }`}
                       title="Quality, Speed & Captions"
                     >
-                      <Settings className="h-5 w-5" />
+                      <Settings className="h-4 w-4 sm:h-5 sm:w-5" />
                     </button>
 
                     <input
@@ -1461,8 +1744,8 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                                 onClick={() => handleQualityChange(-1)}
                                 className={`rounded-md py-1.5 font-semibold transition ${
                                   currentLevel === -1
-                                    ? 'bg-[#2563EB] text-white'
-                                    : 'bg-white/10 text-neutral-200 hover:bg-[#2563EB]/30'
+                                    ? 'bg-[#5B5CE6] text-white'
+                                    : 'bg-white/10 text-neutral-200 hover:bg-[#5B5CE6]/30'
                                 }`}
                               >
                                 Auto
@@ -1473,8 +1756,8 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                                   onClick={() => handleQualityChange(lvl.index)}
                                   className={`rounded-md py-1.5 font-semibold transition ${
                                     currentLevel === lvl.index
-                                      ? 'bg-[#2563EB] text-white'
-                                      : 'bg-white/10 text-neutral-200 hover:bg-[#2563EB]/30'
+                                      ? 'bg-[#5B5CE6] text-white'
+                                      : 'bg-white/10 text-neutral-200 hover:bg-[#5B5CE6]/30'
                                   }`}
                                 >
                                   {lvl.label}
@@ -1499,8 +1782,8 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                                 }}
                                 className={`rounded-md py-1.5 font-mono font-semibold transition ${
                                   playbackSpeed === spd
-                                    ? 'bg-[#2563EB] text-white'
-                                    : 'bg-white/10 text-neutral-200 hover:bg-[#2563EB]/30'
+                                    ? 'bg-[#5B5CE6] text-white'
+                                    : 'bg-white/10 text-neutral-200 hover:bg-[#5B5CE6]/30'
                                 }`}
                               >
                                 {spd}x
@@ -1515,7 +1798,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                             <button
                               type="button"
                               onClick={() => subtitleFileInputRef.current?.click()}
-                              className="text-[#60A5FA] hover:underline normal-case font-semibold"
+                              className="text-[#818CF8] hover:underline normal-case font-semibold"
                             >
                               + Load .VTT/.SRT
                             </button>
@@ -1529,8 +1812,8 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                               }}
                               className={`rounded-md px-2.5 py-1 font-semibold transition ${
                                 !captionsEnabled
-                                  ? 'bg-[#2563EB] text-white'
-                                  : 'bg-white/10 text-neutral-200 hover:bg-[#2563EB]/30'
+                                  ? 'bg-[#5B5CE6] text-white'
+                                  : 'bg-white/10 text-neutral-200 hover:bg-[#5B5CE6]/30'
                               }`}
                             >
                               Off
@@ -1545,8 +1828,8 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                                 }}
                                 className={`rounded-md px-2.5 py-1 font-semibold transition ${
                                   captionsEnabled && activeSubtitleTrack === tr.id
-                                    ? 'bg-[#2563EB] text-white'
-                                    : 'bg-white/10 text-neutral-200 hover:bg-[#2563EB]/30'
+                                    ? 'bg-[#5B5CE6] text-white'
+                                    : 'bg-white/10 text-neutral-200 hover:bg-[#5B5CE6]/30'
                                 }`}
                               >
                                 {tr.name}
@@ -1559,7 +1842,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                                   setShowSettingsMenu(false);
                                 }}
                                 className={`rounded-md px-2.5 py-1 font-semibold transition truncate max-w-[140px] ${
-                                  captionsEnabled ? 'bg-[#2563EB] text-white' : 'bg-white/10 text-neutral-200'
+                                  captionsEnabled ? 'bg-[#5B5CE6] text-white' : 'bg-white/10 text-neutral-200'
                                 }`}
                               >
                                 {customSubtitleName || 'Uploaded CC'}
@@ -1571,20 +1854,29 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                     )}
                   </div>
 
+                  {/* Picture in Picture */}
+                  <button
+                    onClick={togglePiP}
+                    className="flex h-7 w-7 min-[400px]:h-8 min-[400px]:w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full text-white hover:bg-white/10 transition active:scale-95"
+                    title="Picture in Picture"
+                  >
+                    <PictureInPicture2 className="h-4 w-4 sm:h-5 sm:w-5" />
+                  </button>
+
                   {/* Fullscreen Toggle */}
                   <button
                     onClick={toggleFullscreen}
-                    className={`flex h-10 w-10 items-center justify-center rounded-full transition active:scale-95 ${
+                    className={`flex h-7 w-7 min-[400px]:h-8 min-[400px]:w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full transition active:scale-95 ${
                       isImmersiveFullscreen
-                        ? 'bg-[#2563EB] text-white'
-                        : 'text-white hover:bg-[#2563EB]'
+                        ? 'text-[#818CF8] bg-white/10'
+                        : 'text-white hover:bg-white/10'
                     }`}
                     title={isImmersiveFullscreen ? 'Exit Fullscreen' : 'Landscape Fullscreen'}
                   >
                     {isImmersiveFullscreen ? (
-                      <Minimize2 className="h-5 w-5" />
+                      <Minimize2 className="h-4 w-4 sm:h-5 sm:w-5" />
                     ) : (
-                      <Maximize2 className="h-5 w-5" />
+                      <Maximize2 className="h-4 w-4 sm:h-5 sm:w-5" />
                     )}
                   </button>
                 </div>
@@ -1601,7 +1893,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
           >
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
               <div className="flex items-center gap-2">
-                <FileText className="h-5 w-5 text-[#2563EB]" />
+                <FileText className="h-5 w-5 text-[#818CF8]" />
                 <h4 className="font-['Sora'] text-sm sm:text-base font-bold text-white">
                   Lecture Notes &amp; Attachments
                 </h4>
@@ -1635,12 +1927,17 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                       </div>
                     );
                   }
+                  const attRef = lecture.batchId.startsWith('inst_')
+                    ? lecture.batchId.replace(/^inst_/, '').split('_')[0]
+                    : lecture.batchId.startsWith('nt_') || lecture.videoType === 'nexttoppers'
+                    ? 'nt'
+                    : undefined;
                   const isDownloading = downloadingAttIdx === i;
                   const isDone = downloadedAttIdx === i;
                   return (
                     <div
                       key={i}
-                      className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/5 p-3.5 text-xs sm:text-sm hover:border-[#2563EB]/50 transition"
+                      className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/5 p-3.5 text-xs sm:text-sm hover:border-[#5B5CE6]/50 transition"
                     >
                       <span className="font-semibold text-white truncate pr-2 flex-1">
                         {fileName}
@@ -1648,15 +1945,15 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
-                          onClick={() => openPdfViewer(rawHref, fileName)}
-                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-white/10 text-neutral-100 hover:bg-[#2563EB] hover:border-[#2563EB] transition"
+                          onClick={() => openPdfViewer(rawHref, fileName, attRef)}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-white/10 text-neutral-100 hover:bg-[#5B5CE6] hover:border-[#5B5CE6] transition"
                           title="Open in Drive-style Viewer"
                           aria-label="Open PDF Viewer"
                         >
                           <Eye className="h-4 w-4" />
                         </button>
                         <a
-                          href={buildPdfProxyUrl(rawHref, fileName, false)}
+                          href={buildPdfProxyUrl(rawHref, fileName, false, attRef)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-white/10 text-neutral-100 hover:bg-white/20 transition"
@@ -1671,16 +1968,16 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                           onClick={async () => {
                             setDownloadingAttIdx(i);
                             try {
-                              await downloadPdfFile(rawHref, fileName);
+                              await downloadPdfFile(rawHref, fileName, attRef);
                               setDownloadedAttIdx(i);
                               setTimeout(() => setDownloadedAttIdx(null), 2500);
                             } catch {
-                              window.location.assign(buildPdfProxyUrl(rawHref, fileName, true));
+                              window.location.assign(buildPdfProxyUrl(rawHref, fileName, true, attRef));
                             } finally {
                               setDownloadingAttIdx(null);
                             }
                           }}
-                          className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#2563EB] text-white hover:bg-[#3B82F6] disabled:opacity-60 transition"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#5B5CE6] text-white hover:bg-[#4F46E5] disabled:opacity-60 transition"
                           title={isDone ? 'Saved' : 'Download File'}
                           aria-label="Download File"
                         >
@@ -1701,26 +1998,50 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
           </div>
         )}
 
-        {/* In-Player Study Cloud AI Doubt Drawer (AI ONLY during lecture) */}
-        {showAiDrawer && (
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="absolute right-0 top-0 bottom-0 z-30 w-full max-w-md border-l border-white/15 shadow-2xl"
-          >
-            <StudyAiPanel
-              variant="drawer"
-              scopeKey={`lecture:${lecture.batchId}:${lecture.videoId}`}
-              context={{
-                batchName: lecture.batchName,
-                subjectName: lecture.subjectName,
-                topicName: lecture.topicName,
-                lectureTitle: lecture.title,
-              }}
-              onClose={() => setShowAiDrawer(false)}
-            />
-          </div>
-        )}
+        </div>
+
+        {/* Docked Side-by-Side Institute-Dedicated ASK AI Panel */}
+        {showAiDrawer && (() => {
+          const resolvedAiPersona = resolveAiPersonaFromLecture(lecture);
+          const scopeKey = `${resolvedAiPersona}-lecture:${lecture.batchId}:${lecture.videoId}`;
+          return (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className={`shrink-0 overflow-hidden bg-white shadow-2xl ${
+                isCssRotatedLandscape
+                  ? 'w-[345px] h-full border-l border-white/15'
+                  : 'w-full h-[55%] sm:h-full sm:w-[360px] md:w-[410px] border-t sm:border-t-0 sm:border-l border-white/15'
+              }`}
+            >
+              <StudyAiPanel
+                variant="drawer"
+                aiPersona={resolvedAiPersona}
+                scopeKey={scopeKey}
+                context={{
+                  batchName: lecture.batchName,
+                  subjectName: lecture.subjectName,
+                  topicName: lecture.topicName,
+                  lectureTitle: lecture.title,
+                  branch: resolvedAiPersona,
+                }}
+                onClose={() => setShowAiDrawer(false)}
+              />
+            </div>
+          );
+        })()}
       </div>
+
+      {showPwLoginModal && (
+        <div onClick={(e) => e.stopPropagation()}>
+          <PwLoginModal
+            onClose={() => setShowPwLoginModal(false)}
+            onSuccess={() => {
+              setResolveNeedsPwLogin(false);
+              void loadStream(true, currentTime);
+            }}
+          />
+        </div>
+      )}
     </div>
   );
 };

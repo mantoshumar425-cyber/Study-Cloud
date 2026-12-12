@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  BatchDppQuizItem,
   BatchNoteItem,
   BatchSubject,
   BatchTopic,
@@ -15,7 +16,7 @@ interface CachedTopicsEntry {
 }
 
 interface CachedContentsEntry {
-  items: Array<BatchVideoItem | BatchNoteItem>;
+  items: Array<BatchVideoItem | BatchNoteItem | BatchDppQuizItem>;
   page: number;
   hasMore: boolean;
 }
@@ -31,31 +32,36 @@ export function useBatchFolderNavigation(batchId: string | undefined) {
   const [topicsPage, setTopicsPage] = useState(1);
   const [hasMoreTopics, setHasMoreTopics] = useState(false);
   const [topicsError, setTopicsError] = useState<string | null>(null);
+  const [topicsNeedsPwLogin, setTopicsNeedsPwLogin] = useState(false);
 
   // Expanded subjects in the desktop/drawer folder tree
   const [treeTopicsBySubject, setTreeTopicsBySubject] = useState<Record<string, BatchTopic[]>>({});
   const [treeLoadingSubjects, setTreeLoadingSubjects] = useState<Record<string, boolean>>({});
 
-  // Topic contents state (Lectures / Notes / DPP Notes / DPP Videos)
+  // Topic contents state (Lectures / Notes / DPP Notes / DPP Videos / DPP Quiz)
   const [loadingContents, setLoadingContents] = useState(false);
   const [loadingMoreContents, setLoadingMoreContents] = useState(false);
   const [videos, setVideos] = useState<BatchVideoItem[]>([]);
   const [notes, setNotes] = useState<BatchNoteItem[]>([]);
   const [dppNotes, setDppNotes] = useState<BatchNoteItem[]>([]);
   const [dppVideos, setDppVideos] = useState<BatchVideoItem[]>([]);
+  const [dppQuizzes, setDppQuizzes] = useState<BatchDppQuizItem[]>([]);
   const [contentsPageByTab, setContentsPageByTab] = useState<Record<ChapterContentTab, number>>({
     videos: 1,
     notes: 1,
     DppNotes: 1,
     DppVideos: 1,
+    DppQuiz: 1,
   });
   const [hasMoreByTab, setHasMoreByTab] = useState<Record<ChapterContentTab, boolean>>({
     videos: false,
     notes: false,
     DppNotes: false,
     DppVideos: false,
+    DppQuiz: false,
   });
   const [contentsError, setContentsError] = useState<string | null>(null);
+  const [contentsNeedsPwLogin, setContentsNeedsPwLogin] = useState(false);
 
   // Session caches scoped to current batch
   const topicsCacheRef = useRef<Record<string, CachedTopicsEntry>>({});
@@ -69,15 +75,18 @@ export function useBatchFolderNavigation(batchId: string | undefined) {
     setTopicsPage(1);
     setHasMoreTopics(false);
     setTopicsError(null);
+    setTopicsNeedsPwLogin(false);
     setTreeTopicsBySubject({});
     setTreeLoadingSubjects({});
     setVideos([]);
     setNotes([]);
     setDppNotes([]);
     setDppVideos([]);
+    setDppQuizzes([]);
     setContentsError(null);
-    setContentsPageByTab({ videos: 1, notes: 1, DppNotes: 1, DppVideos: 1 });
-    setHasMoreByTab({ videos: false, notes: false, DppNotes: false, DppVideos: false });
+    setContentsNeedsPwLogin(false);
+    setContentsPageByTab({ videos: 1, notes: 1, DppNotes: 1, DppVideos: 1, DppQuiz: 1 });
+    setHasMoreByTab({ videos: false, notes: false, DppNotes: false, DppVideos: false, DppQuiz: false });
     topicsCacheRef.current = {};
     contentsCacheRef.current = {};
   }, [batchId]);
@@ -116,6 +125,7 @@ export function useBatchFolderNavigation(batchId: string | undefined) {
       setSelectedSubject(subj);
       setSelectedTopic(null);
       setTopicsError(null);
+      setTopicsNeedsPwLogin(false);
 
       const cached = topicsCacheRef.current[slugOrId];
       if (cached) {
@@ -140,6 +150,7 @@ export function useBatchFolderNavigation(batchId: string | undefined) {
         setTreeTopicsBySubject((prev) => ({ ...prev, [slugOrId]: list }));
       } catch (err: any) {
         setTopicsError(err?.message || 'Failed to load chapters');
+        setTopicsNeedsPwLogin(Boolean(err?.needsPwLogin || /unauthori[sz]ed|otp|login/i.test(err?.message || '')));
       } finally {
         setLoadingTopics(false);
       }
@@ -179,11 +190,12 @@ export function useBatchFolderNavigation(batchId: string | undefined) {
   }, [batchId, selectedSubject, topicsPage]);
 
   const applyTabItems = useCallback(
-    (tab: ChapterContentTab, items: Array<BatchVideoItem | BatchNoteItem>) => {
+    (tab: ChapterContentTab, items: Array<BatchVideoItem | BatchNoteItem | BatchDppQuizItem>) => {
       if (tab === 'videos') setVideos(items as BatchVideoItem[]);
       if (tab === 'notes') setNotes(items as BatchNoteItem[]);
       if (tab === 'DppNotes') setDppNotes(items as BatchNoteItem[]);
       if (tab === 'DppVideos') setDppVideos(items as BatchVideoItem[]);
+      if (tab === 'DppQuiz') setDppQuizzes(items as BatchDppQuizItem[]);
     },
     []
   );
@@ -206,6 +218,7 @@ export function useBatchFolderNavigation(batchId: string | undefined) {
         setContentsPageByTab((prev) => ({ ...prev, [tab]: cached.page }));
         setHasMoreByTab((prev) => ({ ...prev, [tab]: cached.hasMore }));
         setContentsError(null);
+        setContentsNeedsPwLogin(false);
         return;
       }
 
@@ -215,6 +228,7 @@ export function useBatchFolderNavigation(batchId: string | undefined) {
         setLoadingMoreContents(true);
       }
       setContentsError(null);
+      setContentsNeedsPwLogin(false);
 
       try {
         const res = await fetchTopicContents(batchId, slugOrId, topic._id, tab, page);
@@ -243,6 +257,9 @@ export function useBatchFolderNavigation(batchId: string | undefined) {
       } catch (err: any) {
         if (page === 1) {
           setContentsError(err?.message || 'Could not load chapter materials.');
+          setContentsNeedsPwLogin(
+            Boolean(err?.needsPwLogin || /unauthori[sz]ed|otp|login/i.test(err?.message || ''))
+          );
         }
       } finally {
         setLoadingContents(false);
@@ -275,6 +292,7 @@ export function useBatchFolderNavigation(batchId: string | undefined) {
       setNotes([]);
       setDppNotes([]);
       setDppVideos([]);
+      setDppQuizzes([]);
       void loadTopicTab(activeSubj, topic, nextTab, 1);
     },
     [selectedSubject, loadTopicTab]
@@ -304,13 +322,49 @@ export function useBatchFolderNavigation(batchId: string | undefined) {
     setSelectedSubject(null);
     setSelectedTopic(null);
     setContentsError(null);
+    setContentsNeedsPwLogin(false);
     setTopicsError(null);
+    setTopicsNeedsPwLogin(false);
   }, []);
 
   const resetToChapters = useCallback(() => {
     setSelectedTopic(null);
     setContentsError(null);
+    setContentsNeedsPwLogin(false);
   }, []);
+
+  const refreshAfterAuth = useCallback(
+    (activeSubj: BatchSubject | null, activeTopic: BatchTopic | null, activeTab: ChapterContentTab) => {
+      topicsCacheRef.current = {};
+      contentsCacheRef.current = {};
+      setTopicsError(null);
+      setTopicsNeedsPwLogin(false);
+      setContentsError(null);
+      setContentsNeedsPwLogin(false);
+      if (activeSubj && batchId) {
+        const slugOrId = getSubjectSlugOrId(activeSubj);
+        setLoadingTopics(true);
+        fetchSubjectTopics(batchId, slugOrId, 1)
+          .then((res) => {
+            const list = res.topics || [];
+            const hasMore = list.length >= 20;
+            topicsCacheRef.current[slugOrId] = { topics: list, page: 1, hasMore };
+            setTopics(list);
+            setHasMoreTopics(hasMore);
+            setTreeTopicsBySubject((prev) => ({ ...prev, [slugOrId]: list }));
+          })
+          .catch((err: any) => {
+            setTopicsError(err?.message || 'Failed to load chapters');
+            setTopicsNeedsPwLogin(Boolean(err?.needsPwLogin));
+          })
+          .finally(() => setLoadingTopics(false));
+      }
+      if (activeSubj && activeTopic) {
+        void loadTopicTab(activeSubj, activeTopic, activeTab, 1, true);
+      }
+    },
+    [batchId, loadTopicTab]
+  );
 
   return {
     selectedSubject,
@@ -320,6 +374,7 @@ export function useBatchFolderNavigation(batchId: string | undefined) {
     topics,
     hasMoreTopics,
     topicsError,
+    topicsNeedsPwLogin,
     treeTopicsBySubject,
     treeLoadingSubjects,
     loadingContents,
@@ -328,8 +383,10 @@ export function useBatchFolderNavigation(batchId: string | undefined) {
     notes,
     dppNotes,
     dppVideos,
+    dppQuizzes,
     hasMoreByTab,
     contentsError,
+    contentsNeedsPwLogin,
     selectSubject,
     loadSubjectTopicsForTree,
     loadMoreTopics,
@@ -339,5 +396,6 @@ export function useBatchFolderNavigation(batchId: string | undefined) {
     retryCurrentTab,
     resetToSubjects,
     resetToChapters,
+    refreshAfterAuth,
   };
 }

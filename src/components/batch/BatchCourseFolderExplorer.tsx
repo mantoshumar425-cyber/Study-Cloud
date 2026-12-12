@@ -15,6 +15,7 @@ import {
   FileText,
   Folder,
   FolderOpen,
+  KeyRound,
   Layers,
   Loader2,
   Play,
@@ -24,6 +25,7 @@ import {
 } from 'lucide-react';
 import {
   AdventureState,
+  BatchDppQuizItem,
   BatchItem,
   BatchNoteItem,
   BatchSubject,
@@ -33,7 +35,11 @@ import {
 } from '../../types';
 import { resolveAttachmentUrl, openPdfViewer, prefetchVideoStream } from '../../services/batchService';
 import { getAdventureMetrics, isLectureCompleted } from '../../services/adventureService';
-import { openLectureDownloadModal } from '../../services/lectureDownloadManager';
+import {
+  enqueueBulkDownloads,
+  LectureDownloadTarget,
+  openLectureDownloadModal,
+} from '../../services/lectureDownloadManager';
 import { SubjectIconBadge } from '../SubjectIconBadge';
 import {
   ChapterContentTab,
@@ -43,6 +49,7 @@ import {
   resolveScheduledTeacherVisual,
 } from './batchHelpers';
 import { UpcomingClassCard } from './UpcomingClassCard';
+import { ChapterDppQuizPanel } from './ChapterDppQuizPanel';
 
 interface BatchCourseFolderExplorerProps {
   batch: BatchItem;
@@ -50,6 +57,8 @@ interface BatchCourseFolderExplorerProps {
   announcements: any[];
   todayClasses: ScheduledClassItem[];
   loadingToday: boolean;
+  todayNeedsPwLogin?: boolean;
+  announcementsNeedsLogin?: boolean;
   mahapackBatches: any[];
   adventureState: AdventureState;
   // Navigation state from useBatchFolderNavigation
@@ -60,6 +69,7 @@ interface BatchCourseFolderExplorerProps {
   topics: BatchTopic[];
   hasMoreTopics: boolean;
   topicsError: string | null;
+  topicsNeedsPwLogin?: boolean;
   treeTopicsBySubject: Record<string, BatchTopic[]>;
   treeLoadingSubjects: Record<string, boolean>;
   loadingContents: boolean;
@@ -68,8 +78,12 @@ interface BatchCourseFolderExplorerProps {
   notes: BatchNoteItem[];
   dppNotes: BatchNoteItem[];
   dppVideos: BatchVideoItem[];
+  dppQuizzes: BatchDppQuizItem[];
   hasMoreByTab: Record<ChapterContentTab, boolean>;
   contentsError: string | null;
+  contentsNeedsPwLogin?: boolean;
+  onActivityUpdate?: () => void;
+  onOpenPwLogin?: () => void;
   // Actions
   onSelectSubject: (subj: BatchSubject) => Promise<void> | void;
   onLoadSubjectTree: (subj: BatchSubject) => Promise<void> | void;
@@ -109,6 +123,8 @@ export const BatchCourseFolderExplorer: React.FC<BatchCourseFolderExplorerProps>
   announcements,
   todayClasses,
   loadingToday,
+  todayNeedsPwLogin = false,
+  announcementsNeedsLogin = false,
   mahapackBatches,
   adventureState,
   selectedSubject,
@@ -118,6 +134,7 @@ export const BatchCourseFolderExplorer: React.FC<BatchCourseFolderExplorerProps>
   topics,
   hasMoreTopics,
   topicsError,
+  topicsNeedsPwLogin = false,
   treeTopicsBySubject,
   treeLoadingSubjects,
   loadingContents,
@@ -126,8 +143,12 @@ export const BatchCourseFolderExplorer: React.FC<BatchCourseFolderExplorerProps>
   notes,
   dppNotes,
   dppVideos,
+  dppQuizzes,
   hasMoreByTab,
   contentsError,
+  contentsNeedsPwLogin = false,
+  onActivityUpdate,
+  onOpenPwLogin,
   onSelectSubject,
   onLoadSubjectTree,
   onLoadMoreTopics,
@@ -154,6 +175,8 @@ export const BatchCourseFolderExplorer: React.FC<BatchCourseFolderExplorerProps>
   const [lectureFilter, setLectureFilter] = useState<'all' | 'pending' | 'completed'>('all');
   const [mobileTreeOpen, setMobileTreeOpen] = useState(false);
   const [expandedTreeSubjects, setExpandedTreeSubjects] = useState<Record<string, boolean>>({});
+  const [chapterBulkQuality, setChapterBulkQuality] = useState<'360p' | '480p' | '720p' | '1080p' | 'm4a'>('480p');
+  const [chapterBulkFeedback, setChapterBulkFeedback] = useState<string | null>(null);
 
   const batchMetrics = getAdventureMetrics(adventureState, batch.batch_id);
 
@@ -361,6 +384,7 @@ export const BatchCourseFolderExplorer: React.FC<BatchCourseFolderExplorerProps>
                                 { id: 'notes', label: 'Notes PDF', count: chap.notes },
                                 { id: 'DppNotes', label: 'DPP PDFs' },
                                 { id: 'DppVideos', label: 'DPP Videos', count: chap.dppVideos },
+                                { id: 'DppQuiz', label: 'DPP Quiz', count: chap.exercises },
                               ] as Array<{ id: ChapterContentTab; label: string; count?: number }>
                             ).map((leaf) => {
                               const leafActive = contentTab === leaf.id;
@@ -416,13 +440,25 @@ export const BatchCourseFolderExplorer: React.FC<BatchCourseFolderExplorerProps>
         <div className="flex flex-col items-center gap-3 rounded-2xl border border-red-500/30 bg-red-500/10 p-6 text-center">
           <AlertCircle className="h-7 w-7 text-red-400" />
           <p className="text-sm text-red-300 max-w-md">{contentsError}</p>
-          <button
-            type="button"
-            onClick={onRetryContents}
-            className="rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-4 py-2 text-xs sm:text-sm font-bold text-[var(--text-primary)] hover:border-[var(--primary-color)] transition"
-          >
-            Retry
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            {contentsNeedsPwLogin && onOpenPwLogin && (
+              <button
+                type="button"
+                onClick={onOpenPwLogin}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--primary-color)] px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-sm hover:opacity-90 transition"
+              >
+                <KeyRound className="h-4 w-4" />
+                <span>Login with PW OTP</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onRetryContents}
+              className="rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-4 py-2 text-xs sm:text-sm font-bold text-[var(--text-primary)] hover:border-[var(--primary-color)] transition"
+            >
+              Retry
+            </button>
+          </div>
         </div>
       );
     }
@@ -537,13 +573,25 @@ export const BatchCourseFolderExplorer: React.FC<BatchCourseFolderExplorerProps>
         <div className="flex flex-col items-center gap-3 rounded-2xl border border-red-500/30 bg-red-500/10 p-6 text-center">
           <AlertCircle className="h-7 w-7 text-red-400" />
           <p className="text-sm text-red-300 max-w-md">{contentsError}</p>
-          <button
-            type="button"
-            onClick={onRetryContents}
-            className="rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-4 py-2 text-xs sm:text-sm font-bold text-[var(--text-primary)] hover:border-[var(--primary-color)] transition"
-          >
-            Retry
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            {contentsNeedsPwLogin && onOpenPwLogin && (
+              <button
+                type="button"
+                onClick={onOpenPwLogin}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--primary-color)] px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-sm hover:opacity-90 transition"
+              >
+                <KeyRound className="h-4 w-4" />
+                <span>Login with PW OTP</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onRetryContents}
+              className="rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-4 py-2 text-xs sm:text-sm font-bold text-[var(--text-primary)] hover:border-[var(--primary-color)] transition"
+            >
+              Retry
+            </button>
+          </div>
         </div>
       );
     }
@@ -889,14 +937,101 @@ export const BatchCourseFolderExplorer: React.FC<BatchCourseFolderExplorerProps>
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={onResetToChapters}
-                      className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-3 py-2 text-xs font-bold text-[var(--text-primary)] hover:border-[var(--primary-color)] transition whitespace-nowrap shrink-0"
-                    >
-                      <Folder className="h-3.5 w-3.5 text-[var(--primary-color)]" />
-                      <span>All Chapters</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {(videos.length > 0 || notes.length > 0) && (
+                        <div className="flex items-center gap-1 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-1">
+                          <select
+                            aria-label="Chapter download quality"
+                            value={chapterBulkQuality}
+                            onChange={(e) =>
+                              setChapterBulkQuality(
+                                e.target.value as '360p' | '480p' | '720p' | '1080p' | 'm4a'
+                              )
+                            }
+                            className="rounded-lg bg-transparent px-2 py-1 text-xs font-bold text-[var(--text-primary)] focus:outline-none"
+                          >
+                            <option value="360p">360p</option>
+                            <option value="480p">480p</option>
+                            <option value="720p">720p</option>
+                            <option value="1080p">1080p</option>
+                            <option value="m4a">Audio</option>
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const subjId = getSubjectSlugOrId(selectedSubject);
+                              const targets: LectureDownloadTarget[] = [];
+                              for (const vid of videos) {
+                                const vidId = vid._id || vid.videoDetails?.id || vid.url || '';
+                                if (!vidId || (vid.urlType || '').toLowerCase() === 'youtube') continue;
+                                targets.push({
+                                  batchId: batch.batch_id,
+                                  batchName: batch.name,
+                                  subjectId: subjId,
+                                  subjectName: selectedSubject.subject,
+                                  topicId: selectedTopic._id,
+                                  videoId: vidId,
+                                  findKey: vid.videoDetails?.findKey || vid.url,
+                                  videoDetailsId: vid.videoDetails?.id,
+                                  parentScheduleId: vid.parentScheduleId || vid._id,
+                                  title: vid.topic || vid.videoDetails?.name || 'Lecture',
+                                  videoImg: vid.videoDetails?.image || batch.photo,
+                                  videoType: vid.videoType || 'new',
+                                  playType: 'Lecture',
+                                  rawVideoUrl: vid.videoDetails?.videoUrl || vid.url,
+                                  urlType: vid.urlType,
+                                  branch: 'pw',
+                                });
+                              }
+                              for (const n of notes) {
+                                for (const hw of n.homeworkIds || []) {
+                                  const noteTitle = hw.topic || n.topic || 'Class Notes';
+                                  for (const att of hw.attachmentIds || []) {
+                                    const pdfUrl = resolveAttachmentUrl(att);
+                                    if (!pdfUrl) continue;
+                                    targets.push({
+                                      batchId: batch.batch_id,
+                                      batchName: batch.name,
+                                      subjectId: subjId,
+                                      subjectName: selectedSubject.subject,
+                                      topicId: selectedTopic._id,
+                                      videoId: `pdf_${hw._id || att._id || att.key || noteTitle}`,
+                                      title: att.name ? `${noteTitle} - ${att.name}` : noteTitle,
+                                      rawVideoUrl: pdfUrl,
+                                      isPdf: true,
+                                      branch: 'pw',
+                                    });
+                                  }
+                                }
+                              }
+                              if (targets.length > 0) {
+                                void enqueueBulkDownloads(targets, chapterBulkQuality).then((res) => {
+                                  setChapterBulkFeedback(`${res.queuedCount} queued in Download Junction`);
+                                  window.setTimeout(() => setChapterBulkFeedback(null), 3500);
+                                });
+                              }
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary-color)] px-3 py-1.5 text-xs font-extrabold text-white shadow-sm hover:opacity-95 transition whitespace-nowrap"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            <span>
+                              {chapterBulkFeedback
+                                ? chapterBulkFeedback
+                                : `Download Chapter (${videos.length + notes.length})`}
+                            </span>
+                          </button>
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={onResetToChapters}
+                        className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-3 py-2 text-xs font-bold text-[var(--text-primary)] hover:border-[var(--primary-color)] transition whitespace-nowrap shrink-0"
+                      >
+                        <Folder className="h-3.5 w-3.5 text-[var(--primary-color)]" />
+                        <span>All Chapters</span>
+                      </button>
+                    </div>
                   </div>
 
                   {chapterTotalVids > 0 && (
@@ -921,6 +1056,11 @@ export const BatchCourseFolderExplorer: React.FC<BatchCourseFolderExplorerProps>
                       id: 'DppVideos' as const,
                       label: 'DPP Videos',
                       count: selectedTopic.dppVideos,
+                    },
+                    {
+                      id: 'DppQuiz' as const,
+                      label: 'DPP Quiz',
+                      count: selectedTopic.exercises,
                     },
                   ].map((tab) => (
                     <button
@@ -953,6 +1093,19 @@ export const BatchCourseFolderExplorer: React.FC<BatchCourseFolderExplorerProps>
                   renderPdfList(notes, 'No class notes PDFs available for this chapter.')}
                 {contentTab === 'DppNotes' &&
                   renderPdfList(dppNotes, 'No DPP PDFs available for this chapter.')}
+                {contentTab === 'DppQuiz' && (
+                  <ChapterDppQuizPanel
+                    batchName={batch.name}
+                    examName={batch.exam || batch.name}
+                    subjectName={selectedSubject.subject}
+                    topicName={selectedTopic.name}
+                    quizzes={dppQuizzes}
+                    loading={loadingContents}
+                    error={contentsError}
+                    onRetry={onRetryContents}
+                    onActivityUpdate={onActivityUpdate}
+                  />
+                )}
               </>
             ) : (
               /* LEVEL 2: SUBJECT > CHAPTERS FOLDER LIST */
@@ -1029,13 +1182,25 @@ export const BatchCourseFolderExplorer: React.FC<BatchCourseFolderExplorerProps>
                   <div className="flex flex-col items-center gap-3 rounded-2xl border border-red-500/30 bg-red-500/10 p-6 text-center">
                     <AlertCircle className="h-7 w-7 text-red-400" />
                     <p className="text-sm text-red-300 max-w-md">{topicsError}</p>
-                    <button
-                      type="button"
-                      onClick={() => void onSelectSubject(selectedSubject)}
-                      className="rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-4 py-2 text-xs sm:text-sm font-bold text-[var(--text-primary)] hover:border-[var(--primary-color)] transition"
-                    >
-                      Retry
-                    </button>
+                    <div className="flex flex-wrap items-center justify-center gap-2.5">
+                      {topicsNeedsPwLogin && onOpenPwLogin && (
+                        <button
+                          type="button"
+                          onClick={onOpenPwLogin}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--primary-color)] px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-sm hover:opacity-90 transition"
+                        >
+                          <KeyRound className="h-4 w-4" />
+                          <span>Login with PW OTP</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void onSelectSubject(selectedSubject)}
+                        className="rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-4 py-2 text-xs sm:text-sm font-bold text-[var(--text-primary)] hover:border-[var(--primary-color)] transition"
+                      >
+                        Retry
+                      </button>
+                    </div>
                   </div>
                 ) : topics.length === 0 ? (
                   <div className="rounded-2xl border border-dashed border-[var(--card-border)] p-10 text-center text-sm text-[var(--text-secondary)]">
@@ -1164,7 +1329,11 @@ export const BatchCourseFolderExplorer: React.FC<BatchCourseFolderExplorerProps>
             Notices &amp; Announcements
           </h4>
           <p className="text-xs text-[var(--text-secondary)] mt-0.5 tabular-nums">
-            {announcements.length} {announcements.length === 1 ? 'Update' : 'Updates'}
+            {announcements.length > 0
+              ? `${announcements.length} ${announcements.length === 1 ? 'Update' : 'Updates'}`
+              : announcementsNeedsLogin
+                ? 'Tap to view Batch FAQs & sync Notices'
+                : '0 Updates'}
           </p>
         </div>
         <ChevronRight className="h-5 w-5 shrink-0 text-[var(--text-secondary)] group-hover:translate-x-0.5 transition" />
@@ -1195,8 +1364,22 @@ export const BatchCourseFolderExplorer: React.FC<BatchCourseFolderExplorerProps>
             <span>Loading today&apos;s teachers &amp; class timings...</span>
           </div>
         ) : todayClasses.length === 0 ? (
-          <div className="text-xs text-[var(--text-secondary)]">
-            No live or upcoming class scheduled for today — tap any subject folder below to browse chapters, lectures &amp; notes.
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[var(--text-secondary)]">
+            <span>
+              {todayNeedsPwLogin
+                ? 'Connect your Physics Wallah OTP session to sync today’s live classes & announcements — or tap any subject folder below.'
+                : 'No live or upcoming class scheduled for today — tap any subject folder below to browse chapters, lectures & notes.'}
+            </span>
+            {todayNeedsPwLogin && onOpenPwLogin && (
+              <button
+                type="button"
+                onClick={onOpenPwLogin}
+                className="inline-flex shrink-0 items-center gap-1.5 self-start sm:self-auto rounded-xl bg-[var(--primary-color)] px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:opacity-90 transition whitespace-nowrap"
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                <span>Connect PW OTP</span>
+              </button>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">

@@ -1,13 +1,13 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
   Download,
   FileText,
-  Flame,
   GraduationCap,
   Loader2,
   Play,
@@ -73,15 +73,6 @@ const ASK_PI_SAMPLES = [
   { subject: 'Biology' as const, text: 'Mitosis vs Meiosis high-yield NCERT differences' },
 ];
 
-const PASTEL_BG = [
-  'from-indigo-500/20 to-violet-500/10 border-indigo-500/25',
-  'from-sky-500/20 to-cyan-500/10 border-sky-500/25',
-  'from-emerald-500/20 to-teal-500/10 border-emerald-500/25',
-  'from-amber-500/20 to-orange-500/10 border-amber-500/25',
-  'from-rose-500/20 to-pink-500/10 border-rose-500/25',
-  'from-purple-500/20 to-fuchsia-500/10 border-purple-500/25',
-];
-
 function getInitials(name: string): string {
   return (name || 'SC')
     .trim()
@@ -117,6 +108,11 @@ export const PiView: React.FC<PiViewProps> = ({
   const [homeError, setHomeError] = useState<string | null>(null);
   const [heroIdx, setHeroIdx] = useState<number>(0);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
+
+  // Horizontal Rail Refs
+  const continueRailRef = useRef<HTMLDivElement | null>(null);
+  const shotsRailRef = useRef<HTMLDivElement | null>(null);
+  const top10RailRef = useRef<HTMLDivElement | null>(null);
 
   // Followed Teachers
   const [followedTeacherIds, setFollowedTeacherIds] = useState<string[]>(() => {
@@ -178,13 +174,20 @@ export const PiView: React.FC<PiViewProps> = ({
   const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
   const [quizSubmitted, setQuizSubmitted] = useState(false);
 
+  const scrollRail = (ref: React.RefObject<HTMLDivElement | null>, dir: 'left' | 'right') => {
+    const el = ref.current;
+    if (!el) return;
+    const offset = Math.max(280, Math.round(el.clientWidth * 0.72));
+    el.scrollBy({ left: dir === 'left' ? -offset : offset, behavior: 'smooth' });
+  };
+
   // Debounce concept search
   useEffect(() => {
     const t = window.setTimeout(() => setDebouncedQuery(conceptQuery), 320);
     return () => window.clearTimeout(t);
   }, [conceptQuery]);
 
-  // Load Categories initially
+  // Load Categories initially (no auto arrival popup)
   useEffect(() => {
     let cancelled = false;
     fetchPiOttCategories()
@@ -194,14 +197,6 @@ export const PiView: React.FC<PiViewProps> = ({
         if (!selectedGoalId || !cats.some((c) => c.id === selectedGoalId)) {
           const defaultCat = cats.find((c) => /iit jee/i.test(c.name)) || cats[0];
           setSelectedGoalId(defaultCat.id);
-          // Show subtle first-time goal chooser if user hasn't picked one yet
-          try {
-            if (!localStorage.getItem(GOAL_STORAGE_KEY)) {
-              setShowGoalPicker(true);
-            }
-          } catch {
-            // ignore
-          }
         }
       })
       .catch(() => {});
@@ -222,7 +217,6 @@ export const PiView: React.FC<PiViewProps> = ({
         if (cancelled) return;
         setHomeData(data);
         setHeroIdx(0);
-        // Idle prefetch top series, first teacher profile, and sibling goals so taps feel instant
         warmTimer = window.setTimeout(() => {
           if (cancelled) return;
           if (data.top10Series?.[0]) {
@@ -255,13 +249,13 @@ export const PiView: React.FC<PiViewProps> = ({
     };
   }, [selectedGoalId, activeSubId, debouncedQuery]);
 
-  // Auto-rotate Hero Banner every 6s
+  // Auto-rotate Hero Banner every 7s
   useEffect(() => {
     const slidesLen = homeData?.heroSlides?.length || 0;
     if (slidesLen <= 1) return;
     const timer = window.setInterval(() => {
       setHeroIdx((prev) => (prev + 1) % slidesLen);
-    }, 6000);
+    }, 7000);
     return () => window.clearInterval(timer);
   }, [homeData?.heroSlides?.length]);
 
@@ -298,7 +292,7 @@ export const PiView: React.FC<PiViewProps> = ({
       const res = await fetchPiOttTeacherProfile(teacher.id, teacher.programId);
       setTeacherProfile(res);
     } catch {
-      // leave minimal fallback in overlay
+      // leave fallback in overlay
     } finally {
       setLoadingTeacher(false);
     }
@@ -461,80 +455,82 @@ export const PiView: React.FC<PiViewProps> = ({
 
   const heroSlides = homeData?.heroSlides || [];
   const currentHero = heroSlides[heroIdx] || heroSlides[0] || null;
+  const subcategories = homeData?.subcategories || activeCategory.subcategories || [];
 
   return (
-    <div className="space-y-5">
-      {/* Sticky PW Pi OTT Header Bar (StudyParcham style) */}
-      <div className="rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-3 sm:p-4 shadow-sm">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          {/* Brand Logo (pı with gold accent) + Goal Switcher */}
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
+    <div className="rounded-3xl border border-white/10 bg-[#090B10] text-slate-100 p-4 sm:p-6 lg:p-7 space-y-8 shadow-2xl">
+      {/* StudyParcham Pi Pro OTT Header Bar */}
+      <div className="space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-white/10 pb-4">
+          {/* Zone 1: Signature pı OTT Wordmark + Stream Selector */}
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center gap-4 min-w-0">
+              <div className="flex items-baseline gap-1.5 shrink-0">
+                <span className="font-['Sora'] text-2xl sm:text-3xl font-black tracking-tight text-white leading-none">
+                  p<span className="text-[#F5B400]">ı</span>
+                </span>
+                <span className="font-['Sora'] text-xs font-bold tracking-wide text-[#F5B400] whitespace-nowrap">
+                  Pro OTT
+                </span>
+              </div>
+
+              <span className="h-5 w-px bg-white/15 shrink-0" />
+
               <button
                 type="button"
                 onClick={() => setShowGoalPicker(true)}
-                className="group flex items-center gap-2 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-3 py-1.5 hover:border-amber-400/60 transition"
-                title="Switch Study Goal"
+                className="group flex items-center gap-2 rounded-lg border border-white/15 bg-[#121622] px-3 py-2 text-xs sm:text-sm font-semibold text-white hover:border-[#F5B400]/60 transition whitespace-nowrap shrink-0"
+                title="Switch Study Stream"
               >
-                <span className="font-['Sora'] text-xl sm:text-2xl font-black tracking-tight text-[var(--text-primary)] leading-none">
-                  p<span className="text-amber-400">ı</span>
-                </span>
-                <span className="h-4 w-px bg-[var(--card-border)]" />
-                <span className="flex items-center gap-1.5 text-xs sm:text-sm font-bold text-[var(--text-primary)]">
-                  {activeCategory.icon && !failedImages[`cat-hdr-${activeCategory.id}`] ? (
-                    <img
-                      src={activeCategory.icon}
-                      alt={activeCategory.name}
-                      referrerPolicy="no-referrer"
-                      onError={() => markImgFailed(`cat-hdr-${activeCategory.id}`)}
-                      className="h-4 w-4 rounded-sm object-contain"
-                    />
-                  ) : (
-                    <GraduationCap className="h-4 w-4 text-amber-400" />
-                  )}
-                  <span>{activeCategory.name}</span>
-                  <ChevronRight className="h-3.5 w-3.5 text-[var(--text-secondary)] group-hover:translate-x-0.5 transition" />
-                </span>
+                {activeCategory.icon && !failedImages[`cat-hdr-${activeCategory.id}`] ? (
+                  <img
+                    src={activeCategory.icon}
+                    alt={activeCategory.name}
+                    referrerPolicy="no-referrer"
+                    onError={() => markImgFailed(`cat-hdr-${activeCategory.id}`)}
+                    className="h-4 w-4 rounded-sm object-contain shrink-0"
+                  />
+                ) : (
+                  <GraduationCap className="h-4 w-4 text-[#F5B400] shrink-0" />
+                )}
+                <span className="max-w-[150px] truncate">{activeCategory.name}</span>
+                <ChevronDown className="h-3.5 w-3.5 text-slate-400 group-hover:text-[#F5B400] transition shrink-0" />
               </button>
-
-              <span className="hidden sm:inline-block text-xs font-semibold text-[var(--text-secondary)]">
-                Pi Pro OTT · Free Concept Series &amp; Lectures
-              </span>
             </div>
 
             {/* Mobile Ask Pi + XP */}
-            <div className="flex items-center gap-2 md:hidden">
+            <div className="flex items-center gap-2 lg:hidden shrink-0">
               <button
                 type="button"
                 onClick={() => setShowAskPi(true)}
-                className="flex items-center gap-1 rounded-xl bg-[var(--primary-color)] px-2.5 py-1.5 text-xs font-extrabold text-white shadow-sm"
+                className="flex items-center gap-1.5 rounded-lg bg-[#F5B400] px-3 py-2 text-xs font-extrabold text-[#090B10] hover:bg-[#ffc629] transition whitespace-nowrap shrink-0"
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 <span>Ask Pi</span>
               </button>
-              <div className="flex items-center gap-1 rounded-xl border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 font-mono text-xs font-extrabold text-amber-400">
-                <Trophy className="h-3.5 w-3.5" />
+              <div className="flex items-center gap-1 font-mono tabular-nums text-xs font-bold text-[#F5B400] px-2">
+                <Trophy className="h-3.5 w-3.5 shrink-0" />
                 <span>{xp}</span>
               </div>
             </div>
           </div>
 
-          {/* Concept Search + Doubt Solver + XP Hex */}
-          <div className="flex flex-1 md:max-w-2xl items-center gap-2">
-            <div className="relative flex-1">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--text-secondary)]" />
+          {/* Zone 2 & 3: Inline Concept Search + Primary AI Solver + XP */}
+          <div className="flex flex-1 lg:max-w-2xl items-center gap-3">
+            <div className="relative flex-1 min-w-0">
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
               <input
                 type="text"
                 value={conceptQuery}
                 onChange={(e) => setConceptQuery(e.target.value)}
-                placeholder="Search for a Concept, Series, or Star Teacher..."
-                className="w-full rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] py-2 pl-9 pr-12 text-xs sm:text-sm text-[var(--text-primary)] placeholder-[var(--text-secondary)] focus:border-[var(--primary-color)] focus:outline-none"
+                placeholder="Search Concept Series, One-Shots, or Mentors..."
+                className="w-full rounded-lg border border-white/12 bg-[#121622] py-2.5 pl-10 pr-14 text-xs sm:text-sm text-white placeholder-slate-400 focus:border-[#F5B400] focus:outline-none transition"
               />
               {conceptQuery && (
                 <button
                   type="button"
                   onClick={() => setConceptQuery('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400 hover:text-white transition"
                 >
                   Clear
                 </button>
@@ -544,67 +540,73 @@ export const PiView: React.FC<PiViewProps> = ({
             <button
               type="button"
               onClick={() => setShowAskPi(true)}
-              className="hidden md:flex shrink-0 items-center gap-1.5 rounded-xl bg-[var(--primary-color)] px-3.5 py-2 text-xs font-extrabold text-white shadow-sm hover:opacity-95 transition"
+              className="hidden lg:flex shrink-0 items-center gap-1.5 rounded-lg bg-[#F5B400] px-4 py-2.5 text-xs font-extrabold text-[#090B10] hover:bg-[#ffc629] transition whitespace-nowrap"
               title="Ask Pi Concept Solver"
             >
               <Sparkles className="h-3.5 w-3.5" />
               <span>Ask Pi AI</span>
             </button>
 
-            <div className="hidden md:flex shrink-0 items-center gap-1.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 font-mono tabular-nums text-xs font-extrabold text-amber-400">
-              <Trophy className="h-3.5 w-3.5" />
+            <div className="hidden lg:flex shrink-0 items-center gap-1.5 font-mono tabular-nums text-xs font-bold text-slate-200 px-2 whitespace-nowrap">
+              <Trophy className="h-3.5 w-3.5 text-[#F5B400]" />
               <span>{xp} XP</span>
             </div>
           </div>
         </div>
 
-        {/* Subcategory Filter Pills */}
-        {(homeData?.subcategories || activeCategory.subcategories || []).length > 0 && (
-          <div className="mt-3 flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
-            {(homeData?.subcategories || activeCategory.subcategories).map((sub) => {
-              const isActive = activeSubId === sub.id;
-              return (
-                <button
-                  key={sub.id}
-                  type="button"
-                  onClick={() => setActiveSubId(sub.id)}
-                  className={`shrink-0 rounded-xl px-3.5 py-1.5 text-xs font-bold transition ${
-                    isActive
-                      ? 'bg-[var(--primary-color)] text-white shadow-sm'
-                      : 'border border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  {sub.name}
-                </button>
-              );
-            })}
+        {/* Subcategory Segmented Control */}
+        {subcategories.length > 0 && (
+          <div className="flex items-center justify-between gap-4 flex-wrap">
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+              {subcategories.map((sub) => {
+                const isActive = activeSubId === sub.id;
+                return (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    onClick={() => setActiveSubId(sub.id)}
+                    className={`shrink-0 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+                      isActive
+                        ? 'bg-[#F5B400] text-[#090B10] font-bold shadow-sm'
+                        : 'bg-[#121622] text-slate-300 border border-white/10 hover:text-white hover:border-white/25'
+                    }`}
+                  >
+                    {sub.name}
+                  </button>
+                );
+              })}
+            </div>
+
+            <span className="hidden sm:inline text-xs text-slate-400 whitespace-nowrap">
+              {activeCategory.tagline}
+            </span>
           </div>
         )}
       </div>
 
       {/* Loading / Error State */}
       {loadingHome ? (
-        <div className="flex flex-col items-center justify-center rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] py-16 gap-3 text-xs sm:text-sm text-[var(--text-secondary)]">
-          <Loader2 className="h-8 w-8 animate-spin text-[var(--primary-color)]" />
-          <span>Loading {activeCategory.name} OTT Concept Series &amp; Star Educators...</span>
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-white/10 bg-[#11141D] py-20 gap-3 text-xs sm:text-sm text-slate-300">
+          <Loader2 className="h-8 w-8 animate-spin text-[#F5B400]" />
+          <span>Loading {activeCategory.name} Pi Pro OTT channels &amp; concept shows...</span>
         </div>
       ) : homeError ? (
-        <div className="rounded-2xl border border-red-500/30 bg-red-500/10 p-6 text-center space-y-2">
-          <p className="text-xs sm:text-sm text-red-700 dark:text-red-300">{homeError}</p>
+        <div className="rounded-2xl border border-red-500/30 bg-red-950/30 p-8 text-center space-y-3">
+          <p className="text-xs sm:text-sm text-red-200">{homeError}</p>
           <button
             type="button"
             onClick={() => handleChooseGoal(selectedGoalId || categories[0]?.id || '')}
-            className="rounded-xl bg-[var(--primary-color)] px-4 py-2 text-xs font-bold text-white"
+            className="rounded-lg bg-[#F5B400] px-5 py-2 text-xs font-extrabold text-[#090B10] hover:bg-[#ffc629] transition whitespace-nowrap"
           >
-            Retry Loading OTT
+            Retry OTT Stream
           </button>
         </div>
       ) : (
-        <div className="space-y-6">
-          {/* 1. Featured Hero Spotlight Carousel */}
+        <div className="space-y-10">
+          {/* 1. Cinema Billboard Hero Spotlight */}
           {currentHero && (
-            <div className="relative overflow-hidden rounded-3xl border border-[var(--card-border)] bg-slate-950 shadow-lg">
-              <div className="relative min-h-[220px] sm:min-h-[270px] lg:min-h-[300px] flex items-end">
+            <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-[#11141D] shadow-xl">
+              <div className="relative min-h-[260px] sm:min-h-[320px] lg:min-h-[360px] flex items-end">
                 {currentHero.backdrop && !failedImages[`hero-${currentHero.id}`] ? (
                   <img
                     src={currentHero.backdrop}
@@ -614,28 +616,30 @@ export const PiView: React.FC<PiViewProps> = ({
                     className="absolute inset-0 h-full w-full object-cover object-center opacity-55"
                   />
                 ) : (
-                  <div className="absolute inset-0 bg-gradient-to-br from-indigo-900/70 via-slate-900 to-purple-950/70" />
+                  <div className="absolute inset-0 bg-gradient-to-br from-[#1b1f33] via-[#0e111b] to-[#1a1408]" />
                 )}
-                <div className="absolute inset-0 bg-gradient-to-r from-black/95 via-black/75 to-black/30" />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-transparent to-black/30" />
+                <div className="absolute inset-0 bg-gradient-to-r from-[#090B10] via-[#090B10]/82 to-[#090B10]/20" />
+                <div className="absolute inset-0 bg-gradient-to-t from-[#090B10] via-transparent to-[#090B10]/40" />
 
-                <div className="relative z-10 flex w-full flex-col sm:flex-row sm:items-end justify-between gap-4 p-5 sm:p-7">
-                  <div className="max-w-2xl space-y-2">
-                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
-                      <span className="rounded-md bg-amber-400 px-2 py-0.5 font-['Sora'] text-slate-950">
-                        pı OTT Spotlight
-                      </span>
-                      <span className="text-indigo-300">{currentHero.subjectName}</span>
-                      <span aria-hidden="true" className="text-slate-400">·</span>
-                      <span className="text-slate-300">{currentHero.tag}</span>
+                <div className="relative z-10 flex w-full flex-col sm:flex-row sm:items-end justify-between gap-6 p-6 sm:p-8 lg:p-10">
+                  <div className="max-w-2xl space-y-3">
+                    <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-300">
+                      <span className="font-['Sora'] font-extrabold text-[#F5B400]">pı Original</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{currentHero.subjectName}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{currentHero.year || '2026'}</span>
                     </div>
-                    <h2 className="font-['Sora'] text-xl sm:text-2xl lg:text-3xl font-extrabold text-white leading-tight line-clamp-2">
+
+                    <h2 className="font-['Sora'] text-2xl sm:text-3xl lg:text-4xl font-extrabold text-white leading-tight [text-wrap:balance] line-clamp-2">
                       {currentHero.title}
                     </h2>
-                    <p className="text-xs sm:text-sm text-slate-300 line-clamp-2">
+
+                    <p className="text-xs sm:text-sm text-slate-300 line-clamp-2 max-w-xl">
                       {currentHero.teacherName} · {currentHero.subtitle}
                     </p>
-                    <div className="pt-1 flex flex-wrap items-center gap-2.5">
+
+                    <div className="pt-2 flex flex-wrap items-center gap-3">
                       <button
                         type="button"
                         onMouseEnter={() => {
@@ -655,52 +659,51 @@ export const PiView: React.FC<PiViewProps> = ({
                           }).catch(() => {});
                         }}
                         onClick={() => handleOpenSeries(currentHero)}
-                        className="sc-play-btn px-5 py-2.5 text-xs sm:text-sm"
+                        className="flex items-center gap-2 rounded-lg bg-[#F5B400] px-5 py-2.5 text-xs sm:text-sm font-extrabold text-[#090B10] hover:bg-[#ffc629] transition whitespace-nowrap shrink-0 shadow-md"
                       >
-                        <span className="sc-play-btn-badge h-6 w-6">
-                          <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
-                        </span>
+                        <Play className="h-4 w-4 fill-current" />
                         <span>Watch Concept Series</span>
                       </button>
+
                       <button
                         type="button"
                         onClick={() => setShowGoalPicker(true)}
-                        className="rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 text-xs font-bold text-white backdrop-blur hover:bg-white/15 transition"
+                        className="rounded-lg border border-white/20 bg-white/10 px-4 py-2.5 text-xs font-semibold text-white hover:bg-white/15 transition whitespace-nowrap shrink-0"
                       >
-                        Change Exam Goal
+                        Switch Stream
                       </button>
                     </div>
                   </div>
 
-                  {/* Carousel Nav Controls */}
+                  {/* Minimal Cinema Slide Controls */}
                   {heroSlides.length > 1 && (
-                    <div className="flex items-center gap-2 self-end">
+                    <div className="flex items-center gap-2 self-end shrink-0">
                       <button
                         type="button"
                         onClick={() => setHeroIdx((prev) => (prev - 1 + heroSlides.length) % heroSlides.length)}
-                        className="flex h-8 w-8 items-center justify-center rounded-full border border-white/20 bg-black/50 text-white hover:bg-black/80"
-                        aria-label="Previous featured series"
+                        className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/15 bg-black/55 text-white hover:border-[#F5B400]/60 transition"
+                        aria-label="Previous spotlight slide"
                       >
                         <ChevronLeft className="h-4 w-4" />
                       </button>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 px-1">
                         {heroSlides.map((s, idx) => (
                           <button
                             key={`${s.id}-${idx}`}
                             type="button"
                             onClick={() => setHeroIdx(idx)}
-                            className={`h-1.5 rounded-full transition-all ${
-                              idx === heroIdx ? 'w-5 bg-amber-400' : 'w-1.5 bg-white/40'
+                            className={`h-1.5 rounded-sm transition-all ${
+                              idx === heroIdx ? 'w-6 bg-[#F5B400]' : 'w-2 bg-white/30 hover:bg-white/50'
                             }`}
-                            aria-label={`Slide ${idx + 1}`}
+                            aria-label={`Spotlight ${idx + 1}`}
                           />
                         ))}
                       </div>
                       <button
                         type="button"
                         onClick={() => setHeroIdx((prev) => (prev + 1) % heroSlides.length)}
-                        className="flex h-8 w-8 items-center justify-center rounded-full border border-white/20 bg-black/50 text-white hover:bg-black/80"
-                        aria-label="Next featured series"
+                        className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/15 bg-black/55 text-white hover:border-[#F5B400]/60 transition"
+                        aria-label="Next spotlight slide"
                       >
                         <ChevronRight className="h-4 w-4" />
                       </button>
@@ -711,24 +714,49 @@ export const PiView: React.FC<PiViewProps> = ({
             </div>
           )}
 
-          {/* 1B. Continue Watching in Pi */}
+          {/* 2. Continue Watching Rail */}
           {recentEpisodes.length > 0 && !debouncedQuery && (
-            <section className="space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="font-['Sora'] text-base sm:text-lg font-extrabold text-[var(--text-primary)] flex items-center gap-2">
-                  <Clock className="h-4 w-4 text-[var(--primary-color)]" />
-                  <span>Continue Watching in pı</span>
-                </h3>
-                <button
-                  type="button"
-                  onClick={handleClearRecentPi}
-                  className="text-xs font-bold text-[var(--text-secondary)] hover:text-[var(--primary-color)] transition"
-                >
-                  Clear History
-                </button>
+            <section className="space-y-3.5">
+              <div className="flex items-center justify-between gap-4">
+                <div className="flex items-center gap-2.5">
+                  <Clock className="h-4 w-4 text-[#F5B400] shrink-0" />
+                  <h3 className="font-['Sora'] text-base sm:text-lg font-bold text-white">
+                    Continue Watching
+                  </h3>
+                </div>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={handleClearRecentPi}
+                    className="text-xs font-semibold text-slate-400 hover:text-white transition whitespace-nowrap"
+                  >
+                    Clear History
+                  </button>
+                  <div className="hidden sm:flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => scrollRail(continueRailRef, 'left')}
+                      className="flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-[#121622] text-slate-300 hover:text-white"
+                      aria-label="Scroll Continue Watching left"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => scrollRail(continueRailRef, 'right')}
+                      className="flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-[#121622] text-slate-300 hover:text-white"
+                      aria-label="Scroll Continue Watching right"
+                    >
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
               </div>
 
-              <div className="flex gap-3.5 overflow-x-auto pb-2 no-scrollbar">
+              <div
+                ref={continueRailRef}
+                className="flex gap-4 overflow-x-auto pb-2 no-scrollbar scroll-smooth"
+              >
                 {recentEpisodes.map((ep, idx) => (
                   <button
                     key={`rec-${ep.id}-${idx}`}
@@ -736,9 +764,9 @@ export const PiView: React.FC<PiViewProps> = ({
                     onMouseEnter={() => warmEpisode(ep)}
                     onTouchStart={() => warmEpisode(ep)}
                     onClick={() => handlePlayEpisode(ep, ep.seriesTitle)}
-                    className="group shrink-0 w-[216px] sm:w-[244px] overflow-hidden rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] text-left hover:border-[var(--primary-color)] transition shadow-sm"
+                    className="group shrink-0 w-[228px] sm:w-[258px] overflow-hidden rounded-xl border border-white/10 bg-[#11141D] text-left hover:border-[#F5B400]/60 transition"
                   >
-                    <div className="relative aspect-video w-full bg-slate-900 overflow-hidden">
+                    <div className="relative aspect-video w-full bg-[#090B10] overflow-hidden">
                       {ep.thumb && !failedImages[`rec-${ep.id}`] ? (
                         <img
                           src={ep.thumb}
@@ -750,25 +778,28 @@ export const PiView: React.FC<PiViewProps> = ({
                           className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
                         />
                       ) : (
-                        <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-indigo-950 via-slate-900 to-purple-950">
-                          <Video className="h-7 w-7 text-indigo-400" />
+                        <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#191f30] to-[#0b0d14]">
+                          <Video className="h-7 w-7 text-[#F5B400]/80" />
                         </div>
                       )}
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent" />
                       {ep.duration && (
-                        <span className="absolute bottom-2 left-2 rounded-md bg-black/75 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                        <span className="absolute bottom-2.5 left-2.5 font-mono tabular-nums text-[11px] font-semibold text-white/95">
                           {ep.duration}
                         </span>
                       )}
-                      <span className="sc-play-orb absolute bottom-2 right-2 h-8 w-8">
+                      <span className="absolute bottom-2 right-2 flex h-8 w-8 items-center justify-center rounded-full bg-[#F5B400] text-[#090B10] shadow-md group-hover:scale-110 transition-transform">
                         <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
                       </span>
+                      <div className="absolute bottom-0 inset-x-0 h-0.5 bg-white/15">
+                        <div className="h-full w-2/3 bg-[#F5B400]" />
+                      </div>
                     </div>
-                    <div className="p-2.5 space-y-0.5">
-                      <div className="text-[11px] font-bold text-[var(--primary-color)] truncate">
+                    <div className="p-3 space-y-1">
+                      <div className="text-[11px] font-semibold text-[#F5B400] truncate">
                         {ep.seriesTitle || ep.topicName || 'Concept Session'}
                       </div>
-                      <h4 className="font-['Sora'] text-xs font-extrabold text-[var(--text-primary)] line-clamp-1">
+                      <h4 className="font-['Sora'] text-xs sm:text-sm font-bold text-white line-clamp-1">
                         {ep.title}
                       </h4>
                     </div>
@@ -778,95 +809,172 @@ export const PiView: React.FC<PiViewProps> = ({
             </section>
           )}
 
-          {/* 1C. 1-Tap Quick Concept Shots */}
+          {/* 3. Quick Concept Shots (1-Tap Instant Play) */}
           {(homeData?.quickShots || []).length > 0 && (
-            <section className="space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="font-['Sora'] text-base sm:text-lg font-extrabold text-[var(--text-primary)] flex items-center gap-2">
-                  <Zap className="h-4 w-4 text-amber-400 fill-amber-400" />
-                  <span>Quick Concept Shots</span>
-                </h3>
-                <span className="text-xs font-semibold text-[var(--text-secondary)]">
-                  1-Tap Instant Play
-                </span>
+            <section className="space-y-3.5">
+              <div className="flex items-center justify-between gap-4">
+                <div className="flex items-center gap-2.5">
+                  <Zap className="h-4 w-4 text-[#F5B400] shrink-0" />
+                  <h3 className="font-['Sora'] text-base sm:text-lg font-bold text-white">
+                    Quick Concept Shots
+                  </h3>
+                </div>
+                <div className="flex items-center gap-3">
+                  <span className="text-xs text-slate-400">1-Tap Instant Play</span>
+                  <div className="hidden sm:flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => scrollRail(shotsRailRef, 'left')}
+                      className="flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-[#121622] text-slate-300 hover:text-white"
+                      aria-label="Scroll Quick Concept Shots left"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => scrollRail(shotsRailRef, 'right')}
+                      className="flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-[#121622] text-slate-300 hover:text-white"
+                      aria-label="Scroll Quick Concept Shots right"
+                    >
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
               </div>
 
-              <div className="flex gap-3.5 overflow-x-auto pb-2 no-scrollbar">
+              <div
+                ref={shotsRailRef}
+                className="flex gap-4 overflow-x-auto pb-2 no-scrollbar scroll-smooth"
+              >
                 {homeData!.quickShots!.map((ep, idx) => (
-                  <button
+                  <div
                     key={`qs-${ep.id}-${idx}`}
-                    type="button"
-                    onMouseEnter={() => warmEpisode(ep)}
-                    onTouchStart={() => warmEpisode(ep)}
-                    onClick={() => handlePlayEpisode(ep, ep.topicName || activeCategory.name)}
-                    className="group shrink-0 w-[224px] sm:w-[252px] overflow-hidden rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] text-left hover:border-amber-400/70 transition shadow-sm"
+                    className="group shrink-0 w-[236px] sm:w-[266px] overflow-hidden rounded-xl border border-white/10 bg-[#11141D] hover:border-[#F5B400]/60 transition"
                   >
-                    <div className="relative aspect-video w-full bg-slate-900 overflow-hidden">
-                      {ep.thumb && !failedImages[`qs-${ep.id}`] ? (
-                        <img
-                          src={ep.thumb}
-                          alt={ep.title}
-                          loading="lazy"
-                          decoding="async"
-                          referrerPolicy="no-referrer"
-                          onError={() => markImgFailed(`qs-${ep.id}`)}
-                          className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
-                        />
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-amber-950/60 via-slate-900 to-indigo-950">
-                          <Zap className="h-7 w-7 text-amber-400" />
-                        </div>
-                      )}
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
-                      {ep.duration && (
-                        <span className="absolute bottom-2 left-2 rounded-md bg-black/75 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
-                          {ep.duration}
+                    <button
+                      type="button"
+                      onMouseEnter={() => warmEpisode(ep)}
+                      onTouchStart={() => warmEpisode(ep)}
+                      onClick={() => handlePlayEpisode(ep, ep.topicName || activeCategory.name)}
+                      className="w-full text-left"
+                    >
+                      <div className="relative aspect-video w-full bg-[#090B10] overflow-hidden">
+                        {ep.thumb && !failedImages[`qs-${ep.id}`] ? (
+                          <img
+                            src={ep.thumb}
+                            alt={ep.title}
+                            loading="lazy"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                            onError={() => markImgFailed(`qs-${ep.id}`)}
+                            className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#1d180c] via-[#10131e] to-[#090B10]">
+                            <Zap className="h-7 w-7 text-[#F5B400]" />
+                          </div>
+                        )}
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent" />
+                        {ep.duration && (
+                          <span className="absolute bottom-2.5 left-2.5 font-mono tabular-nums text-[11px] font-semibold text-white/95">
+                            {ep.duration}
+                          </span>
+                        )}
+                        <span className="absolute bottom-2 right-2 flex h-8 w-8 items-center justify-center rounded-full bg-[#F5B400] text-[#090B10] shadow-md group-hover:scale-110 transition-transform">
+                          <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
                         </span>
-                      )}
-                      <span className="sc-play-orb absolute bottom-2 right-2 h-8 w-8">
-                        <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
-                      </span>
-                    </div>
-                    <div className="p-2.5 space-y-0.5">
-                      <div className="text-[11px] font-bold text-amber-400 truncate">
-                        {ep.topicName || activeCategory.name}
                       </div>
-                      <h4 className="font-['Sora'] text-xs font-extrabold text-[var(--text-primary)] line-clamp-1">
-                        {ep.title}
-                      </h4>
+                    </button>
+                    <div className="flex items-center justify-between gap-2 p-3">
+                      <button
+                        type="button"
+                        onClick={() => handlePlayEpisode(ep, ep.topicName || activeCategory.name)}
+                        className="min-w-0 flex-1 text-left space-y-0.5"
+                      >
+                        <div className="text-[11px] font-semibold text-[#F5B400] truncate">
+                          {ep.topicName || activeCategory.name}
+                        </div>
+                        <h4 className="font-['Sora'] text-xs sm:text-sm font-bold text-white line-clamp-1">
+                          {ep.title}
+                        </h4>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openLectureDownloadModal({
+                            batchId: ep.batchId || ep.programId || 'pi-ott',
+                            programId: ep.programId,
+                            subjectId: ep.subjectId,
+                            topicId: ep.topicId,
+                            videoId: ep.id,
+                            findKey: ep.findKey,
+                            videoDetailsId: ep.videoDetailsId,
+                            title: ep.title,
+                            videoImg: ep.thumb || '',
+                            videoType: ep.videoType || 'new',
+                            playType: 'Lecture',
+                            rawVideoUrl: ep.rawVideoUrl || '',
+                          })
+                        }
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/12 bg-[#161B29] text-slate-300 hover:border-[#F5B400]/50 hover:text-[#F5B400] transition"
+                        title="Save Lecture Offline"
+                        aria-label="Download Concept Shot"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                      </button>
                     </div>
-                  </button>
+                  </div>
                 ))}
               </div>
             </section>
           )}
 
-          {/* 2. Top 10 Trending Series (Netflix/OTT Rank Typography) */}
+          {/* 4. Top 10 Trending Series (OTT Rank Shelf) */}
           {(homeData?.top10Series || []).length > 0 && (
-            <section className="space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="font-['Sora'] text-base sm:text-lg font-extrabold text-[var(--text-primary)] flex items-center gap-2">
-                  <Flame className="h-4 w-4 text-amber-400" />
-                  <span>Top 10 Series in {activeCategory.name}</span>
+            <section className="space-y-3.5">
+              <div className="flex items-center justify-between gap-4">
+                <h3 className="font-['Sora'] text-base sm:text-lg font-bold text-white">
+                  Top 10 Series in {activeCategory.name}
                 </h3>
-                <span className="text-xs font-semibold text-[var(--text-secondary)]">
-                  Tap any series to stream
-                </span>
+                <div className="flex items-center gap-3">
+                  <span className="text-xs text-slate-400">Select a series to stream</span>
+                  <div className="hidden sm:flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => scrollRail(top10RailRef, 'left')}
+                      className="flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-[#121622] text-slate-300 hover:text-white"
+                      aria-label="Scroll Top 10 left"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => scrollRail(top10RailRef, 'right')}
+                      className="flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-[#121622] text-slate-300 hover:text-white"
+                      aria-label="Scroll Top 10 right"
+                    >
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
               </div>
 
-              <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
+              <div
+                ref={top10RailRef}
+                className="flex gap-5 overflow-x-auto pb-2 no-scrollbar scroll-smooth"
+              >
                 {homeData!.top10Series.map((series, idx) => (
                   <button
                     key={`${series.id}-${idx}`}
                     type="button"
                     onClick={() => handleOpenSeries(series)}
-                    className="group relative flex shrink-0 items-end gap-0 text-left w-[200px] sm:w-[224px]"
+                    className="group relative flex shrink-0 items-end text-left w-[212px] sm:w-[236px]"
                   >
-                    <span className="font-['Sora'] text-6xl sm:text-7xl font-black leading-none tracking-tighter text-[var(--text-primary)]/15 group-hover:text-[var(--primary-color)]/60 select-none -mr-2.5 z-0 transition">
+                    <span className="font-['Sora'] tabular-nums text-6xl sm:text-7xl font-black leading-none tracking-tighter text-white/15 group-hover:text-[#F5B400]/75 select-none -mr-2.5 z-0 transition-colors">
                       {idx + 1}
                     </span>
-                    <div className="relative z-10 flex-1 overflow-hidden rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] group-hover:border-[var(--primary-color)] transition shadow-sm">
-                      <div className="relative aspect-[4/3] w-full bg-slate-900 overflow-hidden">
+                    <div className="relative z-10 flex-1 overflow-hidden rounded-xl border border-white/12 bg-[#11141D] group-hover:border-[#F5B400]/65 transition">
+                      <div className="relative aspect-[4/3] w-full bg-[#090B10] overflow-hidden">
                         {series.poster && !failedImages[`top10-${series.id}`] ? (
                           <img
                             src={series.poster}
@@ -878,20 +986,20 @@ export const PiView: React.FC<PiViewProps> = ({
                             className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
                           />
                         ) : (
-                          <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-indigo-900 to-slate-900 p-3">
-                            <Video className="h-7 w-7 text-indigo-400" />
+                          <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#191f30] to-[#0b0d14] p-3">
+                            <Video className="h-7 w-7 text-[#F5B400]/80" />
                           </div>
                         )}
-                        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
-                        <span className="sc-play-orb absolute bottom-2 right-2 h-8 w-8">
-                          <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent" />
+                        <span className="absolute bottom-2 right-2 flex h-7 w-7 items-center justify-center rounded-full bg-[#F5B400] text-[#090B10] shadow-md group-hover:scale-110 transition-transform">
+                          <Play className="h-3 w-3 fill-current ml-0.5" />
                         </span>
                       </div>
-                      <div className="p-2.5">
-                        <div className="text-[10px] font-bold text-[var(--primary-color)] truncate">
+                      <div className="p-2.5 space-y-0.5">
+                        <div className="text-[11px] font-semibold text-[#F5B400] truncate">
                           {series.subjectName}
                         </div>
-                        <h4 className="font-['Sora'] text-xs font-extrabold text-[var(--text-primary)] line-clamp-1 mt-0.5">
+                        <h4 className="font-['Sora'] text-xs font-bold text-white line-clamp-1">
                           {series.title}
                         </h4>
                       </div>
@@ -902,7 +1010,7 @@ export const PiView: React.FC<PiViewProps> = ({
             </section>
           )}
 
-          {/* 3. Star Teachers Grid (Click -> Full Teacher Profile Overlay) */}
+          {/* 5. Star Educators Studio Grid */}
           {(homeData?.teachers || []).length > 0 && (() => {
             const followedCount = homeData!.teachers.filter((t) =>
               followedTeacherIds.includes(t.id)
@@ -913,52 +1021,51 @@ export const PiView: React.FC<PiViewProps> = ({
                 : homeData!.teachers;
 
             return (
-              <section className="space-y-3">
+              <section className="space-y-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="font-['Sora'] text-base sm:text-lg font-extrabold text-[var(--text-primary)]">
-                    Star Educators · Concept Mentors
+                  <h3 className="font-['Sora'] text-base sm:text-lg font-bold text-white">
+                    Star Educators · Master Mentors
                   </h3>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-3">
                     {followedCount > 0 && (
                       <button
                         type="button"
                         onClick={() => setFollowingOnly((prev) => !prev)}
-                        className={`flex items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-bold transition ${
+                        className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition whitespace-nowrap ${
                           followingOnly
-                            ? 'bg-emerald-600 text-white'
-                            : 'border border-[var(--card-border)] bg-[var(--card-bg)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                            ? 'bg-[#F5B400] text-[#090B10]'
+                            : 'border border-white/15 bg-[#121622] text-slate-300 hover:text-white'
                         }`}
                       >
                         <UserCheck className="h-3.5 w-3.5" />
                         <span>Following ({followedCount})</span>
                       </button>
                     )}
-                    <span className="text-xs font-semibold text-[var(--text-secondary)]">
-                      {visibleTeachers.length} Faculty
+                    <span className="text-xs font-mono tabular-nums text-slate-400">
+                      {visibleTeachers.length} Mentors
                     </span>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3">
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
                   {visibleTeachers.map((teacher, idx) => {
                     const isFollowed = followedTeacherIds.includes(teacher.id);
-                    const pastel = PASTEL_BG[idx % PASTEL_BG.length];
                     return (
                       <button
                         key={`${teacher.id}-${idx}`}
                         type="button"
                         onClick={() => handleOpenTeacher(teacher)}
-                        className={`group relative overflow-hidden rounded-2xl border bg-gradient-to-b ${pastel} p-2.5 text-center transition hover:scale-[1.02] hover:border-[var(--primary-color)]`}
+                        className="group relative overflow-hidden rounded-xl border border-white/10 bg-[#11141D] p-3 text-center hover:border-[#F5B400]/60 transition"
                       >
                         {isFollowed && (
                           <span
-                            className="absolute top-2 right-2 flex h-5 w-5 items-center justify-center rounded-full bg-emerald-500 text-white shadow"
-                            title="Following"
+                            className="absolute top-2.5 right-2.5 flex h-5 w-5 items-center justify-center rounded-full bg-[#F5B400] text-[#090B10] shadow"
+                            title="Following Mentor"
                           >
                             <UserCheck className="h-3 w-3" />
                           </span>
                         )}
-                        <div className="mx-auto aspect-square w-full max-w-[104px] overflow-hidden rounded-xl bg-gradient-to-b from-white/5 to-[var(--bg-secondary)] p-1">
+                        <div className="mx-auto aspect-square w-full max-w-[104px] overflow-hidden rounded-xl bg-gradient-to-b from-white/5 to-[#090B10] p-1">
                           {teacher.image && !failedImages[`tch-${teacher.id}`] ? (
                             <img
                               src={upgradeTeacherPhotoHd(teacher.image)}
@@ -970,15 +1077,15 @@ export const PiView: React.FC<PiViewProps> = ({
                               className="h-full w-full object-contain object-bottom group-hover:scale-105 transition-transform duration-300"
                             />
                           ) : (
-                            <div className="flex h-full w-full items-center justify-center font-['Sora'] text-lg font-extrabold text-[var(--primary-color)]">
+                            <div className="flex h-full w-full items-center justify-center font-['Sora'] text-lg font-extrabold text-[#F5B400]">
                               {getInitials(teacher.name)}
                             </div>
                           )}
                         </div>
-                        <h4 className="mt-2 font-['Sora'] text-xs font-extrabold text-[var(--text-primary)] truncate">
+                        <h4 className="mt-2.5 font-['Sora'] text-xs sm:text-sm font-bold text-white truncate">
                           {teacher.name}
                         </h4>
-                        <p className="text-[11px] font-semibold text-[var(--text-secondary)] truncate">
+                        <p className="text-[11px] font-medium text-slate-400 truncate mt-0.5">
                           {teacher.subject}
                         </p>
                       </button>
@@ -989,27 +1096,27 @@ export const PiView: React.FC<PiViewProps> = ({
             );
           })()}
 
-          {/* 4. Latest Concept Series (2:3 Poster Cards) */}
+          {/* 6. Pocket Concept Series Posters (3:4 Vertical OTT Cards) */}
           {(homeData?.latestSeries || []).length > 0 && (
-            <section className="space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="font-['Sora'] text-base sm:text-lg font-extrabold text-[var(--text-primary)]">
+            <section className="space-y-3.5">
+              <div className="flex items-center justify-between gap-4">
+                <h3 className="font-['Sora'] text-base sm:text-lg font-bold text-white">
                   Latest Concept Series
                 </h3>
-                <span className="text-xs font-semibold text-[var(--text-secondary)]">
-                  Full Episodes &amp; PDFs
+                <span className="text-xs text-slate-400">
+                  Full Episodes &amp; Class Notes
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
                 {homeData!.latestSeries.map((series, idx) => (
                   <button
                     key={`lat-${series.id}-${idx}`}
                     type="button"
                     onClick={() => handleOpenSeries(series)}
-                    className="group overflow-hidden rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] text-left hover:border-[var(--primary-color)] transition"
+                    className="group overflow-hidden rounded-xl border border-white/10 bg-[#11141D] text-left hover:border-[#F5B400]/60 transition"
                   >
-                    <div className="relative aspect-[3/4] w-full bg-slate-900 overflow-hidden">
+                    <div className="relative aspect-[3/4] w-full bg-[#090B10] overflow-hidden">
                       {series.poster && !failedImages[`lat-${series.id}`] ? (
                         <img
                           src={series.poster}
@@ -1021,22 +1128,22 @@ export const PiView: React.FC<PiViewProps> = ({
                           className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
                         />
                       ) : (
-                        <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-indigo-950 via-slate-900 to-purple-950 p-3 text-center">
-                          <BookOpen className="h-7 w-7 text-indigo-400 mb-1.5" />
-                          <span className="text-[11px] font-bold text-indigo-200 line-clamp-2">
+                        <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[#191f30] to-[#090B10] p-3 text-center">
+                          <BookOpen className="h-7 w-7 text-[#F5B400] mb-1.5" />
+                          <span className="text-[11px] font-semibold text-slate-200 line-clamp-2">
                             {series.subjectName}
                           </span>
                         </div>
                       )}
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent" />
-                      <span className="absolute top-2 left-2 rounded-md bg-black/75 px-2 py-0.5 text-[10px] font-bold text-amber-300 backdrop-blur">
-                        {series.tag}
-                      </span>
-                      <div className="absolute bottom-2 inset-x-2">
-                        <h4 className="font-['Sora'] text-xs font-extrabold text-white line-clamp-2 leading-snug">
+                      <div className="absolute inset-0 bg-gradient-to-t from-[#090B10] via-[#090B10]/35 to-transparent" />
+                      <div className="absolute bottom-3 inset-x-3 space-y-1">
+                        <div className="text-[10px] font-semibold text-[#F5B400] truncate">
+                          {series.subjectName} · {series.year}
+                        </div>
+                        <h4 className="font-['Sora'] text-xs sm:text-sm font-bold text-white line-clamp-2 leading-snug">
                           {series.title}
                         </h4>
-                        <p className="mt-0.5 text-[10px] text-slate-300 truncate">{series.teacherName}</p>
+                        <p className="text-[11px] text-slate-300 truncate">{series.teacherName}</p>
                       </div>
                     </div>
                   </button>
@@ -1045,22 +1152,25 @@ export const PiView: React.FC<PiViewProps> = ({
             </section>
           )}
 
-          {/* 5. Popular Playlists (16:9 Landscape Strip) */}
+          {/* 7. Most Watched Concept Playlists */}
           {(homeData?.conceptPlaylists || []).length > 0 && (
-            <section className="space-y-3">
-              <h3 className="font-['Sora'] text-base sm:text-lg font-extrabold text-[var(--text-primary)]">
-                Most Watched Concept Playlists
-              </h3>
+            <section className="space-y-3.5">
+              <div className="flex items-center justify-between gap-4">
+                <h3 className="font-['Sora'] text-base sm:text-lg font-bold text-white">
+                  Most Watched Concept Playlists
+                </h3>
+                <span className="text-xs text-slate-400">Chapterwise Video Vault</span>
+              </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 {homeData!.conceptPlaylists.slice(0, 8).map((pl, idx) => (
                   <button
                     key={`pl-${pl.id}-${idx}`}
                     type="button"
                     onClick={() => handleOpenSeries(pl)}
-                    className="group overflow-hidden rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] text-left hover:border-[var(--primary-color)] transition"
+                    className="group overflow-hidden rounded-xl border border-white/10 bg-[#11141D] text-left hover:border-[#F5B400]/60 transition"
                   >
-                    <div className="relative aspect-video w-full bg-slate-900 overflow-hidden">
+                    <div className="relative aspect-video w-full bg-[#090B10] overflow-hidden">
                       {pl.backdrop && !failedImages[`pl-${pl.id}`] ? (
                         <img
                           src={pl.backdrop}
@@ -1072,24 +1182,24 @@ export const PiView: React.FC<PiViewProps> = ({
                           className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
                         />
                       ) : (
-                        <div className="flex h-full w-full items-center justify-center bg-gradient-to-tr from-slate-900 to-indigo-950">
-                          <Video className="h-8 w-8 text-indigo-400" />
+                        <div className="flex h-full w-full items-center justify-center bg-gradient-to-tr from-[#0d1018] to-[#1a1f33]">
+                          <Video className="h-8 w-8 text-[#F5B400]/80" />
                         </div>
                       )}
-                      <div className="absolute inset-0 flex items-center justify-center bg-black/30 opacity-0 group-hover:opacity-100 transition">
-                        <div className="sc-play-orb h-11 w-11">
+                      <div className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity">
+                        <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#F5B400] text-[#090B10] shadow-lg">
                           <Play className="h-4 w-4 fill-current ml-0.5" />
                         </div>
                       </div>
                     </div>
-                    <div className="p-3 space-y-0.5">
-                      <div className="text-[11px] font-bold text-[var(--primary-color)] truncate">
+                    <div className="p-3.5 space-y-1">
+                      <div className="text-[11px] font-semibold text-[#F5B400] truncate">
                         {pl.subjectName} · {pl.year}
                       </div>
-                      <h4 className="font-['Sora'] text-xs sm:text-sm font-extrabold text-[var(--text-primary)] line-clamp-1">
+                      <h4 className="font-['Sora'] text-xs sm:text-sm font-bold text-white line-clamp-1">
                         {pl.title}
                       </h4>
-                      <p className="text-[11px] text-[var(--text-secondary)] truncate">{pl.teacherName}</p>
+                      <p className="text-xs text-slate-400 truncate">{pl.teacherName}</p>
                     </div>
                   </button>
                 ))}
@@ -1097,49 +1207,50 @@ export const PiView: React.FC<PiViewProps> = ({
             </section>
           )}
 
-          {/* 6. Quiz of the Day & Rapid Practice Arena */}
+          {/* 8. Quiz of the Day · NTA CBT Test Arena */}
           {(homeData?.quizCards || []).length > 0 && (
-            <section className="space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="font-['Sora'] text-base sm:text-lg font-extrabold text-[var(--text-primary)]">
+            <section className="space-y-3.5">
+              <div className="flex items-center justify-between gap-4">
+                <h3 className="font-['Sora'] text-base sm:text-lg font-bold text-white">
                   Quiz of the Day · Test Arena
                 </h3>
-                <span className="text-xs font-semibold text-emerald-400">
-                  +4 / -1 NTA CBT Mode
+                <span className="text-xs font-mono tabular-nums text-emerald-400">
+                  +4 / -1 NTA CBT Marking
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 {homeData!.quizCards.map((card, idx) => {
                   const isBusy = loadingQuizId === card.id;
                   return (
                     <div
                       key={`${card.id}-${idx}`}
-                      className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4"
+                      className="flex flex-col justify-between gap-4 rounded-xl border border-white/10 bg-[#11141D] p-4"
                     >
                       <div className="space-y-1.5">
-                        <div className="flex items-center justify-between text-[11px] font-bold">
-                          <span className="text-amber-400">{card.badge}</span>
-                          <span className="font-mono text-[var(--text-secondary)]">
+                        <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
+                          <span className="font-semibold text-[#F5B400]">{card.subject}</span>
+                          <span className="font-mono tabular-nums">
                             {card.questionsCount} Qs · {card.durationMinutes} min
                           </span>
                         </div>
-                        <h4 className="font-['Sora'] text-sm sm:text-base font-extrabold text-[var(--text-primary)]">
+                        <h4 className="font-['Sora'] text-sm sm:text-base font-bold text-white leading-snug">
                           {card.title}
                         </h4>
-                        <p className="text-xs text-[var(--text-secondary)]">Subject: {card.subject}</p>
                       </div>
 
                       <button
                         type="button"
                         disabled={Boolean(loadingQuizId)}
                         onClick={() => handleLaunchPiQuiz(card)}
-                        className="sc-play-btn justify-center px-4 py-2 text-xs"
+                        className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#F5B400] px-4 py-2 text-xs font-extrabold text-[#090B10] hover:bg-[#ffc629] disabled:opacity-50 transition whitespace-nowrap"
                       >
-                        <span className="sc-play-btn-badge h-5 w-5">
-                          {isBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3 fill-current ml-0.5" />}
-                        </span>
-                        <span>{isBusy ? 'Preparing CBT...' : 'Attempt Now'}</span>
+                        {isBusy ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Play className="h-3.5 w-3.5 fill-current" />
+                        )}
+                        <span>{isBusy ? 'Preparing CBT...' : 'Attempt Sprint'}</span>
                       </button>
                     </div>
                   );
@@ -1150,30 +1261,36 @@ export const PiView: React.FC<PiViewProps> = ({
         </div>
       )}
 
-      {/* MODAL 1: Choose Exam Goal Modal (StudyParcham 20+ PW Categories) */}
+      {/* MODAL 1: Choose Exam Stream Modal */}
       {showGoalPicker && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-5 backdrop-blur-sm">
-          <div className="flex max-h-[88dvh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-[var(--card-border)] bg-[var(--card-bg)] shadow-2xl">
-            <div className="flex items-center justify-between border-b border-[var(--card-border)] bg-[var(--bg-secondary)] px-5 py-4">
+        <div
+          onClick={() => setShowGoalPicker(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-5 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[88dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#0D1018] text-slate-100 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-white/10 bg-[#131723] px-5 py-4">
               <div>
-                <h2 className="font-['Sora'] text-lg sm:text-xl font-extrabold text-[var(--text-primary)]">
-                  Choose Your Target Goal in p<span className="text-amber-400">ı</span> OTT
+                <h2 className="font-['Sora'] text-lg sm:text-xl font-extrabold text-white">
+                  Select Study Stream in p<span className="text-[#F5B400]">ı</span> Pro
                 </h2>
-                <p className="text-xs text-[var(--text-secondary)]">
-                  Select an exam stream to stream free Concept Series, Top Educators, and Quizzes
+                <p className="text-xs text-slate-400">
+                  Switch exam category to load tailored Concept Series, Star Educators, and Test Sprints
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowGoalPicker(false)}
-                className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--card-border)] bg-[var(--bg-tertiary)] text-[var(--text-primary)]"
-                aria-label="Close goal chooser"
+                className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/15 bg-[#191F2E] text-white hover:border-[#F5B400]/60 transition"
+                aria-label="Close stream chooser"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="grid flex-1 grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 overflow-y-auto p-4 sm:p-5">
+            <div className="grid flex-1 grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 overflow-y-auto p-4 sm:p-5">
               {categories.map((cat, idx) => {
                 const isSelected = cat.id === selectedGoalId;
                 return (
@@ -1181,13 +1298,13 @@ export const PiView: React.FC<PiViewProps> = ({
                     key={`${cat.id}-${idx}`}
                     type="button"
                     onClick={() => handleChooseGoal(cat.id)}
-                    className={`flex items-center gap-3 rounded-2xl border p-3 text-left transition ${
+                    className={`flex items-center gap-3 rounded-xl border p-3 text-left transition ${
                       isSelected
-                        ? 'border-[var(--primary-color)] bg-[var(--primary-color)]/15'
-                        : 'border-[var(--card-border)] bg-[var(--bg-secondary)] hover:border-[var(--primary-color)]/60'
+                        ? 'border-[#F5B400] bg-[#F5B400]/12'
+                        : 'border-white/10 bg-[#121622] hover:border-white/25'
                     }`}
                   >
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--card-bg)] p-1.5">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#090B10] p-1.5">
                       {cat.icon && !failedImages[`cat-modal-${cat.id}`] ? (
                         <img
                           src={cat.icon}
@@ -1197,14 +1314,14 @@ export const PiView: React.FC<PiViewProps> = ({
                           className="h-full w-full object-contain"
                         />
                       ) : (
-                        <GraduationCap className="h-5 w-5 text-[var(--primary-color)]" />
+                        <GraduationCap className="h-5 w-5 text-[#F5B400]" />
                       )}
                     </div>
                     <div className="min-w-0">
-                      <div className="font-['Sora'] text-xs sm:text-sm font-extrabold text-[var(--text-primary)] truncate">
+                      <div className="font-['Sora'] text-xs sm:text-sm font-bold text-white truncate">
                         {cat.name}
                       </div>
-                      <div className="text-[10px] text-[var(--text-secondary)] truncate">{cat.tagline}</div>
+                      <div className="text-[11px] text-slate-400 truncate">{cat.tagline}</div>
                     </div>
                   </button>
                 );
@@ -1216,36 +1333,43 @@ export const PiView: React.FC<PiViewProps> = ({
 
       {/* MODAL 2: Full Teacher Profile Overlay */}
       {selectedTeacher && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-5 backdrop-blur-sm">
-          <div className="flex max-h-[90dvh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-[var(--card-border)] bg-[var(--card-bg)] shadow-2xl">
-            <div className="flex items-center justify-between border-b border-[var(--card-border)] bg-[var(--bg-secondary)] px-4 sm:px-6 py-3.5">
-              <div className="flex items-center gap-2.5">
+        <div
+          onClick={() => setSelectedTeacher(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-3 sm:p-5 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[90dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#0D1018] text-slate-100 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-white/10 bg-[#131723] px-4 sm:px-6 py-3.5">
+              <div className="flex items-center gap-3 min-w-0">
                 <button
                   type="button"
                   onClick={() => setSelectedTeacher(null)}
-                  className="flex items-center gap-1.5 rounded-xl border border-[var(--card-border)] bg-[var(--bg-tertiary)] px-3 py-1.5 text-xs font-bold text-[var(--text-primary)]"
+                  className="flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#191F2E] px-3 py-1.5 text-xs font-semibold text-white hover:border-[#F5B400]/50 transition whitespace-nowrap shrink-0"
                 >
                   <ArrowLeft className="h-3.5 w-3.5" />
                   <span>Back</span>
                 </button>
-                <span className="font-['Sora'] text-sm sm:text-base font-extrabold text-[var(--text-primary)] truncate">
+                <span className="font-['Sora'] text-sm sm:text-base font-bold text-white truncate">
                   {selectedTeacher.name}
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedTeacher(null)}
-                className="flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--card-border)] bg-[var(--bg-tertiary)] text-[var(--text-primary)]"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-[#191F2E] text-white"
+                aria-label="Close mentor profile"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
-              {/* Teacher Hero Banner */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl border border-[var(--card-border)] bg-gradient-to-r from-indigo-950/60 via-[var(--bg-secondary)] to-[var(--bg-secondary)] p-4 sm:p-5">
+              {/* Teacher Spotlight Stage */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border border-white/10 bg-gradient-to-r from-[#171c2c] to-[#11141D] p-4 sm:p-5">
                 <div className="flex items-center gap-4">
-                  <div className="h-24 w-24 sm:h-28 sm:w-28 shrink-0 overflow-hidden rounded-2xl border border-[var(--card-border)] bg-gradient-to-b from-indigo-950/60 to-[var(--bg-tertiary)] p-1">
+                  <div className="h-24 w-24 sm:h-28 sm:w-28 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-[#090B10] p-1">
                     {selectedTeacher.image && !failedImages[`tprof-${selectedTeacher.id}`] ? (
                       <img
                         src={upgradeTeacherPhotoHd(selectedTeacher.image)}
@@ -1255,19 +1379,19 @@ export const PiView: React.FC<PiViewProps> = ({
                         className="h-full w-full object-contain object-bottom"
                       />
                     ) : (
-                      <div className="flex h-full w-full items-center justify-center font-['Sora'] text-2xl font-extrabold text-[var(--primary-color)]">
+                      <div className="flex h-full w-full items-center justify-center font-['Sora'] text-2xl font-extrabold text-[#F5B400]">
                         {getInitials(selectedTeacher.name)}
                       </div>
                     )}
                   </div>
                   <div className="space-y-1">
-                    <div className="text-xs font-bold text-[var(--primary-color)]">
+                    <div className="text-xs font-semibold text-[#F5B400]">
                       {teacherProfile?.teacher?.subject || selectedTeacher.subject}
                     </div>
-                    <h3 className="font-['Sora'] text-lg sm:text-xl font-extrabold text-[var(--text-primary)]">
+                    <h3 className="font-['Sora'] text-lg sm:text-xl font-extrabold text-white">
                       {selectedTeacher.name}
                     </h3>
-                    <p className="text-xs text-[var(--text-secondary)]">
+                    <p className="text-xs text-slate-300">
                       {teacherProfile?.teacher?.experience || selectedTeacher.experience} ·{' '}
                       {teacherProfile?.teacher?.featuredLine || selectedTeacher.featuredLine}
                     </p>
@@ -1277,10 +1401,10 @@ export const PiView: React.FC<PiViewProps> = ({
                 <button
                   type="button"
                   onClick={() => handleToggleFollow(selectedTeacher.id)}
-                  className={`flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold transition ${
+                  className={`flex shrink-0 items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-xs font-bold transition whitespace-nowrap ${
                     followedTeacherIds.includes(selectedTeacher.id)
-                      ? 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-400'
-                      : 'bg-[var(--primary-color)] text-white shadow-sm'
+                      ? 'border border-[#F5B400]/50 bg-[#F5B400]/15 text-[#F5B400]'
+                      : 'bg-[#F5B400] text-[#090B10]'
                   }`}
                 >
                   {followedTeacherIds.includes(selectedTeacher.id) ? (
@@ -1298,8 +1422,8 @@ export const PiView: React.FC<PiViewProps> = ({
               </div>
 
               {loadingTeacher ? (
-                <div className="flex flex-col items-center justify-center py-12 gap-2 text-xs text-[var(--text-secondary)]">
-                  <Loader2 className="h-6 w-6 animate-spin text-[var(--primary-color)]" />
+                <div className="flex flex-col items-center justify-center py-12 gap-2 text-xs text-slate-400">
+                  <Loader2 className="h-6 w-6 animate-spin text-[#F5B400]" />
                   <span>Loading faculty series &amp; lecture playlists...</span>
                 </div>
               ) : (
@@ -1307,7 +1431,7 @@ export const PiView: React.FC<PiViewProps> = ({
                   {/* Teacher Series */}
                   {(teacherProfile?.series || []).length > 0 && (
                     <div className="space-y-3">
-                      <h4 className="font-['Sora'] text-sm sm:text-base font-extrabold text-[var(--text-primary)]">
+                      <h4 className="font-['Sora'] text-sm sm:text-base font-bold text-white">
                         Series &amp; Courses ({teacherProfile!.series.length})
                       </h4>
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -1319,9 +1443,9 @@ export const PiView: React.FC<PiViewProps> = ({
                               setSelectedTeacher(null);
                               handleOpenSeries(s);
                             }}
-                            className="flex items-center gap-3 rounded-2xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-3 text-left hover:border-[var(--primary-color)] transition"
+                            className="flex items-center gap-3 rounded-xl border border-white/10 bg-[#121622] p-3 text-left hover:border-[#F5B400]/60 transition"
                           >
-                            <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl bg-slate-900">
+                            <div className="h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-[#090B10]">
                               {s.poster ? (
                                 <img
                                   src={s.poster}
@@ -1330,16 +1454,16 @@ export const PiView: React.FC<PiViewProps> = ({
                                   className="h-full w-full object-cover"
                                 />
                               ) : (
-                                <div className="flex h-full w-full items-center justify-center text-indigo-400">
+                                <div className="flex h-full w-full items-center justify-center text-[#F5B400]">
                                   <BookOpen className="h-5 w-5" />
                                 </div>
                               )}
                             </div>
                             <div className="min-w-0 flex-1">
-                              <div className="text-[10px] font-bold text-[var(--primary-color)] truncate">
+                              <div className="text-[11px] font-semibold text-[#F5B400] truncate">
                                 {s.subjectName} · {s.year}
                               </div>
-                              <div className="font-['Sora'] text-xs sm:text-sm font-extrabold text-[var(--text-primary)] line-clamp-2">
+                              <div className="font-['Sora'] text-xs sm:text-sm font-bold text-white line-clamp-2">
                                 {s.title}
                               </div>
                             </div>
@@ -1352,7 +1476,7 @@ export const PiView: React.FC<PiViewProps> = ({
                   {/* Quick Playlist Videos */}
                   {(teacherProfile?.playlistVideos || []).length > 0 && (
                     <div className="space-y-3">
-                      <h4 className="font-['Sora'] text-sm sm:text-base font-extrabold text-[var(--text-primary)]">
+                      <h4 className="font-['Sora'] text-sm sm:text-base font-bold text-white">
                         Quick Play Lectures
                       </h4>
                       <div className="space-y-2.5">
@@ -1362,17 +1486,17 @@ export const PiView: React.FC<PiViewProps> = ({
                             onMouseEnter={() => warmEpisode(ep)}
                             onTouchStart={() => warmEpisode(ep)}
                             onClick={() => handlePlayEpisode(ep, selectedTeacher.name)}
-                            className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-3 cursor-pointer hover:border-[var(--primary-color)] transition"
+                            className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#121622] p-3 cursor-pointer hover:border-[#F5B400]/60 transition"
                           >
                             <div className="flex items-center gap-3 min-w-0">
-                              <div className="sc-play-orb h-10 w-10 shrink-0">
+                              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#F5B400] text-[#090B10]">
                                 <Play className="h-4 w-4 fill-current ml-0.5" />
                               </div>
                               <div className="min-w-0">
-                                <div className="font-['Sora'] text-xs sm:text-sm font-bold text-[var(--text-primary)] truncate">
+                                <div className="font-['Sora'] text-xs sm:text-sm font-bold text-white truncate">
                                   {ep.title}
                                 </div>
-                                <div className="text-[11px] text-[var(--text-secondary)] truncate">
+                                <div className="text-[11px] text-slate-400 truncate">
                                   {ep.topicName} {ep.duration ? `· ${ep.duration}` : ''}
                                 </div>
                               </div>
@@ -1397,15 +1521,13 @@ export const PiView: React.FC<PiViewProps> = ({
                                     rawVideoUrl: ep.rawVideoUrl || '',
                                   });
                                 }}
-                                className="flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--card-border)] bg-[var(--bg-tertiary)] text-emerald-400 hover:border-emerald-500/60 hover:bg-emerald-500/10 transition"
+                                className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-[#181D2D] text-slate-300 hover:border-[#F5B400]/60 hover:text-[#F5B400] transition"
                                 title="Download Lecture"
                               >
                                 <Download className="h-3.5 w-3.5" />
                               </button>
-                              <span className="sc-play-btn shrink-0 px-3 py-1.5 text-xs">
-                                <span className="sc-play-btn-badge h-5 w-5">
-                                  <Play className="h-3 w-3 fill-current ml-0.5" />
-                                </span>
+                              <span className="flex items-center gap-1.5 rounded-lg bg-[#F5B400] px-3 py-1.5 text-xs font-bold text-[#090B10] whitespace-nowrap shrink-0">
+                                <Play className="h-3 w-3 fill-current" />
                                 <span>Watch</span>
                               </span>
                             </div>
@@ -1423,27 +1545,34 @@ export const PiView: React.FC<PiViewProps> = ({
 
       {/* MODAL 3: Series Episodes & Notes Drawer */}
       {selectedSeries && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-5 backdrop-blur-sm">
-          <div className="flex max-h-[90dvh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-[var(--card-border)] bg-[var(--card-bg)] shadow-2xl">
-            <div className="flex items-center justify-between border-b border-[var(--card-border)] bg-[var(--bg-secondary)] px-4 sm:px-6 py-3.5 gap-3">
+        <div
+          onClick={() => setSelectedSeries(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-3 sm:p-5 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[90dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#0D1018] text-slate-100 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-white/10 bg-[#131723] px-4 sm:px-6 py-3.5 gap-3">
               <div className="min-w-0">
-                <div className="text-[11px] font-bold text-[var(--primary-color)] truncate">
+                <div className="text-xs font-semibold text-[#F5B400] truncate">
                   {selectedSeries.subjectName} · {selectedSeries.teacherName}
                 </div>
-                <h3 className="font-['Sora'] text-sm sm:text-base font-extrabold text-[var(--text-primary)] truncate">
+                <h3 className="font-['Sora'] text-sm sm:text-base font-bold text-white truncate">
                   {selectedSeries.title}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedSeries(null)}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--card-border)] bg-[var(--bg-tertiary)] text-[var(--text-primary)]"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-[#191F2E] text-white"
+                aria-label="Close series drawer"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
               {/* Subject Switcher if Batch Series */}
               {(seriesDetail?.subjects || []).length > 1 && (
                 <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
@@ -1452,10 +1581,10 @@ export const PiView: React.FC<PiViewProps> = ({
                       key={`${subj.id}-${idx}`}
                       type="button"
                       onClick={() => handleOpenSeries(selectedSeries, subj.id)}
-                      className={`shrink-0 rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                      className={`shrink-0 whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
                         seriesDetail?.activeSubjectId === subj.id
-                          ? 'bg-[var(--primary-color)] text-white'
-                          : 'border border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)]'
+                          ? 'bg-[#F5B400] text-[#090B10] font-bold'
+                          : 'border border-white/12 bg-[#121622] text-slate-300 hover:text-white'
                       }`}
                     >
                       {subj.name}
@@ -1474,10 +1603,10 @@ export const PiView: React.FC<PiViewProps> = ({
                       onClick={() =>
                         handleOpenSeries(selectedSeries, seriesDetail?.activeSubjectId, tp.id)
                       }
-                      className={`shrink-0 rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                      className={`shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                         seriesDetail?.activeTopicId === tp.id
-                          ? 'bg-emerald-600 text-white'
-                          : 'border border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)]'
+                          ? 'bg-emerald-500 text-[#090B10] font-bold'
+                          : 'border border-white/12 bg-[#121622] text-slate-300 hover:text-white'
                       }`}
                     >
                       {tp.name}
@@ -1487,80 +1616,48 @@ export const PiView: React.FC<PiViewProps> = ({
               )}
 
               {loadingSeries ? (
-                <div className="flex flex-col items-center justify-center py-12 gap-2 text-xs text-[var(--text-secondary)]">
-                  <Loader2 className="h-6 w-6 animate-spin text-[var(--primary-color)]" />
-                  <span>Loading Concept Episodes &amp; PDFs...</span>
+                <div className="flex flex-col items-center justify-center py-12 gap-2 text-xs text-slate-400">
+                  <Loader2 className="h-6 w-6 animate-spin text-[#F5B400]" />
+                  <span>Loading Concept Episodes &amp; Class Notes...</span>
                 </div>
               ) : seriesError ? (
-                <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-center text-xs text-red-700 dark:text-red-300">
+                <div className="rounded-xl border border-red-500/30 bg-red-950/30 p-4 text-center text-xs text-red-200">
                   {seriesError}
                 </div>
               ) : (
-                <div className="space-y-4">
+                <div className="space-y-5">
                   {/* Episodes */}
                   <div className="space-y-2.5">
-                    <h4 className="text-xs font-extrabold uppercase tracking-wider text-[var(--text-secondary)]">
+                    <h4 className="font-['Sora'] text-xs sm:text-sm font-bold text-slate-300">
                       Concept Episodes ({seriesDetail?.episodes?.length || 0})
                     </h4>
                     {(seriesDetail?.episodes || []).length === 0 ? (
-                      <div className="rounded-xl border border-dashed border-[var(--card-border)] p-6 text-center text-xs text-[var(--text-secondary)]">
+                      <div className="rounded-xl border border-dashed border-white/15 p-6 text-center text-xs text-slate-400">
                         Try switching chapter or subject tab above to browse lectures.
                       </div>
                     ) : (
                       seriesDetail!.episodes.map((ep, idx) => (
                         <div
                           key={`${ep.id || 'ep'}-${idx}`}
-                          onMouseEnter={() => {
-                            if (ep.videoType === 'youtube') return;
-                            prefetchVideoStream({
-                              batchId: ep.batchId || ep.programId || 'pi-ott',
-                              programId: ep.programId,
-                              subjectId: ep.subjectId,
-                              topicId: ep.topicId,
-                              videoId: ep.id,
-                              findKey: ep.findKey,
-                              videoDetailsId: ep.videoDetailsId,
-                              videoName: ep.title,
-                              videoImg: ep.thumb || '',
-                              videoType: ep.videoType || 'new',
-                              playType: 'Lecture',
-                              videoUrl: ep.rawVideoUrl || '',
-                            });
-                          }}
-                          onTouchStart={() => {
-                            if (ep.videoType === 'youtube') return;
-                            prefetchVideoStream({
-                              batchId: ep.batchId || ep.programId || 'pi-ott',
-                              programId: ep.programId,
-                              subjectId: ep.subjectId,
-                              topicId: ep.topicId,
-                              videoId: ep.id,
-                              findKey: ep.findKey,
-                              videoDetailsId: ep.videoDetailsId,
-                              videoName: ep.title,
-                              videoImg: ep.thumb || '',
-                              videoType: ep.videoType || 'new',
-                              playType: 'Lecture',
-                              videoUrl: ep.rawVideoUrl || '',
-                            });
-                          }}
+                          onMouseEnter={() => warmEpisode(ep)}
+                          onTouchStart={() => warmEpisode(ep)}
                           onClick={() => handlePlayEpisode(ep, selectedSeries.title)}
-                          className="group flex items-center justify-between gap-3 rounded-2xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-3 sm:p-3.5 cursor-pointer hover:border-[var(--primary-color)] transition"
+                          className="group flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#121622] p-3.5 cursor-pointer hover:border-[#F5B400]/60 transition"
                         >
                           <div className="flex items-center gap-3 min-w-0">
-                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--primary-color)]/15 font-mono text-xs font-extrabold text-[var(--primary-color)]">
+                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#F5B400]/15 font-mono tabular-nums text-xs font-extrabold text-[#F5B400]">
                               {String(idx + 1).padStart(2, '0')}
                             </span>
                             <div className="min-w-0">
-                              <h5 className="font-['Sora'] text-xs sm:text-sm font-bold text-[var(--text-primary)] line-clamp-1 group-hover:text-[var(--primary-color)] transition">
+                              <h5 className="font-['Sora'] text-xs sm:text-sm font-bold text-white line-clamp-1 group-hover:text-[#F5B400] transition">
                                 {ep.title}
                               </h5>
-                              <div className="text-[11px] text-[var(--text-secondary)] flex items-center gap-2">
-                                <span>{ep.topicName}</span>
+                              <div className="text-[11px] text-slate-400 flex items-center gap-2">
+                                <span className="truncate">{ep.topicName}</span>
                                 {ep.duration && (
                                   <>
-                                    <span>·</span>
-                                    <span className="font-mono">{ep.duration}</span>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="font-mono tabular-nums">{ep.duration}</span>
                                   </>
                                 )}
                               </div>
@@ -1586,15 +1683,13 @@ export const PiView: React.FC<PiViewProps> = ({
                                   rawVideoUrl: ep.rawVideoUrl || '',
                                 });
                               }}
-                              className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--card-border)] bg-[var(--bg-tertiary)] text-emerald-400 hover:border-emerald-500/60 hover:bg-emerald-500/10 transition"
+                              className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/15 bg-[#181D2D] text-slate-300 hover:border-[#F5B400]/60 hover:text-[#F5B400] transition"
                               title="Download Episode"
                             >
                               <Download className="h-3.5 w-3.5" />
                             </button>
-                            <span className="sc-play-btn shrink-0 px-3.5 py-1.5 text-xs">
-                              <span className="sc-play-btn-badge h-5 w-5">
-                                <Play className="h-3 w-3 fill-current ml-0.5" />
-                              </span>
+                            <span className="flex items-center gap-1.5 rounded-lg bg-[#F5B400] px-3.5 py-2 text-xs font-bold text-[#090B10] whitespace-nowrap shrink-0">
+                              <Play className="h-3 w-3 fill-current" />
                               <span>Play</span>
                             </span>
                           </div>
@@ -1605,8 +1700,8 @@ export const PiView: React.FC<PiViewProps> = ({
 
                   {/* Attached Notes PDFs */}
                   {(seriesDetail?.notes || []).length > 0 && (
-                    <div className="space-y-2.5 pt-2">
-                      <h4 className="text-xs font-extrabold uppercase tracking-wider text-[var(--text-secondary)]">
+                    <div className="space-y-2.5 pt-2 border-t border-white/10">
+                      <h4 className="font-['Sora'] text-xs sm:text-sm font-bold text-slate-300">
                         Study Notes &amp; PDFs
                       </h4>
                       {seriesDetail!.notes.map((n: BatchNoteItem, nIdx: number) =>
@@ -1618,11 +1713,11 @@ export const PiView: React.FC<PiViewProps> = ({
                             return (
                               <div
                                 key={`${n._id || nIdx}-${hw._id || hIdx}-${att._id || aIdx}`}
-                                className="flex items-center justify-between gap-3 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-3.5 py-2.5"
+                                className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#121622] px-3.5 py-2.5"
                               >
                                 <div className="flex items-center gap-2.5 min-w-0">
-                                  <FileText className="h-4 w-4 shrink-0 text-pink-400" />
-                                  <span className="text-xs font-bold text-[var(--text-primary)] truncate">
+                                  <FileText className="h-4 w-4 shrink-0 text-[#F5B400]" />
+                                  <span className="text-xs font-semibold text-white truncate">
                                     {name}
                                   </span>
                                 </div>
@@ -1630,14 +1725,14 @@ export const PiView: React.FC<PiViewProps> = ({
                                   <button
                                     type="button"
                                     onClick={() => openPdfViewer(directUrl, name)}
-                                    className="rounded-lg border border-[var(--card-border)] bg-[var(--card-bg)] px-2.5 py-1 text-[11px] font-bold text-[var(--text-primary)] hover:border-[var(--primary-color)] transition"
+                                    className="rounded-lg border border-white/15 bg-[#181D2D] px-3 py-1.5 text-xs font-semibold text-white hover:border-[#F5B400]/60 transition whitespace-nowrap"
                                   >
                                     View
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => downloadPdfFile(directUrl, name)}
-                                    className="rounded-lg bg-[var(--primary-color)] px-2.5 py-1 text-[11px] font-bold text-white"
+                                    className="rounded-lg bg-[#F5B400] px-3 py-1.5 text-xs font-bold text-[#090B10] whitespace-nowrap"
                                   >
                                     Download
                                   </button>
@@ -1658,21 +1753,28 @@ export const PiView: React.FC<PiViewProps> = ({
 
       {/* MODAL 4: Practice Quiz of the Day CBT Overlay */}
       {activeQuiz && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-5 backdrop-blur-sm">
-          <div className="flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-[var(--card-border)] bg-[var(--card-bg)] shadow-2xl">
-            <div className="flex items-center justify-between border-b border-[var(--card-border)] bg-[var(--bg-secondary)] px-5 py-3.5">
+        <div
+          onClick={() => setActiveQuiz(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-3 sm:p-5 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#0D1018] text-slate-100 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-white/10 bg-[#131723] px-5 py-3.5">
               <div>
-                <div className="text-[11px] font-bold text-[var(--primary-color)]">
-                  pı OTT Practice Arena · {activeQuiz.subject} (+4 / -1)
+                <div className="text-xs font-semibold text-[#F5B400]">
+                  pı Practice Arena · {activeQuiz.subject} (+4 / -1)
                 </div>
-                <h3 className="font-['Sora'] text-sm sm:text-base font-extrabold text-[var(--text-primary)]">
+                <h3 className="font-['Sora'] text-sm sm:text-base font-bold text-white">
                   {activeQuiz.title}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setActiveQuiz(null)}
-                className="flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--card-border)] bg-[var(--bg-tertiary)] text-[var(--text-primary)]"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-[#191F2E] text-white"
+                aria-label="Close quiz"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1681,7 +1783,7 @@ export const PiView: React.FC<PiViewProps> = ({
             <div className="flex-1 overflow-y-auto p-5 space-y-4">
               {!quizSubmitted ? (
                 <>
-                  <div className="flex items-center justify-between text-xs font-mono text-[var(--text-secondary)]">
+                  <div className="flex items-center justify-between text-xs font-mono tabular-nums text-slate-400">
                     <span>
                       Question {quizIdx + 1} / {activeQuiz.questions.length}
                     </span>
@@ -1692,14 +1794,14 @@ export const PiView: React.FC<PiViewProps> = ({
                         recordStudyActivity();
                         onActivityUpdate?.();
                       }}
-                      className="rounded-lg bg-emerald-600 px-3 py-1 text-xs font-sans font-bold text-white"
+                      className="rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-sans font-bold text-[#090B10] whitespace-nowrap"
                     >
                       Submit Quiz
                     </button>
                   </div>
 
-                  <div className="rounded-2xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-4 space-y-3">
-                    <p className="text-sm font-bold text-[var(--text-primary)] leading-relaxed">
+                  <div className="rounded-xl border border-white/10 bg-[#121622] p-4 space-y-3">
+                    <p className="text-sm font-bold text-white leading-relaxed">
                       {activeQuiz.questions[quizIdx].question}
                     </p>
                     <div className="space-y-2">
@@ -1710,13 +1812,13 @@ export const PiView: React.FC<PiViewProps> = ({
                             key={oIdx}
                             type="button"
                             onClick={() => setQuizAnswers((p) => ({ ...p, [quizIdx]: oIdx }))}
-                            className={`flex w-full items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left text-xs sm:text-sm transition ${
+                            className={`flex w-full items-center gap-3 rounded-lg border px-3.5 py-2.5 text-left text-xs sm:text-sm transition ${
                               picked
-                                ? 'border-[var(--primary-color)] bg-[var(--primary-color)]/15 font-bold text-[var(--text-primary)]'
-                                : 'border-[var(--card-border)] bg-[var(--card-bg)] text-[var(--text-secondary)]'
+                                ? 'border-[#F5B400] bg-[#F5B400]/15 font-bold text-white'
+                                : 'border-white/10 bg-[#0D1018] text-slate-300 hover:border-white/25'
                             }`}
                           >
-                            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--bg-tertiary)] font-mono text-xs font-bold">
+                            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded bg-[#181D2D] font-mono tabular-nums text-xs font-bold text-[#F5B400]">
                               {String.fromCharCode(65 + oIdx)}
                             </span>
                             <span>{opt}</span>
@@ -1731,7 +1833,7 @@ export const PiView: React.FC<PiViewProps> = ({
                       type="button"
                       disabled={quizIdx === 0}
                       onClick={() => setQuizIdx((i) => Math.max(0, i - 1))}
-                      className="rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-4 py-2 text-xs font-bold disabled:opacity-40"
+                      className="rounded-lg border border-white/15 bg-[#121622] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40 whitespace-nowrap"
                     >
                       Previous
                     </button>
@@ -1739,7 +1841,7 @@ export const PiView: React.FC<PiViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setQuizIdx((i) => i + 1)}
-                        className="rounded-xl bg-[var(--primary-color)] px-4 py-2 text-xs font-bold text-white"
+                        className="rounded-lg bg-[#F5B400] px-4 py-2 text-xs font-bold text-[#090B10] whitespace-nowrap"
                       >
                         Next Question
                       </button>
@@ -1751,7 +1853,7 @@ export const PiView: React.FC<PiViewProps> = ({
                           recordStudyActivity();
                           onActivityUpdate?.();
                         }}
-                        className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white"
+                        className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-bold text-[#090B10] whitespace-nowrap"
                       >
                         Finish &amp; Check Score
                       </button>
@@ -1770,10 +1872,12 @@ export const PiView: React.FC<PiViewProps> = ({
                     });
                     const score = correct * 4 - wrong;
                     return (
-                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/35 bg-emerald-950/30 p-4">
                         <div>
-                          <div className="text-xs font-bold text-emerald-400">Practice Result (+4/-1)</div>
-                          <div className="font-mono text-xl font-extrabold text-[var(--text-primary)]">
+                          <div className="text-xs font-semibold text-emerald-400">
+                            Practice Result (+4/-1)
+                          </div>
+                          <div className="font-mono tabular-nums text-xl font-extrabold text-white">
                             {score} / {activeQuiz.questions.length * 4} Marks ({correct} Correct · {wrong} Wrong)
                           </div>
                         </div>
@@ -1784,7 +1888,7 @@ export const PiView: React.FC<PiViewProps> = ({
                             setQuizAnswers({});
                             setQuizIdx(0);
                           }}
-                          className="flex items-center gap-1.5 rounded-xl bg-[var(--primary-color)] px-3.5 py-2 text-xs font-bold text-white"
+                          className="flex items-center gap-1.5 rounded-lg bg-[#F5B400] px-3.5 py-2 text-xs font-bold text-[#090B10] whitespace-nowrap"
                         >
                           <RotateCcw className="h-3.5 w-3.5" />
                           <span>Retake</span>
@@ -1800,19 +1904,27 @@ export const PiView: React.FC<PiViewProps> = ({
                       return (
                         <div
                           key={i}
-                          className="rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-3.5 space-y-2"
+                          className="rounded-xl border border-white/10 bg-[#121622] p-3.5 space-y-2"
                         >
                           <div className="flex items-center justify-between text-xs font-bold">
-                            <span>Q{i + 1}</span>
-                            <span className={picked === undefined ? 'text-slate-600 dark:text-slate-400' : ok ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'}>
+                            <span className="font-mono tabular-nums text-slate-300">Q{i + 1}</span>
+                            <span
+                              className={
+                                picked === undefined
+                                  ? 'text-slate-400'
+                                  : ok
+                                  ? 'text-emerald-400'
+                                  : 'text-red-400'
+                              }
+                            >
                               {picked === undefined ? 'Skipped' : ok ? 'Correct (+4)' : 'Wrong (-1)'}
                             </span>
                           </div>
-                          <p className="text-xs sm:text-sm font-semibold text-[var(--text-primary)]">{q.question}</p>
-                          <div className="text-xs text-emerald-700 dark:text-emerald-300 font-semibold">
+                          <p className="text-xs sm:text-sm font-semibold text-white">{q.question}</p>
+                          <div className="text-xs text-emerald-400 font-semibold">
                             Answer: {String.fromCharCode(65 + q.correctIndex)}. {q.options[q.correctIndex]}
                           </div>
-                          <div className="text-xs text-[var(--text-secondary)]">{q.explanation}</div>
+                          <div className="text-xs text-slate-300">{q.explanation}</div>
                         </div>
                       );
                     })}
@@ -1828,22 +1940,22 @@ export const PiView: React.FC<PiViewProps> = ({
       {showAskPi && (
         <div
           onClick={() => setShowAskPi(false)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-5 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-3 sm:p-5 backdrop-blur-sm"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-[var(--card-border)] bg-[var(--card-bg)] shadow-2xl"
+            className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#0D1018] text-slate-100 shadow-2xl"
           >
-            <div className="flex items-center justify-between border-b border-[var(--card-border)] bg-[var(--bg-secondary)] px-5 py-3.5">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--primary-color)]/15 text-[var(--primary-color)]">
-                  <Sparkles className="h-4.5 w-4.5" />
+            <div className="flex items-center justify-between border-b border-white/10 bg-[#131723] px-5 py-3.5">
+              <div className="flex items-center gap-3">
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#F5B400]/15 text-[#F5B400]">
+                  <Sparkles className="h-4 w-4" />
                 </div>
                 <div>
-                  <h3 className="font-['Sora'] text-sm sm:text-base font-extrabold text-[var(--text-primary)]">
-                    Ask p<span className="text-amber-400">ı</span> Concept Solver
+                  <h3 className="font-['Sora'] text-sm sm:text-base font-extrabold text-white">
+                    Ask p<span className="text-[#F5B400]">ı</span> Concept Solver
                   </h3>
-                  <p className="text-[11px] text-[var(--text-secondary)]">
+                  <p className="text-xs text-slate-400">
                     Instant NCERT + JEE/NEET derivations, formulas &amp; exam traps
                   </p>
                 </div>
@@ -1851,7 +1963,7 @@ export const PiView: React.FC<PiViewProps> = ({
               <button
                 type="button"
                 onClick={() => setShowAskPi(false)}
-                className="flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--card-border)] bg-[var(--bg-tertiary)] text-[var(--text-primary)]"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-[#191F2E] text-white"
                 aria-label="Close Ask Pi"
               >
                 <X className="h-4 w-4" />
@@ -1867,10 +1979,10 @@ export const PiView: React.FC<PiViewProps> = ({
                       key={subj}
                       type="button"
                       onClick={() => setAskSubject(subj)}
-                      className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                      className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition whitespace-nowrap ${
                         askSubject === subj
-                          ? 'bg-[var(--primary-color)] text-white'
-                          : 'border border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                          ? 'bg-[#F5B400] text-[#090B10] font-bold'
+                          : 'border border-white/12 bg-[#121622] text-slate-300 hover:text-white'
                       }`}
                     >
                       {subj}
@@ -1878,14 +1990,14 @@ export const PiView: React.FC<PiViewProps> = ({
                   ))}
                 </div>
 
-                <div className="flex items-center rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-0.5 text-[11px] font-bold">
+                <div className="flex items-center rounded-lg border border-white/12 bg-[#121622] p-0.5 text-xs font-semibold">
                   <button
                     type="button"
                     onClick={() => setAskMode('quick')}
-                    className={`rounded-lg px-2.5 py-1 transition ${
+                    className={`rounded-md px-2.5 py-1 transition whitespace-nowrap ${
                       askMode === 'quick'
-                        ? 'bg-[var(--primary-color)] text-white'
-                        : 'text-[var(--text-secondary)]'
+                        ? 'bg-[#F5B400] text-[#090B10] font-bold'
+                        : 'text-slate-300'
                     }`}
                   >
                     Quick Crisp
@@ -1893,10 +2005,10 @@ export const PiView: React.FC<PiViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setAskMode('deep')}
-                    className={`rounded-lg px-2.5 py-1 transition ${
+                    className={`rounded-md px-2.5 py-1 transition whitespace-nowrap ${
                       askMode === 'deep'
-                        ? 'bg-[var(--primary-color)] text-white'
-                        : 'text-[var(--text-secondary)]'
+                        ? 'bg-[#F5B400] text-[#090B10] font-bold'
+                        : 'text-slate-300'
                     }`}
                   >
                     Deep + PYQ
@@ -1917,16 +2029,16 @@ export const PiView: React.FC<PiViewProps> = ({
                   value={askQuery}
                   onChange={(e) => setAskQuery(e.target.value)}
                   placeholder={`Ask any ${askSubject} concept, formula, reaction mechanism, or numerical doubt...`}
-                  className="w-full resize-none rounded-2xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-3.5 text-xs sm:text-sm text-[var(--text-primary)] placeholder-[var(--text-secondary)] focus:border-[var(--primary-color)] focus:outline-none"
+                  className="w-full resize-none rounded-xl border border-white/12 bg-[#121622] p-3.5 text-xs sm:text-sm text-white placeholder-slate-400 focus:border-[#F5B400] focus:outline-none"
                 />
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-[var(--text-secondary)]">
+                  <span className="text-xs text-slate-400">
                     Mode: {askMode === 'deep' ? 'Detailed derivation & edge cases' : 'Crisp 60-sec revision'}
                   </span>
                   <button
                     type="submit"
                     disabled={!askQuery.trim() || askLoading}
-                    className="flex items-center gap-1.5 rounded-xl bg-[var(--primary-color)] px-4 py-2 text-xs font-extrabold text-white shadow-sm hover:opacity-95 disabled:opacity-50 transition"
+                    className="flex items-center gap-1.5 rounded-lg bg-[#F5B400] px-4 py-2 text-xs font-extrabold text-[#090B10] hover:bg-[#ffc629] disabled:opacity-50 transition whitespace-nowrap"
                   >
                     {askLoading ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1941,7 +2053,7 @@ export const PiView: React.FC<PiViewProps> = ({
               {/* Quick Sample Prompts */}
               {!askAnswer && !askLoading && (
                 <div className="space-y-2">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                  <div className="text-xs font-semibold text-slate-400">
                     Popular Concept Starters
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -1950,12 +2062,12 @@ export const PiView: React.FC<PiViewProps> = ({
                         key={idx}
                         type="button"
                         onClick={() => void handleAskPiSubmit(sample.text, sample.subject)}
-                        className="rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-2.5 text-left hover:border-[var(--primary-color)] transition"
+                        className="rounded-xl border border-white/10 bg-[#121622] p-3 text-left hover:border-[#F5B400]/60 transition"
                       >
-                        <div className="text-[10px] font-extrabold text-[var(--primary-color)]">
+                        <div className="text-[11px] font-bold text-[#F5B400]">
                           {sample.subject}
                         </div>
-                        <div className="text-xs font-semibold text-[var(--text-primary)] line-clamp-2 mt-0.5">
+                        <div className="text-xs font-semibold text-white line-clamp-2 mt-0.5">
                           {sample.text}
                         </div>
                       </button>
@@ -1966,21 +2078,21 @@ export const PiView: React.FC<PiViewProps> = ({
 
               {/* Loading / Error / Answer */}
               {askLoading && (
-                <div className="flex items-center justify-center gap-2 rounded-2xl border border-[var(--card-border)] bg-[var(--bg-secondary)] py-8 text-xs text-[var(--text-secondary)]">
-                  <Loader2 className="h-5 w-5 animate-spin text-[var(--primary-color)]" />
+                <div className="flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-[#121622] py-8 text-xs text-slate-300">
+                  <Loader2 className="h-5 w-5 animate-spin text-[#F5B400]" />
                   <span>Preparing {askSubject} breakdown...</span>
                 </div>
               )}
 
               {askError && (
-                <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3.5 text-xs text-red-700 dark:text-red-300">
+                <div className="rounded-xl border border-red-500/30 bg-red-950/30 p-3.5 text-xs text-red-200">
                   {askError}
                 </div>
               )}
 
               {askAnswer && (
-                <div className="rounded-2xl border border-[var(--primary-color)]/30 bg-[var(--bg-secondary)] p-4 space-y-2.5">
-                  <div className="flex items-center justify-between text-xs font-extrabold text-[var(--primary-color)]">
+                <div className="rounded-xl border border-[#F5B400]/30 bg-[#121622] p-4 space-y-2.5">
+                  <div className="flex items-center justify-between text-xs font-bold text-[#F5B400]">
                     <span>
                       pı Concept Explanation · {askSubject}
                     </span>
@@ -1990,12 +2102,12 @@ export const PiView: React.FC<PiViewProps> = ({
                         setAskAnswer(null);
                         setAskError(null);
                       }}
-                      className="text-[11px] font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      className="text-xs font-semibold text-slate-400 hover:text-white transition"
                     >
                       New Question
                     </button>
                   </div>
-                  <div className="text-xs sm:text-sm text-[var(--text-primary)] whitespace-pre-wrap leading-relaxed">
+                  <div className="text-xs sm:text-sm text-slate-200 whitespace-pre-wrap leading-relaxed">
                     {askAnswer}
                   </div>
                 </div>

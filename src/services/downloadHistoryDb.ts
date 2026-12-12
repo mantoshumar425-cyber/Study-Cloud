@@ -1,3 +1,5 @@
+import type { DownloadSourceBranch } from './offlineLectureDb';
+
 export type DownloadHistoryStatus = 'downloaded' | 'deleted' | 'failed' | 'cancelled';
 
 export interface DownloadRetryTarget {
@@ -19,6 +21,10 @@ export interface DownloadRetryTarget {
   rawVideoUrl?: string;
   isLive?: boolean;
   urlType?: string;
+  branch?: DownloadSourceBranch;
+  instituteName?: string;
+  ref?: string;
+  isPdf?: boolean;
 }
 
 export interface DownloadHistoryItem {
@@ -26,9 +32,11 @@ export interface DownloadHistoryItem {
   title: string;
   batchName?: string;
   subjectName?: string;
+  branch?: DownloadSourceBranch;
+  instituteName?: string;
   thumbnail?: string;
   qualityLabel: string;
-  format: 'mp4' | 'm4a';
+  format: 'mp4' | 'm4a' | 'pdf';
   fileName: string;
   sizeBytes: number;
   durationSecs: number;
@@ -119,6 +127,7 @@ export function upsertDownloadHistory(entry: DownloadHistoryItem): void {
       thumbnail: entry.thumbnail || existing.thumbnail,
       batchName: entry.batchName || existing.batchName,
       subjectName: entry.subjectName || existing.subjectName,
+      branch: entry.branch || existing.branch,
     };
   } else {
     list.unshift(entry);
@@ -132,8 +141,10 @@ export function syncOfflineMetaToDownloadHistory(
     title: string;
     batchName?: string;
     subjectName?: string;
+    branch?: DownloadSourceBranch;
+    instituteName?: string;
     qualityLabel: string;
-    format: 'mp4' | 'm4a';
+    format: 'mp4' | 'm4a' | 'pdf';
     fileName: string;
     sizeBytes: number;
     durationSecs: number;
@@ -153,6 +164,8 @@ export function syncOfflineMetaToDownloadHistory(
         title: meta.title,
         batchName: meta.batchName,
         subjectName: meta.subjectName,
+        branch: meta.branch,
+        instituteName: meta.instituteName,
         thumbnail: meta.thumbnail,
         qualityLabel: meta.qualityLabel,
         format: meta.format,
@@ -182,8 +195,10 @@ export function markDownloadHistoryDeleted(
     title: string;
     batchName?: string;
     subjectName?: string;
+    branch?: DownloadSourceBranch;
+    instituteName?: string;
     qualityLabel: string;
-    format: 'mp4' | 'm4a';
+    format: 'mp4' | 'm4a' | 'pdf';
     fileName: string;
     sizeBytes: number;
     durationSecs: number;
@@ -213,6 +228,8 @@ export function markDownloadHistoryDeleted(
       title: fallbackMeta.title,
       batchName: fallbackMeta.batchName,
       subjectName: fallbackMeta.subjectName,
+      branch: fallbackMeta.branch,
+      instituteName: fallbackMeta.instituteName,
       thumbnail: fallbackMeta.thumbnail,
       qualityLabel: fallbackMeta.qualityLabel,
       format: fallbackMeta.format,
@@ -237,8 +254,10 @@ export function markManyDownloadHistoryDeleted(
     title: string;
     batchName?: string;
     subjectName?: string;
+    branch?: DownloadSourceBranch;
+    instituteName?: string;
     qualityLabel: string;
-    format: 'mp4' | 'm4a';
+    format: 'mp4' | 'm4a' | 'pdf';
     fileName: string;
     sizeBytes: number;
     durationSecs: number;
@@ -272,6 +291,7 @@ export function markManyDownloadHistoryDeleted(
       title: meta.title,
       batchName: meta.batchName,
       subjectName: meta.subjectName,
+      branch: meta.branch,
       thumbnail: meta.thumbnail,
       qualityLabel: meta.qualityLabel,
       format: meta.format,

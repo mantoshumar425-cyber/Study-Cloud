@@ -63,6 +63,8 @@ export const InfinityAdGateModal: React.FC<InfinityAdGateModalProps> = ({
   const [copiedSample, setCopiedSample] = useState(false);
 
   const adsenseLoadedRef = useRef(false);
+  const onUnlockedRef = useRef(onUnlocked);
+  onUnlockedRef.current = onUnlocked;
 
   useEffect(() => {
     if (!open) return;
@@ -85,7 +87,7 @@ export const InfinityAdGateModal: React.FC<InfinityAdGateModalProps> = ({
         setConfig(status.config);
         setSecondsLeft(status.config.countdownSeconds || 10);
         if (status.unlocked) {
-          onUnlocked(status.expiresAt);
+          onUnlockedRef.current(status.expiresAt);
         }
       } catch {
         if (!cancelled) {
@@ -113,7 +115,7 @@ export const InfinityAdGateModal: React.FC<InfinityAdGateModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [open, getIdToken, onUnlocked]);
+  }, [open, getIdToken]);
 
   // Countdown ticker while ad is active
   useEffect(() => {

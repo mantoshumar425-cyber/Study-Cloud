@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
+import { initializeFirestore, doc, getDocFromServer } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import firebaseConfig from '../../firebase-applet-config.json';
 
@@ -20,7 +20,12 @@ const resolvedFirebaseConfig = {
 const app = initializeApp(resolvedFirebaseConfig);
 
 // CRITICAL: Pass firestoreDatabaseId for named Enterprise Firestore database
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+// Force HTTP long-polling so preview iframes/proxies never stall for 10s on WebChannel
+export const db = initializeFirestore(
+  app,
+  { experimentalForceLongPolling: true },
+  firebaseConfig.firestoreDatabaseId
+);
 export const auth = getAuth(app);
 export const storage = getStorage(app);
 export const googleProvider = new GoogleAuthProvider();

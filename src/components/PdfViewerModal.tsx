@@ -27,6 +27,10 @@ import {
 import { buildPdfProxyUrl, downloadPdfFile, PDF_VIEWER_EVENT } from '../services/batchService';
 import { PdfBookmarkItem } from '../types';
 import { auth } from '../lib/firebase';
+import {
+  instituteFetch,
+  signInstituteProxyUrlClient,
+} from '../services/instituteLockService';
 
 const LOCAL_BOOKMARKS_KEY = 'studycloud_pdf_bookmarks_v1';
 
@@ -35,6 +39,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 interface PdfOpenDetail {
   url: string;
   title?: string;
+  ref?: string;
 }
 
 type ViewerMode = 'pdf' | 'image' | 'iframe';
@@ -323,6 +328,7 @@ export const PdfViewerModal: React.FC = () => {
   const [showBookmarksDrawer, setShowBookmarksDrawer] = useState(false);
   const [bookmarkNote, setBookmarkNote] = useState('');
   const [savingBookmark, setSavingBookmark] = useState(false);
+  const [signedExternalUrl, setSignedExternalUrl] = useState<string>('');
   const [containerSize, setContainerSize] = useState<{ w: number; h: number }>({
     w: typeof window !== 'undefined' ? window.innerWidth : 900,
     h: typeof window !== 'undefined' ? window.innerHeight : 700,
@@ -376,6 +382,7 @@ export const PdfViewerModal: React.FC = () => {
         setPdfRequest({
           url: detail.url,
           title: detail.title || 'Study Notes.pdf',
+          ref: detail.ref,
         });
         setViewerMode('pdf');
         setZoom(1);
@@ -423,7 +430,7 @@ export const PdfViewerModal: React.FC = () => {
   }, []);
 
   const loadPdfDocument = useCallback(
-    async (url: string, title: string) => {
+    async (url: string, title: string, ref?: string) => {
       setLoading(true);
       setError(null);
       setNumPages(0);
@@ -438,10 +445,11 @@ export const PdfViewerModal: React.FC = () => {
         loadingTaskRef.current = null;
       }
 
-      const proxyUrl = buildPdfProxyUrl(url, title, false);
+      const isLocalBlob = url.startsWith('blob:') || url.startsWith('data:');
+      const fetchTarget = isLocalBlob ? url : buildPdfProxyUrl(url, title, false, ref);
 
       try {
-        const res = await fetch(proxyUrl);
+        const res = isLocalBlob ? await fetch(fetchTarget) : await instituteFetch(fetchTarget);
         if (!res.ok) {
           throw new Error(`Could not load file (${res.status})`);
         }
@@ -517,8 +525,37 @@ export const PdfViewerModal: React.FC = () => {
       }
       return;
     }
-    void loadPdfDocument(pdfRequest.url, pdfRequest.title || 'Study Notes.pdf');
+    void loadPdfDocument(pdfRequest.url, pdfRequest.title || 'Study Notes.pdf', pdfRequest.ref);
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pdfRequest]);
+
+  useEffect(() => {
+    if (!pdfRequest) {
+      setSignedExternalUrl('');
+      return;
+    }
+    const isLocalBlob =
+      pdfRequest.url.startsWith('blob:') || pdfRequest.url.startsWith('data:');
+    if (isLocalBlob) {
+      setSignedExternalUrl(pdfRequest.url);
+      return;
+    }
+    const baseProxy = buildPdfProxyUrl(
+      pdfRequest.url,
+      pdfRequest.title || 'Study Notes.pdf',
+      false,
+      pdfRequest.ref
+    );
+    setSignedExternalUrl(baseProxy);
+    if (pdfRequest.ref && !/[?&]itok=/.test(baseProxy)) {
+      let cancelled = false;
+      void signInstituteProxyUrlClient(baseProxy, pdfRequest.ref).then((signed) => {
+        if (!cancelled && signed) setSignedExternalUrl(signed);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
   }, [pdfRequest]);
 
   useEffect(() => {
@@ -548,7 +585,11 @@ export const PdfViewerModal: React.FC = () => {
   if (!pdfRequest) return null;
 
   const title = pdfRequest.title || 'Study Notes.pdf';
-  const proxyUrl = buildPdfProxyUrl(pdfRequest.url, title, false);
+  const isLocalPdfUrl =
+    pdfRequest.url.startsWith('blob:') || pdfRequest.url.startsWith('data:');
+  const proxyUrl = isLocalPdfUrl
+    ? pdfRequest.url
+    : signedExternalUrl || buildPdfProxyUrl(pdfRequest.url, title, false, pdfRequest.ref);
   const currentPdfBookmarks = bookmarks.filter((b) => b.pdfUrl === pdfRequest.url);
   const isCurrentPageBookmarked = currentPdfBookmarks.some((b) => b.pageNumber === currentPage);
 
@@ -661,7 +702,7 @@ export const PdfViewerModal: React.FC = () => {
   const handleExplicitDownload = async () => {
     setDownloading(true);
     try {
-      await downloadPdfFile(pdfRequest.url, title);
+      await downloadPdfFile(pdfRequest.url, title, pdfRequest.ref);
       setDownloaded(true);
       setTimeout(() => setDownloaded(false), 2500);
     } catch {

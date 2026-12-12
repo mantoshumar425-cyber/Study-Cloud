@@ -102,8 +102,13 @@ export const BatchTestsPanel: React.FC<BatchTestsPanelProps> = ({
         setSelectedSubjectSlug(res.activeSubjectSlug);
       }
       setPwTopics(res.topics || []);
-      setQuizzes(res.quizzes || []);
-      setOfficialTests(res.officialTests || []);
+      const nextQuizzes = res.quizzes || [];
+      const nextOfficial = res.officialTests || [];
+      setQuizzes(nextQuizzes);
+      setOfficialTests(nextOfficial);
+      if (nextOfficial.length === 0 && nextQuizzes.length > 0) {
+        setTestSubTab('quizzes');
+      }
     } catch (err: any) {
       setError(err?.message || 'Could not load tests for this batch.');
     } finally {

@@ -8,7 +8,6 @@ import {
   Copy,
   Check,
   Loader2,
-  BookOpen,
   Calculator,
   HelpCircle,
   ListChecks,
@@ -24,7 +23,6 @@ import {
   Layers,
   CalendarClock,
   Target,
-  Plus,
   History,
   Download,
   ExternalLink,
@@ -33,12 +31,23 @@ import {
   RotateCw,
   CheckCircle2,
   XCircle,
+  Keyboard,
+  SquarePen,
+  ThumbsUp,
+  ThumbsDown,
+  SlidersHorizontal,
+  ArrowLeft,
+  Camera,
+  HeartHandshake,
+  MoreVertical,
+  GraduationCap,
 } from 'lucide-react';
 import {
   AiChatImage,
   AiChatMessage,
   AiFlashcardItem,
   AiInteractiveMcq,
+  AiPersonaId,
   AiSavedThread,
   AiStudyContext,
   AiStudyLanguage,
@@ -63,10 +72,12 @@ import {
   synthesizeAiSpeech,
   transcribeVoiceDoubt,
 } from '../services/aiService';
-import { STUDY_CLOUD_LOGO } from './Sidebar';
+import { getAiPersonaMeta } from '../data/aiPersonas';
+import { useAuth } from '../contexts/AuthContext';
 
 interface StudyAiPanelProps {
   variant?: 'page' | 'drawer';
+  aiPersona?: AiPersonaId;
   context?: AiStudyContext;
   scopeKey?: string;
   initialPrompt?: string | null;
@@ -77,16 +88,38 @@ interface StudyAiPanelProps {
 const MODE_OPTIONS: Array<{
   id: AiStudyMode;
   label: string;
+  badge?: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'doubt', label: 'Doubt Solver', icon: HelpCircle },
-  { id: 'formula', label: 'Formula Sheet', icon: Calculator },
+  { id: 'doubt', label: 'Academic', icon: GraduationCap },
+  { id: 'emotional', label: 'Emotional Support', badge: 'New', icon: HeartHandshake },
+  { id: 'pdf-bank', label: 'PDF Bank', icon: FileText },
   { id: 'quiz', label: 'Interactive Quiz', icon: ListChecks },
   { id: 'flashcards', label: 'Flashcards', icon: Layers },
-  { id: 'summary', label: 'Quick Revision', icon: FileText },
+  { id: 'formula', label: 'Formula Sheet', icon: Calculator },
   { id: 'planner', label: 'Study Planner', icon: CalendarClock },
   { id: 'pyq', label: 'PYQ Traps', icon: Target },
 ];
+
+const AI_GURU_DOODLE_SVG = encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="220" height="220" viewBox="0 0 220 220" fill="none" stroke="#CBD5E1" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" opacity="0.45">
+    <path d="M22 36h26v20H22z M35 36v20 M22 42h26"/>
+    <circle cx="96" cy="40" r="14"/>
+    <path d="M84 34c8 6 16 6 24 0 M96 26v28 M82 40h28"/>
+    <path d="M164 24l18 10-18 10-18-10z M152 37v10c6 5 18 5 24 0V37"/>
+    <rect x="26" y="102" width="22" height="28" rx="3"/>
+    <path d="M31 109h12 M31 116h12 M31 123h8"/>
+    <circle cx="108" cy="118" r="13"/>
+    <path d="M108 100c3-4 8-5 11-2 M104 114c2-2 6-2 8 0"/>
+    <path d="M172 104l22 8-12 20-4-11-6-17z"/>
+    <path d="M28 176l18-18 8 8-18 18-10 2z"/>
+    <path d="M98 170h26l-26 26v-26z M104 180v10h10"/>
+    <circle cx="176" cy="176" r="14"/>
+    <path d="M166 168l20 16 M186 168l-20 16"/>
+  </svg>`
+);
+
+const AI_GURU_WALLPAPER = `url("data:image/svg+xml,${AI_GURU_DOODLE_SVG}")`;
 
 const DEPTH_OPTIONS: Array<{
   id: AiThinkingDepth;
@@ -96,7 +129,7 @@ const DEPTH_OPTIONS: Array<{
 }> = [
   { id: 'fast', label: 'Fast', hint: 'Instant concise solution', icon: Zap },
   { id: 'balanced', label: 'Smart', hint: 'Balanced step-by-step', icon: Sparkles },
-  { id: 'deep', label: 'Deep', hint: 'Max JEE/NEET reasoning', icon: Brain },
+  { id: 'deep', label: 'Deep', hint: 'Maximum step-by-step reasoning', icon: Brain },
 ];
 
 const LANG_OPTIONS: Array<{ id: AiStudyLanguage; label: string }> = [
@@ -408,12 +441,25 @@ function FlashcardDeckWidget({ cards }: { cards: AiFlashcardItem[] }) {
 
 export const StudyAiPanel: React.FC<StudyAiPanelProps> = ({
   variant = 'page',
+  aiPersona = 'study-cloud',
   context,
   scopeKey = 'global',
   initialPrompt,
   onConsumeInitialPrompt,
   onClose,
 }) => {
+  const { profile } = useAuth();
+  const personaMeta = getAiPersonaMeta(aiPersona);
+  const isAiGuruHome = aiPersona === 'study-cloud';
+
+  const studentFirstName = (() => {
+    const raw =
+      profile?.displayName?.trim() ||
+      (typeof window !== 'undefined' ? localStorage.getItem('studycloud_player_name_v1')?.trim() : '') ||
+      'Scholar';
+    return raw.split(/\s+/)[0] || 'Scholar';
+  })();
+
   const [messages, setMessages] = useState<AiChatMessage[]>(() => getStoredAiHistory(scopeKey));
   const [savedThreads, setSavedThreads] = useState<AiSavedThread[]>(() => getSavedAiThreads(scopeKey));
   const [showThreadsMenu, setShowThreadsMenu] = useState(false);
@@ -436,14 +482,22 @@ export const StudyAiPanel: React.FC<StudyAiPanelProps> = ({
   const [recordSecs, setRecordSecs] = useState(0);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recordTimerRef = useRef<number | null>(null);
+  const autoSendVoiceRef = useRef(false);
 
   // Audio playback (gemini-3.8-flash-lite-tts)
   const [playingMsgId, setPlayingMsgId] = useState<string | null>(null);
   const [loadingTtsId, setLoadingTtsId] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
+  // Drawer & AI Guru UI states
+  const [composerExpanded, setComposerExpanded] = useState(variant === 'page' || isAiGuruHome);
+  const [showToolsTray, setShowToolsTray] = useState(false);
+  const [feedbackMap, setFeedbackMap] = useState<Record<string, 'up' | 'down'>>({});
+  const [openBubbleMenuId, setOpenBubbleMenuId] = useState<string | null>(null);
+
   const abortControllerRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -490,40 +544,44 @@ export const StudyAiPanel: React.FC<StudyAiPanelProps> = ({
       context?.lectureTitle ||
       context?.topicName ||
       context?.subjectName ||
-      'Electrostatics / Rotational Motion';
-    return [
-      {
-        label: 'Deep Concept + Example',
-        mode: 'doubt' as AiStudyMode,
-        text: `${topicTarget} ka core concept crystal-clear samjhao with 1 solved JEE/NEET numerical.`,
-      },
-      {
-        label: 'Formula & Shortcuts',
-        mode: 'formula' as AiStudyMode,
-        text: `${topicTarget} ke sabhi important formulas, SI units aur shortcut tricks table me do.`,
-      },
-      {
-        label: 'Interactive 5-Q Quiz',
-        mode: 'quiz' as AiStudyMode,
-        text: topicTarget,
-      },
-      {
-        label: 'Flip Flashcards',
-        mode: 'flashcards' as AiStudyMode,
-        text: topicTarget,
-      },
-      {
-        label: '7-Day Study Planner',
-        mode: 'planner' as AiStudyMode,
-        text: `${topicTarget} complete + revise karne ke liye 7-day smart study & PYQ roadmap banao.`,
-      },
-      {
-        label: 'PYQ Traps Analyzer',
-        mode: 'pyq' as AiStudyMode,
-        text: `${topicTarget} ke most repeated PYQ concepts aur silly mistake traps batao.`,
-      },
-    ];
+      personaMeta.defaultTopic;
+    return personaMeta.buildQuickPrompts(topicTarget);
   })();
+
+  const aiGuruStarterCards = [
+    {
+      id: 'starter-rapid',
+      dateLabel: 'Rapid Fire',
+      timeLabel: '11:48 PM',
+      text: `Hi ${studentFirstName}, Main ek rapid-fire round start karun? Tum bas subject btao - Physics, Chem, Bio ya Maths!`,
+      prompt: `Start a fast rapid-fire question round for me! Ask me one Physics/Chemistry/Maths/Bio question at a time and check my answer.`,
+      mode: 'doubt' as AiStudyMode,
+    },
+    {
+      id: 'starter-challenge',
+      dateLabel: 'Challenge',
+      timeLabel: '06:28 PM',
+      text: `Hi ${studentFirstName}, Challenge time! Ek aisi question doon jo 90% log galat karte hain?`,
+      prompt: `Give me 1 super tricky high-yield conceptual question that 90% students get wrong, wait for my thinking or explain the hidden trap clearly.`,
+      mode: 'doubt' as AiStudyMode,
+    },
+    {
+      id: 'starter-speed',
+      dateLabel: 'Speed Test',
+      timeLabel: '09:04 PM',
+      text: `Hi ${studentFirstName}, Want to do a 60-second speed test? Just say a subject and I'll throw questions!`,
+      prompt: context?.topicName || context?.subjectName || 'High-Yield Speed Test Mixed Science & Maths',
+      mode: 'quiz' as AiStudyMode,
+    },
+    {
+      id: 'starter-battle',
+      dateLabel: 'Today',
+      timeLabel: '10:51 PM',
+      text: `Hi ${studentFirstName}, Ready for a quiz battle? Let's see if you can get all 3 correct in a row.`,
+      prompt: context?.topicName || context?.subjectName || '3-Question Streak Quiz Battle',
+      mode: 'quiz' as AiStudyMode,
+    },
+  ];
 
   const handlePickImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -538,7 +596,7 @@ export const StudyAiPanel: React.FC<StudyAiPanelProps> = ({
     }
   };
 
-  const handleToggleVoiceInput = async () => {
+  const handleToggleVoiceInput = async (autoSend = false) => {
     if (isRecording) {
       recorderRef.current?.stop();
       return;
@@ -548,6 +606,7 @@ export const StudyAiPanel: React.FC<StudyAiPanelProps> = ({
       return;
     }
 
+    autoSendVoiceRef.current = autoSend;
     setErrorMsg(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -573,7 +632,14 @@ export const StudyAiPanel: React.FC<StudyAiPanelProps> = ({
         setIsTranscribing(true);
         try {
           const text = await transcribeVoiceDoubt(blob);
-          setInput((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text));
+          const cleaned = text.trim();
+          if (cleaned) {
+            if (autoSendVoiceRef.current) {
+              void handleSend(cleaned);
+            } else {
+              setInput((prev) => (prev.trim() ? `${prev.trim()} ${cleaned}` : cleaned));
+            }
+          }
         } catch (err: any) {
           setErrorMsg(err?.message || 'Voice transcription failed.');
         } finally {
@@ -696,6 +762,7 @@ export const StudyAiPanel: React.FC<StudyAiPanelProps> = ({
           kind: activeMode,
           language,
           context,
+          persona: aiPersona,
           image: activeImage,
           signal: controller.signal,
         });
@@ -718,6 +785,7 @@ export const StudyAiPanel: React.FC<StudyAiPanelProps> = ({
         const result = await streamStudyAi({
           messages: nextHistory,
           context,
+          persona: aiPersona,
           mode: activeMode,
           language,
           thinkingDepth,
@@ -753,7 +821,7 @@ export const StudyAiPanel: React.FC<StudyAiPanelProps> = ({
           ]);
         }
       } else {
-        setErrorMsg(err?.message || 'Study Cloud AI se response nahi aa paya. Dobara try karein.');
+        setErrorMsg(err?.message || `${personaMeta.title} se response nahi aa paya. Dobara try karein.`);
       }
     } finally {
       setIsSending(false);
@@ -801,6 +869,17 @@ export const StudyAiPanel: React.FC<StudyAiPanelProps> = ({
     setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1800);
   };
 
+  const toggleFeedback = (id: string, value: 'up' | 'down') => {
+    setFeedbackMap((prev) => {
+      if (prev[id] === value) {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      }
+      return { ...prev, [id]: value };
+    });
+  };
+
   const hasContext = Boolean(
     context?.batchName || context?.subjectName || context?.topicName || context?.lectureTitle
   );
@@ -811,396 +890,775 @@ export const StudyAiPanel: React.FC<StudyAiPanelProps> = ({
     return -1;
   })();
 
+  const greetingText = personaMeta.greeting;
+  const drawerHeaderTitle = personaMeta.drawerHeaderTitle;
+
+  const formatDateDivider = (ts?: number) => {
+    const d = ts ? new Date(ts) : new Date();
+    const today = new Date();
+    if (d.toDateString() === today.toDateString()) return 'Today';
+    return d.toLocaleDateString('en-US', { month: 'long', day: '2-digit', year: 'numeric' });
+  };
+
+  const formatMsgTime = (ts?: number) => {
+    const d = ts ? new Date(ts) : new Date();
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  };
+
+  const handleListenText = async (itemId: string, spokenText: string) => {
+    if (playingMsgId === itemId) {
+      audioRef.current?.pause();
+      audioRef.current = null;
+      setPlayingMsgId(null);
+      return;
+    }
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
+      setPlayingMsgId(null);
+    }
+    if (!spokenText.trim()) return;
+    setLoadingTtsId(itemId);
+    setErrorMsg(null);
+    try {
+      const dataUrl = await synthesizeAiSpeech(spokenText, language);
+      const audio = new Audio(dataUrl);
+      audioRef.current = audio;
+      setPlayingMsgId(itemId);
+      audio.onended = () => {
+        setPlayingMsgId(null);
+        audioRef.current = null;
+      };
+      audio.onerror = () => {
+        setPlayingMsgId(null);
+        audioRef.current = null;
+      };
+      await audio.play();
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Audio playback failed.');
+      setPlayingMsgId(null);
+    } finally {
+      setLoadingTtsId(null);
+    }
+  };
+
+  const renderMentorAvatar = () => (
+    <div className="h-8 w-8 shrink-0 overflow-hidden rounded-full bg-[#DCE4FF] ring-1 ring-[#C7D2FE] shadow-sm">
+      <img
+        src={
+          isAiGuruHome
+            ? '/assets/aistudio/Screenshot_2026_1126_234908_5c427dc1.png'
+            : personaMeta.logoUrl
+        }
+        alt={personaMeta.title}
+        referrerPolicy="no-referrer"
+        className={
+          isAiGuruHome
+            ? 'h-full w-full rounded-full object-cover scale-[2.02] -translate-x-[1.5%]'
+            : 'h-full w-full rounded-full object-cover'
+        }
+      />
+    </div>
+  );
+
+  // Isolate crisp light-paper typography tokens inside the white + lavender Ask AI workspace
+  const lightCanvasVars = {
+    '--text-primary': '#181A22',
+    '--text-secondary': '#4B5563',
+    '--bg-primary': '#FFFFFF',
+    '--bg-secondary': '#ECEFFB',
+    '--bg-tertiary': '#F3F5FC',
+    '--card-bg': '#FFFFFF',
+    '--card-border': '#E2E6F3',
+  } as React.CSSProperties;
+
   return (
     <div
+      style={lightCanvasVars}
+      onClick={() => {
+        if (openBubbleMenuId) setOpenBubbleMenuId(null);
+      }}
       className={
         variant === 'page'
-          ? 'mx-auto flex h-[calc(100dvh-9rem)] sm:h-[calc(100dvh-6.5rem)] max-w-5xl flex-col overflow-hidden rounded-3xl border border-[var(--card-border)] bg-[var(--card-bg)] shadow-sm'
-          : 'flex h-full w-full flex-col overflow-hidden bg-[var(--bg-primary)] text-[var(--text-primary)]'
+          ? 'mx-auto flex h-[calc(100dvh-8.5rem)] sm:h-[calc(100dvh-6.2rem)] max-w-4xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white text-[#181A22] shadow-sm'
+          : 'flex h-full w-full flex-col overflow-hidden bg-white text-[#181A22]'
       }
     >
-      {/* Header Bar */}
-      <div className="relative flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--card-border)] bg-[var(--bg-secondary)] px-3.5 py-2.5">
+      {/* Top Bar: Clean White Header for AI Guru Home; Dark Institute-Branded Header for Institute Lecture AI */}
+      <div
+        className={`relative flex shrink-0 items-center justify-between gap-2 px-4 py-3 ${
+          isAiGuruHome
+            ? 'border-b border-slate-100 bg-white text-[#181A22]'
+            : 'bg-[#0B0C10] text-white'
+        }`}
+      >
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="h-9 w-9 shrink-0 overflow-hidden rounded-xl ring-1 ring-slate-200 dark:ring-white/15 shadow-sm bg-blue-600">
-            <img
-              src={STUDY_CLOUD_LOGO}
-              alt="Study Cloud AI"
-              className="h-full w-full object-cover"
-            />
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <h2 className="text-sm sm:text-base font-extrabold text-[var(--text-primary)] truncate">
-                Study Cloud AI
-              </h2>
-              <span className="rounded-md bg-[var(--primary-color)]/15 px-1.5 py-0.5 text-[10px] font-extrabold text-[var(--primary-color)]">
-                PRO
-              </span>
-            </div>
-            <p className="text-[11px] text-[var(--text-secondary)] truncate">
-              {hasContext
-                ? [context?.subjectName, context?.topicName, context?.lectureTitle]
-                    .filter(Boolean)
-                    .join(' · ') || context?.batchName
-                : 'Adaptive Reasoning · Voice · Web Search · Quizzes'}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-          {/* Language Switcher */}
-          <div className="flex items-center rounded-xl border border-[var(--card-border)] bg-[var(--bg-tertiary)] p-0.5 text-[10px] sm:text-[11px] font-bold">
-            {LANG_OPTIONS.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => handleLanguageChange(opt.id)}
-                className={`rounded-lg px-2 py-1 transition ${
-                  language === opt.id
-                    ? 'bg-[var(--primary-color)] text-white shadow-sm'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-
-          {/* New Doubt Session */}
-          <button
-            type="button"
-            onClick={handleNewChat}
-            className="flex h-8 items-center gap-1 rounded-xl border border-[var(--card-border)] bg-[var(--bg-tertiary)] px-2 text-[11px] font-bold text-[var(--text-primary)] hover:border-[var(--primary-color)] transition"
-            title="Start New Doubt Session"
-          >
-            <Plus className="h-3.5 w-3.5 text-[var(--primary-color)]" />
-            <span className="hidden sm:inline">New</span>
-          </button>
-
-          {/* Saved Sessions History */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setShowThreadsMenu((s) => !s)}
-              className={`flex h-8 w-8 items-center justify-center rounded-xl border transition ${
-                showThreadsMenu
-                  ? 'border-[var(--primary-color)] bg-[var(--primary-color)]/15 text-[var(--primary-color)]'
-                  : 'border-[var(--card-border)] bg-[var(--bg-tertiary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-              title="Saved AI Doubt Sessions"
-            >
-              <History className="h-3.5 w-3.5" />
-            </button>
-
-            {showThreadsMenu && (
-              <div className="absolute right-0 top-10 z-50 w-72 rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-2.5 shadow-2xl space-y-1.5">
-                <div className="flex items-center justify-between px-1.5 pb-1 border-b border-[var(--card-border)]">
-                  <span className="text-[11px] font-extrabold text-[var(--text-primary)]">
-                    Recent Doubt Sessions
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowThreadsMenu(false)}
-                    className="text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-                {savedThreads.length === 0 ? (
-                  <p className="px-2 py-3 text-center text-[11px] text-[var(--text-secondary)]">
-                    Tap + New anytime to save current chat &amp; start fresh.
-                  </p>
-                ) : (
-                  <div className="max-h-56 overflow-y-auto space-y-1">
-                    {savedThreads.map((thr) => (
-                      <div
-                        key={thr.id}
-                        onClick={() => handleLoadThread(thr)}
-                        className="group flex cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 hover:bg-[var(--bg-secondary)] transition"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="text-xs font-bold text-[var(--text-primary)] truncate">
-                            {thr.title}
-                          </div>
-                          <div className="text-[10px] text-[var(--text-secondary)]">
-                            {thr.messages.length} msgs · {new Date(thr.updatedAt).toLocaleDateString()}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={(e) => handleDeleteThread(e, thr.id)}
-                          className="rounded-lg p-1 text-[var(--text-secondary)] hover:text-red-600 dark:hover:text-red-400"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
-          {messages.length > 0 && (
-            <>
-              <button
-                type="button"
-                onClick={() =>
-                  exportAiConversationMarkdown(
-                    messages,
-                    context?.topicName || context?.subjectName || 'Study Cloud AI Notes'
-                  )
-                }
-                className="flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--card-border)] bg-[var(--bg-tertiary)] text-[var(--text-secondary)] hover:border-[var(--primary-color)] hover:text-[var(--primary-color)] transition"
-                title="Download Notes (.md)"
-              >
-                <Download className="h-3.5 w-3.5" />
-              </button>
-
-              <button
-                type="button"
-                onClick={handleClear}
-                className="flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--card-border)] bg-[var(--bg-tertiary)] text-[var(--text-secondary)] hover:text-red-600 dark:hover:text-red-400 transition"
-                title="Clear Chat"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            </>
-          )}
-
-          {onClose && (
+          {isAiGuruHome && onClose ? (
             <button
               type="button"
               onClick={onClose}
-              className="flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--card-border)] bg-[var(--bg-tertiary)] text-[var(--text-primary)] hover:border-[var(--primary-color)] transition"
-              title="Close Study Cloud AI"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#181A22] hover:bg-slate-100 transition"
+              title="Back"
+              aria-label="Back"
             >
-              <X className="h-4 w-4" />
+              <ArrowLeft className="h-5 w-5" />
             </button>
-          )}
-        </div>
-      </div>
-
-      {/* Mode Selector + Thinking Depth + Web Search Controls */}
-      <div className="shrink-0 border-b border-[var(--card-border)] bg-[var(--bg-primary)]/60 px-3 sm:px-4 py-2 space-y-2">
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-          {MODE_OPTIONS.map((m) => {
-            const Icon = m.icon;
-            const active = mode === m.id;
-            return (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => setMode(m.id)}
-                className={`flex shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px] font-bold transition ${
-                  active
-                    ? 'bg-[var(--primary-color)] text-white shadow-sm'
-                    : 'border border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                <span>{m.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          {/* Thinking Depth Selector */}
-          <div className="flex items-center gap-1 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-0.5 text-[10px] font-bold">
-            {DEPTH_OPTIONS.map((d) => {
-              const DIcon = d.icon;
-              const active = thinkingDepth === d.id;
-              return (
-                <button
-                  key={d.id}
-                  type="button"
-                  onClick={() => handleDepthChange(d.id)}
-                  title={d.hint}
-                  className={`flex items-center gap-1 rounded-lg px-2 py-1 transition ${
-                    active
-                      ? 'bg-[var(--primary-color)] text-white shadow-sm'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  <DIcon className="h-3 w-3" />
-                  <span>{d.label}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="flex items-center gap-2 min-w-0">
-            {hasContext && context?.batchName && (
-              <div className="hidden md:flex items-center gap-1 text-[11px] text-[var(--text-secondary)] truncate max-w-[210px]">
-                <BookOpen className="h-3.5 w-3.5 shrink-0 text-[var(--primary-color)]" />
-                <span className="font-semibold text-[var(--text-primary)] truncate">
-                  {context.batchName}
-                </span>
-              </div>
-            )}
-
-            {/* Live Web Grounding Toggle */}
-            <button
-              type="button"
-              onClick={() => setUseWebSearch((w) => !w)}
-              title="Enable live Google Web Search for latest syllabus, NTA dates & facts"
-              className={`flex items-center gap-1 rounded-xl border px-2.5 py-1 text-[10px] font-bold transition ${
-                useWebSearch
-                  ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                  : 'border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <Globe className="h-3 w-3" />
-              <span>Web Grounding {useWebSearch ? 'ON' : 'OFF'}</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Chat Messages Area */}
-      <div className="flex-1 overflow-y-auto px-3 sm:px-5 py-4 space-y-4">
-        {messages.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center text-center py-4 px-2">
-            <div className="mb-3 h-14 w-14 overflow-hidden rounded-2xl ring-2 ring-[var(--primary-color)]/70 shadow-lg bg-blue-600">
+          ) : (
+            <div className="h-7 w-7 shrink-0 overflow-hidden rounded-full bg-[#C7D2FE] ring-1 ring-white/20">
               <img
-                src={STUDY_CLOUD_LOGO}
-                alt="Study Cloud AI"
+                src={personaMeta.logoUrl}
+                alt={personaMeta.title}
+                referrerPolicy="no-referrer"
                 className="h-full w-full object-cover"
               />
             </div>
-            <h3 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)]">
-              Study Cloud AI — Advanced Exam Mentor
-            </h3>
-            <p className="mt-1 max-w-lg text-xs text-[var(--text-secondary)] leading-relaxed">
-              Type karein, microphone se bolein, ya question photo upload karein. Real-time streaming answers, Deep JEE/NEET reasoning, live Web Search, Interactive MCQ drills &amp; Flashcards yahin milenge.
-            </p>
+          )}
 
-            {/* Quick Start Prompts */}
-            <div className="mt-4 grid w-full max-w-2xl grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-left">
-              {quickPrompts.map((qp) => (
-                <button
-                  key={qp.label}
-                  type="button"
-                  onClick={() => handleSend(qp.text, qp.mode)}
-                  className="group rounded-2xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-3 transition hover:border-[var(--primary-color)] hover:bg-[var(--bg-tertiary)]"
-                >
-                  <div className="text-xs font-extrabold text-[var(--primary-color)]">{qp.label}</div>
-                  <div className="mt-0.5 text-[11px] text-[var(--text-secondary)] line-clamp-2">
-                    {qp.text}
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h2
+                className={`font-['Sora'] truncate font-extrabold ${
+                  isAiGuruHome
+                    ? 'text-base sm:text-lg tracking-tight text-[#181A22]'
+                    : 'text-sm sm:text-[15px] tracking-wide text-white'
+                }`}
+              >
+                {isAiGuruHome ? personaMeta.title : drawerHeaderTitle}
+              </h2>
+              {!isAiGuruHome && (
+                <span className="shrink-0 rounded-md bg-[#4F46E5] px-1.5 py-0.5 text-[9px] font-extrabold text-white">
+                  {personaMeta.badge}
+                </span>
+              )}
+            </div>
+            {(variant === 'page' || !isAiGuruHome) && hasContext && (
+              <p
+                className={`text-[11px] truncate ${
+                  isAiGuruHome ? 'text-slate-500' : 'text-neutral-400'
+                }`}
+              >
+                {[context?.subjectName, context?.topicName, context?.lectureTitle]
+                  .filter(Boolean)
+                  .join(' · ') || context?.batchName}
+              </p>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          {messages.length > 0 && (
+            <button
+              type="button"
+              onClick={handleNewChat}
+              className={`flex h-8 w-8 items-center justify-center rounded-full transition ${
+                isAiGuruHome
+                  ? 'text-slate-600 hover:bg-slate-100 hover:text-[#4F46E5]'
+                  : 'text-neutral-300 hover:bg-white/10 hover:text-white'
+              }`}
+              title="New Chat"
+            >
+              <SquarePen className="h-4 w-4" />
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setShowToolsTray((prev) => !prev)}
+            className={`flex h-8 w-8 items-center justify-center rounded-full transition ${
+              showToolsTray
+                ? 'bg-[#4F46E5] text-white'
+                : isAiGuruHome
+                ? 'text-slate-600 hover:bg-slate-100 hover:text-[#181A22]'
+                : 'text-neutral-300 hover:bg-white/10 hover:text-white'
+            }`}
+            title="Study Language, Depth, Web Search & History"
+          >
+            <SlidersHorizontal className="h-4 w-4" />
+          </button>
+
+          {onClose && !isAiGuruHome && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex h-8 w-8 items-center justify-center rounded-full text-neutral-300 hover:bg-white/10 hover:text-white transition"
+              title={`Close ${personaMeta.title}`}
+              aria-label="Close Ask AI"
+            >
+              <X className="h-4.5 w-4.5" />
+            </button>
+          )}
+        </div>
+
+        {showThreadsMenu && (
+          <div className="absolute right-3 top-13 z-50 w-72 rounded-2xl border border-slate-200 bg-white p-2.5 text-[#181A22] shadow-2xl space-y-1.5">
+            <div className="flex items-center justify-between px-1.5 pb-1 border-b border-slate-100">
+              <span className="text-[11px] font-extrabold text-[#181A22]">
+                Recent Doubt Sessions
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowThreadsMenu(false)}
+                className="text-slate-400 hover:text-slate-700"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            {savedThreads.length === 0 ? (
+              <p className="px-2 py-3 text-center text-[11px] text-slate-500">
+                Tap New Chat anytime to save current chat &amp; start fresh.
+              </p>
+            ) : (
+              <div className="max-h-56 overflow-y-auto space-y-1">
+                {savedThreads.map((thr) => (
+                  <div
+                    key={thr.id}
+                    onClick={() => handleLoadThread(thr)}
+                    className="group flex cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 hover:bg-[#ECEFFB] transition"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-bold text-[#181A22] truncate">
+                        {thr.title}
+                      </div>
+                      <div className="text-[10px] text-slate-500">
+                        {thr.messages.length} msgs · {new Date(thr.updatedAt).toLocaleDateString()}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => handleDeleteThread(e, thr.id)}
+                      className="rounded-lg p-1 text-slate-400 hover:text-red-600"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
                   </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Expandable Study Settings / Language / Depth / History Tray */}
+      {showToolsTray && (
+        <div className="shrink-0 border-b border-slate-200/80 bg-[#F8F9FD] px-3 py-2 space-y-2">
+          {!isAiGuruHome && (
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              {MODE_OPTIONS.map((m) => {
+                const Icon = m.icon;
+                const active = mode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setMode(m.id)}
+                    className={`flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-bold transition whitespace-nowrap ${
+                      active
+                        ? 'bg-[#4F46E5] text-white shadow-sm'
+                        : 'border border-slate-200 bg-white text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Icon className="h-3 w-3" />
+                    <span>{m.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white p-0.5 text-[10px] font-bold">
+              {LANG_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => handleLanguageChange(opt.id)}
+                  className={`rounded-md px-2 py-0.5 transition ${
+                    language === opt.id
+                      ? 'bg-[#4F46E5] text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {opt.label}
                 </button>
               ))}
             </div>
+
+            <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white p-0.5 text-[10px] font-bold">
+              {DEPTH_OPTIONS.map((d) => {
+                const DIcon = d.icon;
+                const active = thinkingDepth === d.id;
+                return (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => handleDepthChange(d.id)}
+                    title={d.hint}
+                    className={`flex items-center gap-1 rounded-md px-2 py-0.5 transition ${
+                      active
+                        ? 'bg-[#4F46E5] text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <DIcon className="h-3 w-3" />
+                    <span>{d.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setUseWebSearch((w) => !w)}
+                className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-bold transition ${
+                  useWebSearch
+                    ? 'border-emerald-500/50 bg-emerald-50 text-emerald-700'
+                    : 'border-slate-200 bg-white text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Globe className="h-3 w-3" />
+                <span>Web {useWebSearch ? 'ON' : 'OFF'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowThreadsMenu((s) => !s)}
+                className="flex h-6 w-6 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:text-[#4F46E5]"
+                title="Saved Doubt Sessions"
+              >
+                <History className="h-3.5 w-3.5" />
+              </button>
+
+              {messages.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      exportAiConversationMarkdown(
+                        messages,
+                        context?.topicName || context?.subjectName || `${personaMeta.title} Notes`,
+                        aiPersona
+                      )
+                    }
+                    className="flex h-6 w-6 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:text-[#4F46E5]"
+                    title="Download Notes (.md)"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleClear}
+                    className="flex h-6 w-6 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:text-red-600"
+                    title="Clear Chat"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </>
+              )}
+            </div>
           </div>
+        </div>
+      )}
+
+      {/* Main Conversation Canvas: AI Guru Faint Educational Doodle Backdrop or Crisp Dotted Paper */}
+      <div
+        className={`flex-1 overflow-y-auto px-3.5 sm:px-5 py-4 space-y-4 ${
+          isAiGuruHome ? 'bg-[#F7F8FC]' : 'bg-white'
+        }`}
+        style={
+          isAiGuruHome
+            ? {
+                backgroundImage: AI_GURU_WALLPAPER,
+                backgroundRepeat: 'repeat',
+                backgroundSize: '220px 220px',
+              }
+            : {
+                backgroundImage: 'radial-gradient(#EEF1FA 2.2px, transparent 2.2px)',
+                backgroundSize: '26px 26px',
+              }
+        }
+      >
+        {messages.length === 0 ? (
+          isAiGuruHome ? (
+            /* AI GURU HOME FEED MATCHING REFERENCE SCREENSHOT */
+            <div className="space-y-4">
+              <div className="flex justify-center">
+                <span className="rounded-full bg-[#DCE1EC]/85 px-3.5 py-1 text-[11px] font-semibold text-[#5B6478]">
+                  Today
+                </span>
+              </div>
+
+              {aiGuruStarterCards.map((card) => {
+                const fb = feedbackMap[card.id];
+                const isMenuOpen = openBubbleMenuId === card.id;
+                const isSpeaking = playingMsgId === card.id;
+                const isLoadingAudio = loadingTtsId === card.id;
+                return (
+                  <div key={card.id} className="space-y-1.5">
+                    <div className="flex items-start gap-2.5">
+                      {renderMentorAvatar()}
+                      <div className="relative flex flex-1 items-start gap-2 min-w-0 max-w-[88%]">
+                        <button
+                          type="button"
+                          onClick={() => void handleSend(card.prompt, card.mode)}
+                          className="flex-1 rounded-2xl rounded-tl-sm border border-slate-200/70 bg-white px-4 py-3 text-left text-[13px] sm:text-sm font-medium leading-relaxed text-[#181A22] shadow-[0_2px_10px_rgba(15,23,42,0.05)] hover:border-[#4F46E5]/50 hover:shadow-md transition"
+                        >
+                          {card.text}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setOpenBubbleMenuId((prev) => (prev === card.id ? null : card.id));
+                          }}
+                          className="mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-slate-200/80 bg-white text-slate-600 shadow-sm hover:text-[#4F46E5] transition"
+                          aria-label="Message actions"
+                        >
+                          <MoreVertical className="h-3.5 w-3.5" />
+                        </button>
+
+                        {isMenuOpen && (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="absolute right-0 top-9 z-30 w-44 rounded-xl border border-slate-200 bg-white p-1.5 text-xs font-semibold text-[#181A22] shadow-xl"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenBubbleMenuId(null);
+                                void handleSend(card.prompt, card.mode);
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[#EEF2FF] text-[#4F46E5]"
+                            >
+                              <Sparkles className="h-3.5 w-3.5" />
+                              <span>Start This Round</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenBubbleMenuId(null);
+                                void handleListenText(card.id, card.text);
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-100"
+                            >
+                              {isLoadingAudio ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : isSpeaking ? (
+                                <VolumeX className="h-3.5 w-3.5" />
+                              ) : (
+                                <Volume2 className="h-3.5 w-3.5" />
+                              )}
+                              <span>{isSpeaking ? 'Stop Audio' : 'Listen'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                handleCopy(card.id, card.text);
+                                setOpenBubbleMenuId(null);
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-100"
+                            >
+                              <Copy className="h-3.5 w-3.5" />
+                              <span>Copy Text</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pl-10 pr-9 text-[11px] text-slate-500">
+                      <span>{card.timeLabel}</span>
+                      <div className="flex items-center gap-2">
+                        <span>Was this helpful?</span>
+                        <button
+                          type="button"
+                          onClick={() => toggleFeedback(card.id, 'up')}
+                          className={`transition ${
+                            fb === 'up' ? 'text-[#4F46E5]' : 'text-slate-600 hover:text-[#181A22]'
+                          }`}
+                          aria-label="Helpful"
+                        >
+                          <ThumbsUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => toggleFeedback(card.id, 'down')}
+                          className={`transition ${
+                            fb === 'down' ? 'text-red-500' : 'text-slate-500 hover:text-[#181A22]'
+                          }`}
+                          aria-label="Not helpful"
+                        >
+                          <ThumbsDown className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            /* INSTITUTE LECTURE AI WELCOME + LECTURE-SPECIFIC CHIPS */
+            <div className="space-y-4">
+              <div className="flex items-start gap-2.5">
+                {renderMentorAvatar()}
+                <div className="space-y-2 max-w-[85%]">
+                  <div className="flex items-start gap-2.5 rounded-2xl rounded-tl-sm bg-[#ECEFFB] px-3.5 py-2.5 text-[13px] sm:text-sm font-medium leading-snug text-[#181A22]">
+                    <span className="flex-1">{greetingText}</span>
+                    <button
+                      type="button"
+                      onClick={() => void handleListenText('greeting', greetingText)}
+                      disabled={loadingTtsId === 'greeting'}
+                      className="mt-0.5 shrink-0 text-[#4F46E5] hover:opacity-80 transition"
+                      title={playingMsgId === 'greeting' ? 'Stop Audio' : 'Listen'}
+                      aria-label="Listen to greeting"
+                    >
+                      {loadingTtsId === 'greeting' ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : playingMsgId === 'greeting' ? (
+                        <VolumeX className="h-4 w-4" />
+                      ) : (
+                        <Volume2 className="h-4 w-4" />
+                      )}
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-3 pl-1 text-slate-400">
+                    <button
+                      type="button"
+                      onClick={() => toggleFeedback('greeting', 'up')}
+                      className={`transition ${
+                        feedbackMap.greeting === 'up' ? 'text-[#4F46E5]' : 'hover:text-slate-600'
+                      }`}
+                      title="Helpful"
+                    >
+                      <ThumbsUp className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleFeedback('greeting', 'down')}
+                      className={`transition ${
+                        feedbackMap.greeting === 'down' ? 'text-red-500' : 'hover:text-slate-600'
+                      }`}
+                      title="Needs improvement"
+                    >
+                      <ThumbsDown className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="pt-1 pl-10 grid grid-cols-1 sm:grid-cols-2 gap-2 text-left">
+                {quickPrompts.map((qp) => (
+                  <button
+                    key={qp.label}
+                    type="button"
+                    onClick={() => handleSend(qp.text, qp.mode)}
+                    className="group rounded-xl border border-slate-200 bg-white/95 p-3 transition hover:border-[#4F46E5] hover:bg-[#F5F7FE]"
+                  >
+                    <div className="text-xs font-extrabold text-[#4F46E5]">{qp.label}</div>
+                    <div className="mt-0.5 text-[11px] text-slate-600 line-clamp-2">{qp.text}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )
         ) : (
           messages.map((msg, mIdx) => {
             const isUser = msg.role === 'user';
             const isLatestModel = !isUser && mIdx === lastModelIdx && !isSending;
             const isSpeaking = playingMsgId === msg.id;
             const isLoadingAudio = loadingTtsId === msg.id;
+            const fb = feedbackMap[msg.id];
+            const prevDivider = mIdx > 0 ? formatDateDivider(messages[mIdx - 1].createdAt) : '';
+            const curDivider = formatDateDivider(msg.createdAt);
+            const showDateDivider = mIdx === 0 || curDivider !== prevDivider;
+            const isMenuOpen = openBubbleMenuId === msg.id;
+
+            if (isUser) {
+              return (
+                <React.Fragment key={msg.id}>
+                  {showDateDivider && (
+                    <div className="flex justify-center">
+                      <span className="rounded-full bg-[#DCE1EC]/85 px-3.5 py-1 text-[11px] font-semibold text-[#5B6478]">
+                        {curDivider}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex flex-col items-end gap-1">
+                    <div className="max-w-[85%] rounded-2xl rounded-tr-sm bg-[#4F46E5] px-3.5 py-2.5 text-white shadow-sm">
+                      {msg.image?.previewUrl && (
+                        <img
+                          src={msg.image.previewUrl}
+                          alt="Uploaded question"
+                          className="mb-2 max-h-44 rounded-xl border border-white/20 object-contain"
+                        />
+                      )}
+                      <p className="text-xs sm:text-[13px] whitespace-pre-wrap leading-relaxed">
+                        {msg.text}
+                      </p>
+                    </div>
+                    <span className="pr-1 text-[10px] text-slate-500">{formatMsgTime(msg.createdAt)}</span>
+                  </div>
+                </React.Fragment>
+              );
+            }
 
             return (
-              <div
-                key={msg.id}
-                className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
-              >
-                <div
-                  className={`max-w-[94%] sm:max-w-[85%] rounded-2xl px-3.5 py-2.5 ${
-                    isUser
-                      ? 'bg-[var(--primary-color)] text-white shadow-sm'
-                      : 'border border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-primary)]'
-                  }`}
-                >
-                  {msg.image?.previewUrl && (
-                    <img
-                      src={msg.image.previewUrl}
-                      alt="Uploaded question"
-                      className="mb-2 max-h-48 rounded-xl border border-white/15 object-contain"
-                    />
-                  )}
-
-                  {isUser ? (
-                    <p className="text-xs sm:text-[13px] whitespace-pre-wrap leading-relaxed">
-                      {msg.text}
-                    </p>
-                  ) : (
-                    <div className="space-y-2">
-                      {msg.text && <FormattedAiMessage text={msg.text} />}
-
-                      {msg.interactiveQuiz && msg.interactiveQuiz.length > 0 && (
-                        <InteractiveQuizWidget questions={msg.interactiveQuiz} />
-                      )}
-
-                      {msg.flashcards && msg.flashcards.length > 0 && (
-                        <FlashcardDeckWidget cards={msg.flashcards} />
-                      )}
-
-                      {/* Verified Web Grounding Sources */}
-                      {msg.sources && msg.sources.length > 0 && (
-                        <div className="border-t border-[var(--card-border)]/70 pt-2 space-y-1.5">
-                          <div className="flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
-                            <Globe className="h-3 w-3" />
-                            <span>Verified Web Sources</span>
+              <React.Fragment key={msg.id}>
+                {showDateDivider && (
+                  <div className="flex justify-center">
+                    <span className="rounded-full bg-[#DCE1EC]/85 px-3.5 py-1 text-[11px] font-semibold text-[#5B6478]">
+                      {curDivider}
+                    </span>
+                  </div>
+                )}
+                <div className="space-y-1.5">
+                  <div className="flex items-start gap-2.5">
+                    {renderMentorAvatar()}
+                    <div className="relative min-w-0 flex-1 max-w-[90%] space-y-1.5">
+                      <div className="flex items-start gap-2">
+                        <div
+                          className={`flex-1 min-w-0 rounded-2xl rounded-tl-sm px-3.5 py-2.5 text-[#181A22] ${
+                            isAiGuruHome
+                              ? 'border border-slate-200/70 bg-white shadow-[0_2px_10px_rgba(15,23,42,0.05)]'
+                              : 'bg-[#ECEFFB]'
+                          }`}
+                        >
+                          <div className="flex items-start gap-2">
+                            <div className="min-w-0 flex-1 space-y-2">
+                              {msg.text && <FormattedAiMessage text={msg.text} />}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => void handleListenMessage(msg)}
+                              disabled={isLoadingAudio}
+                              className="mt-0.5 shrink-0 text-[#4F46E5] hover:opacity-80 transition"
+                              title={isSpeaking ? 'Stop Audio' : 'Listen to explanation'}
+                            >
+                              {isLoadingAudio ? (
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                              ) : isSpeaking ? (
+                                <VolumeX className="h-4 w-4" />
+                              ) : (
+                                <Volume2 className="h-4 w-4" />
+                              )}
+                            </button>
                           </div>
-                          <div className="flex flex-wrap gap-1.5">
-                            {msg.sources.map((src, sIdx) => (
-                              <a
-                                key={sIdx}
-                                href={src.uri}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 rounded-lg border border-[var(--card-border)] bg-[var(--card-bg)] px-2 py-1 text-[10px] font-bold text-[var(--primary-color)] hover:border-[var(--primary-color)] transition"
-                              >
-                                <span className="truncate max-w-[160px]">{src.title}</span>
-                                <ExternalLink className="h-2.5 w-2.5 shrink-0" />
-                              </a>
-                            ))}
-                          </div>
+
+                          {msg.interactiveQuiz && msg.interactiveQuiz.length > 0 && (
+                            <InteractiveQuizWidget questions={msg.interactiveQuiz} />
+                          )}
+
+                          {msg.flashcards && msg.flashcards.length > 0 && (
+                            <FlashcardDeckWidget cards={msg.flashcards} />
+                          )}
+
+                          {msg.sources && msg.sources.length > 0 && (
+                            <div className="mt-2 border-t border-slate-200/80 pt-2 space-y-1">
+                              <div className="flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">
+                                <Globe className="h-3 w-3" />
+                                <span>Verified Web Sources</span>
+                              </div>
+                              <div className="flex flex-wrap gap-1.5">
+                                {msg.sources.map((src, sIdx) => (
+                                  <a
+                                    key={sIdx}
+                                    href={src.uri}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-bold text-[#4F46E5] hover:border-[#4F46E5] transition"
+                                  >
+                                    <span className="truncate max-w-[150px]">{src.title}</span>
+                                    <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+                                  </a>
+                                ))}
+                              </div>
+                            </div>
+                          )}
                         </div>
-                      )}
 
-                      {/* Actions Footer: TTS Listen + Copy */}
-                      <div className="flex items-center justify-between gap-2 border-t border-[var(--card-border)]/70 pt-1.5">
-                        <span className="text-[10px] font-semibold text-[var(--text-secondary)]">
-                          {msg.thinkingDepth === 'deep'
-                            ? 'Deep Reasoning'
-                            : msg.thinkingDepth === 'fast'
-                            ? 'Fast Mode'
-                            : 'Smart Mode'}
-                        </span>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => void handleListenMessage(msg)}
-                            disabled={isLoadingAudio}
-                            className={`flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-bold transition ${
-                              isSpeaking
-                                ? 'bg-[var(--primary-color)] text-white'
-                                : 'text-[var(--text-secondary)] hover:text-[var(--primary-color)]'
-                            }`}
-                            title="Listen to AI Audio Explanation"
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setOpenBubbleMenuId((prev) => (prev === msg.id ? null : msg.id));
+                          }}
+                          className="mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-slate-200/80 bg-white text-slate-600 shadow-sm hover:text-[#4F46E5] transition"
+                          aria-label="Message menu"
+                        >
+                          <MoreVertical className="h-3.5 w-3.5" />
+                        </button>
+
+                        {isMenuOpen && (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="absolute right-0 top-9 z-30 w-44 rounded-xl border border-slate-200 bg-white p-1.5 text-xs font-semibold text-[#181A22] shadow-xl"
                           >
-                            {isLoadingAudio ? (
-                              <Loader2 className="h-3 w-3 animate-spin" />
-                            ) : isSpeaking ? (
-                              <VolumeX className="h-3 w-3" />
-                            ) : (
-                              <Volume2 className="h-3 w-3" />
-                            )}
-                            <span>{isSpeaking ? 'Stop Audio' : 'Listen'}</span>
-                          </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                handleCopy(msg.id, msg.text);
+                                setOpenBubbleMenuId(null);
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-100"
+                            >
+                              <Copy className="h-3.5 w-3.5" />
+                              <span>{copiedId === msg.id ? 'Copied!' : 'Copy Answer'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenBubbleMenuId(null);
+                                void handleListenMessage(msg);
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-100"
+                            >
+                              <Volume2 className="h-3.5 w-3.5" />
+                              <span>{isSpeaking ? 'Stop Audio' : 'Listen (TTS)'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenBubbleMenuId(null);
+                                void handleSend('Isse aur simple Hinglish aur short points me samjhao.', 'doubt');
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-100"
+                            >
+                              <Sparkles className="h-3.5 w-3.5 text-[#4F46E5]" />
+                              <span>Explain Simpler</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenBubbleMenuId(null);
+                                void handleSend(
+                                  msg.text.slice(0, 120),
+                                  'quiz'
+                                );
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-100"
+                            >
+                              <ListChecks className="h-3.5 w-3.5 text-emerald-600" />
+                              <span>Quiz Me On This</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
 
+                      {/* Timestamp + Was this helpful? + Thumbs + Copy */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 pl-1 pr-9 text-[11px] text-slate-500">
+                        <div className="flex items-center gap-2.5">
+                          <span>{formatMsgTime(msg.createdAt)}</span>
                           <button
                             type="button"
                             onClick={() => handleCopy(msg.id, msg.text)}
-                            className="flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition"
+                            className="inline-flex items-center gap-1 font-semibold hover:text-[#181A22] transition"
                           >
                             {copiedId === msg.id ? (
                               <>
-                                <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
-                                <span className="text-emerald-600 dark:text-emerald-400">Copied</span>
+                                <Check className="h-3 w-3 text-emerald-600" />
+                                <span className="text-emerald-600">Copied</span>
                               </>
                             ) : (
                               <>
@@ -1210,59 +1668,90 @@ export const StudyAiPanel: React.FC<StudyAiPanelProps> = ({
                             )}
                           </button>
                         </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
 
-                {/* Smart Follow-up Chips */}
-                {isLatestModel && msg.followUps && msg.followUps.length > 0 && (
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {msg.followUps.map((prompt) => (
-                      <button
-                        key={prompt}
-                        type="button"
-                        onClick={() =>
-                          handleSend(
-                            prompt,
-                            prompt.includes('MCQs') ? 'quiz' : 'doubt'
-                          )
-                        }
-                        className="rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] px-2.5 py-1 text-[11px] font-bold text-[var(--primary-color)] hover:border-[var(--primary-color)] hover:bg-[var(--primary-color)]/10 transition"
-                      >
-                        {prompt}
-                      </button>
-                    ))}
+                        <div className="flex items-center gap-2">
+                          <span>Was this helpful?</span>
+                          <button
+                            type="button"
+                            onClick={() => toggleFeedback(msg.id, 'up')}
+                            className={`transition ${fb === 'up' ? 'text-[#4F46E5]' : 'text-slate-600 hover:text-[#181A22]'}`}
+                            title="Helpful"
+                          >
+                            <ThumbsUp className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleFeedback(msg.id, 'down')}
+                            className={`transition ${fb === 'down' ? 'text-red-500' : 'text-slate-500 hover:text-[#181A22]'}`}
+                            title="Needs improvement"
+                          >
+                            <ThumbsDown className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Smart Follow-up Prompts */}
+                      {isLatestModel && msg.followUps && msg.followUps.length > 0 && (
+                        <div className="pt-1 flex flex-wrap gap-1.5">
+                          {msg.followUps.map((prompt) => (
+                            <button
+                              key={prompt}
+                              type="button"
+                              onClick={() =>
+                                handleSend(
+                                  prompt,
+                                  prompt.includes('MCQs') ? 'quiz' : 'doubt'
+                                )
+                              }
+                              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-[#4F46E5] hover:border-[#4F46E5] hover:bg-[#ECEFFB]/60 transition"
+                            >
+                              {prompt}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
-                )}
-              </div>
+                </div>
+              </React.Fragment>
             );
           })
         )}
 
         {/* Live Streaming Bubble */}
         {isSending && (
-          <div className="flex justify-start">
-            <div className="max-w-[94%] sm:max-w-[85%] rounded-2xl border border-[var(--primary-color)]/35 bg-[var(--bg-secondary)] px-3.5 py-2.5 text-[var(--text-primary)] space-y-2">
+          <div className="flex items-start gap-2.5">
+            {renderMentorAvatar()}
+            <div
+              className={`max-w-[88%] rounded-2xl rounded-tl-sm px-3.5 py-2.5 text-[#181A22] space-y-2 ${
+                isAiGuruHome
+                  ? 'border border-slate-200/70 bg-white shadow-[0_2px_10px_rgba(15,23,42,0.05)]'
+                  : 'bg-[#ECEFFB]'
+              }`}
+            >
               {streamingText ? (
                 <>
                   <FormattedAiMessage text={streamingText} />
-                  <div className="flex items-center gap-1.5 text-[10px] font-bold text-[var(--primary-color)]">
+                  <div className="flex items-center gap-1.5 text-[10px] font-bold text-[#4F46E5]">
                     <Loader2 className="h-3 w-3 animate-spin" />
                     <span>Streaming response...</span>
                   </div>
                 </>
               ) : (
-                <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
-                  <Loader2 className="h-4 w-4 animate-spin text-[var(--primary-color)]" />
+                <div className="flex items-center gap-2 text-xs text-slate-600">
+                  <Loader2 className="h-4 w-4 animate-spin text-[#4F46E5]" />
                   <span>
                     {mode === 'quiz'
                       ? 'Interactive Quiz generate ho raha hai...'
                       : mode === 'flashcards'
                       ? 'Active-Recall Flashcards ban rahe hain...'
+                      : mode === 'emotional'
+                      ? 'AI Guru is listening with care...'
+                      : mode === 'pdf-bank'
+                      ? 'PDF Formula & Revision Bank tayyar ho raha hai...'
                       : thinkingDepth === 'deep'
                       ? 'Deep Reasoning mode me solve kar raha hai...'
-                      : 'Study Cloud AI soch raha hai...'}
+                      : `${personaMeta.title} soch raha hai...`}
                   </span>
                 </div>
               )}
@@ -1271,7 +1760,7 @@ export const StudyAiPanel: React.FC<StudyAiPanelProps> = ({
         )}
 
         {errorMsg && (
-          <div className="flex items-start gap-2 rounded-2xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-700 dark:text-red-300 font-medium">
+          <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 font-medium">
             <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
             <span>{errorMsg}</span>
           </div>
@@ -1280,22 +1769,81 @@ export const StudyAiPanel: React.FC<StudyAiPanelProps> = ({
         <div ref={messagesEndRef} />
       </div>
 
-      {/* Input Composer */}
-      <div className="shrink-0 border-t border-[var(--card-border)] bg-[var(--bg-secondary)] p-3">
+      {/* Hidden Photo Upload Input */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        onChange={handlePickImage}
+        className="hidden"
+      />
+
+      {/* Horizontal Mode Pill Strip above composer (Academic | Emotional Support [New] | PDF Bank | Quiz...) */}
+      {(isAiGuruHome || variant === 'page') && (
+        <div
+          className={`shrink-0 px-3.5 pt-2 pb-1.5 ${
+            isAiGuruHome ? 'bg-[#F7F8FC]/95 border-t border-slate-200/60' : 'bg-white border-t border-slate-100'
+          }`}
+        >
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+            {MODE_OPTIONS.map((m) => {
+              const Icon = m.icon;
+              const active = mode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setMode(m.id)}
+                  className={`flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition whitespace-nowrap ${
+                    active
+                      ? 'bg-[#4F46E5] text-white shadow-sm'
+                      : 'border border-slate-200/90 bg-white text-[#181A22] hover:border-[#4F46E5]/50'
+                  }`}
+                >
+                  <Icon
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      active
+                        ? 'text-white'
+                        : m.id === 'emotional'
+                        ? 'text-rose-500'
+                        : 'text-[#4F46E5]'
+                    }`}
+                  />
+                  <span>{m.label}</span>
+                  {m.badge && (
+                    <span className="rounded-full bg-[#EC4899] px-1.5 py-0.5 text-[9px] font-extrabold leading-none text-white">
+                      {m.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Bottom Dock: Rounded White Composer Pill for AI Guru, or Voice-First / Keyboard Composer for Lecture Drawer */}
+      <div
+        className={`shrink-0 px-3.5 py-2.5 ${
+          isAiGuruHome
+            ? 'bg-[#F7F8FC] pb-3'
+            : 'border-t border-slate-100 bg-white'
+        }`}
+      >
         {pendingImage && (
-          <div className="mb-2 flex items-center gap-2 rounded-xl border border-[var(--card-border)] bg-[var(--bg-tertiary)] p-2">
+          <div className="mb-2 flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-2 shadow-sm">
             <img
               src={pendingImage.previewUrl}
               alt="Question preview"
-              className="h-12 w-12 rounded-lg object-cover"
+              className="h-11 w-11 rounded-lg object-cover"
             />
-            <span className="flex-1 text-xs font-semibold text-[var(--text-primary)] truncate">
+            <span className="flex-1 text-xs font-semibold text-[#181A22] truncate">
               Question image attached
             </span>
             <button
               type="button"
               onClick={() => setPendingImage(null)}
-              className="rounded-lg p-1 text-[var(--text-secondary)] hover:text-red-600 dark:hover:text-red-400"
+              className="rounded-lg p-1 text-slate-400 hover:text-red-600"
               title="Remove image"
             >
               <X className="h-4 w-4" />
@@ -1304,107 +1852,248 @@ export const StudyAiPanel: React.FC<StudyAiPanelProps> = ({
         )}
 
         {(isRecording || isTranscribing) && (
-          <div className="mb-2 flex items-center justify-between rounded-xl border border-[var(--primary-color)]/40 bg-[var(--primary-color)]/10 px-3 py-1.5 text-xs font-bold text-[var(--primary-color)]">
+          <div className="mb-2 flex items-center justify-between rounded-xl border border-[#4F46E5]/30 bg-[#ECEFFB] px-3 py-1.5 text-xs font-bold text-[#4F46E5]">
             <span className="flex items-center gap-2">
-              <span className={`h-2 w-2 rounded-full ${isRecording ? 'bg-red-500 animate-ping' : 'bg-[var(--primary-color)] animate-pulse'}`} />
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  isRecording ? 'bg-red-500 animate-ping' : 'bg-[#4F46E5] animate-pulse'
+                }`}
+              />
               <span>
                 {isTranscribing
-                  ? 'Transcribing voice doubt...'
-                  : `Recording voice doubt... (${recordSecs}s)`}
+                  ? 'Understanding your voice doubt...'
+                  : `Listening... (${recordSecs}s) — Tap mic to send`}
               </span>
             </span>
             {isRecording && (
               <button
                 type="button"
-                onClick={handleToggleVoiceInput}
+                onClick={() => void handleToggleVoiceInput(autoSendVoiceRef.current)}
                 className="rounded-lg bg-red-600 px-2.5 py-0.5 text-[10px] font-bold text-white"
               >
-                Done
+                Send
               </button>
             )}
           </div>
         )}
 
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            handleSend();
-          }}
-          className="flex items-end gap-2"
-        >
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            onChange={handlePickImage}
-            className="hidden"
-          />
-
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={isSending}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--card-border)] bg-[var(--bg-tertiary)] text-[var(--text-secondary)] hover:border-[var(--primary-color)] hover:text-[var(--primary-color)] disabled:opacity-50 transition"
-            title="Upload Question Photo"
-          >
-            <ImagePlus className="h-4 w-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={handleToggleVoiceInput}
-            disabled={isSending || isTranscribing}
-            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition disabled:opacity-50 ${
-              isRecording
-                ? 'border-red-500 bg-red-600 text-white animate-pulse'
-                : 'border-[var(--card-border)] bg-[var(--bg-tertiary)] text-[var(--text-secondary)] hover:border-[var(--primary-color)] hover:text-[var(--primary-color)]'
-            }`}
-            title={isRecording ? 'Stop Recording' : 'Speak Your Doubt (Voice Input)'}
-          >
-            {isTranscribing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mic className="h-4 w-4" />}
-          </button>
-
-          <textarea
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                handleSend();
-              }
+        {isAiGuruHome ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleSend();
             }}
-            rows={1}
-            placeholder={
-              mode === 'quiz'
-                ? 'Topic likho (e.g. Electrostatics Gauss Law) for 5 Interactive MCQs...'
-                : mode === 'flashcards'
-                ? 'Topic likho for Active-Recall Flip Flashcards...'
-                : 'Apna doubt likho ya mic/photo use karo...'
-            }
-            className="max-h-28 min-h-[40px] flex-1 resize-none rounded-xl border border-[var(--card-border)] bg-[var(--bg-primary)] px-3.5 py-2.5 text-xs sm:text-sm text-[var(--text-primary)] placeholder-[var(--text-secondary)] focus:border-[var(--primary-color)] focus:outline-none"
-          />
+            className="flex items-center gap-2 rounded-2xl border border-slate-200/90 bg-white px-3 py-1.5 shadow-[0_4px_16px_rgba(15,23,42,0.06)] focus-within:border-[#4F46E5]"
+          >
+            <textarea
+              ref={textareaRef}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  void handleSend();
+                }
+              }}
+              rows={1}
+              placeholder={
+                mode === 'quiz'
+                  ? personaMeta.quizPlaceholder
+                  : mode === 'emotional'
+                  ? 'Share your study stress, focus issue or feelings freely...'
+                  : mode === 'pdf-bank'
+                  ? 'Topic likho for downloadable PDF Notes & Formula Bank...'
+                  : mode === 'flashcards'
+                  ? 'Topic likho for Active-Recall Flip Flashcards...'
+                  : 'Try "Practice Questions"'
+              }
+              className="max-h-24 min-h-[38px] flex-1 resize-none bg-transparent px-1 py-2 text-xs sm:text-sm text-[#181A22] placeholder-slate-400 focus:outline-none"
+            />
 
-          {isSending ? (
             <button
               type="button"
-              onClick={handleStopGenerating}
-              className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-red-600 px-3.5 text-xs font-bold text-white shadow-sm hover:bg-red-500 transition"
-              title="Stop Generating"
+              onClick={() => void handleToggleVoiceInput(false)}
+              disabled={isSending || isTranscribing}
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition ${
+                isRecording
+                  ? 'bg-red-600 text-white animate-pulse'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-[#4F46E5]'
+              }`}
+              title={isRecording ? 'Stop Recording' : 'Speak Your Doubt'}
+              aria-label="Speak your doubt"
             >
-              <Square className="h-3.5 w-3.5 fill-current" />
-              <span className="hidden sm:inline">Stop</span>
+              {isTranscribing ? <Loader2 className="h-4.5 w-4.5 animate-spin" /> : <Mic className="h-4.5 w-4.5" />}
             </button>
-          ) : (
+
             <button
-              type="submit"
-              disabled={!input.trim() && !pendingImage}
-              className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[var(--primary-color)] px-4 text-xs font-bold text-white shadow-sm hover:opacity-90 disabled:opacity-50 transition active:scale-95"
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={isSending}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[#4F46E5] hover:bg-[#EEF2FF] disabled:opacity-50 transition"
+              title="Upload Question Photo"
+              aria-label="Upload question image"
             >
-              <Send className="h-4 w-4" />
-              <span className="hidden sm:inline">Ask</span>
+              <Camera className="h-5 w-5" />
             </button>
-          )}
-        </form>
+
+            {isSending ? (
+              <button
+                type="button"
+                onClick={handleStopGenerating}
+                className="flex h-9 shrink-0 items-center justify-center rounded-xl bg-red-600 px-3 text-xs font-bold text-white hover:bg-red-500 transition"
+                title="Stop Generating"
+              >
+                <Square className="h-3.5 w-3.5 fill-current" />
+              </button>
+            ) : (input.trim() || pendingImage) ? (
+              <button
+                type="submit"
+                className="flex h-9 shrink-0 items-center justify-center rounded-xl bg-[#4F46E5] px-3 text-xs font-bold text-white hover:bg-[#4338CA] transition active:scale-95"
+                title="Send"
+              >
+                <Send className="h-4 w-4" />
+              </button>
+            ) : null}
+          </form>
+        ) : composerExpanded ? (
+          <div className="space-y-2">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleSend();
+              }}
+              className="flex items-end gap-1.5"
+            >
+              {variant === 'drawer' && (
+                <button
+                  type="button"
+                  onClick={() => setComposerExpanded(false)}
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-[#F5F7FE] text-[#4F46E5] hover:bg-[#ECEFFB] transition"
+                  title="Switch to Voice Dock"
+                >
+                  <Mic className="h-4 w-4" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={isSending}
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-[#F5F7FE] text-slate-600 hover:border-[#4F46E5] hover:text-[#4F46E5] disabled:opacity-50 transition"
+                title="Upload Question Photo"
+              >
+                <ImagePlus className="h-4 w-4" />
+              </button>
+
+              <textarea
+                ref={textareaRef}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    void handleSend();
+                  }
+                }}
+                rows={1}
+                placeholder={
+                  mode === 'quiz'
+                    ? personaMeta.quizPlaceholder
+                    : mode === 'flashcards'
+                    ? 'Topic likho for Active-Recall Flip Flashcards...'
+                    : personaMeta.doubtPlaceholder
+                }
+                className="max-h-28 min-h-[40px] flex-1 resize-none rounded-xl border border-slate-200 bg-[#F8F9FD] px-3 py-2.5 text-xs sm:text-sm text-[#181A22] placeholder-slate-400 focus:border-[#4F46E5] focus:bg-white focus:outline-none"
+              />
+
+              {isSending ? (
+                <button
+                  type="button"
+                  onClick={handleStopGenerating}
+                  className="flex h-10 shrink-0 items-center justify-center gap-1 rounded-xl bg-red-600 px-3 text-xs font-bold text-white hover:bg-red-500 transition"
+                  title="Stop Generating"
+                >
+                  <Square className="h-3.5 w-3.5 fill-current" />
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={!input.trim() && !pendingImage}
+                  className="flex h-10 shrink-0 items-center justify-center gap-1 rounded-xl bg-[#4F46E5] px-3.5 text-xs font-bold text-white hover:bg-[#4338CA] disabled:opacity-50 transition active:scale-95"
+                  title="Ask AI"
+                >
+                  <Send className="h-4 w-4" />
+                </button>
+              )}
+            </form>
+          </div>
+        ) : (
+          /* Signature 3-Button Voice Dock for Institute Lecture Drawer */
+          <div className="flex items-center justify-between px-4 sm:px-6">
+            <button
+              type="button"
+              onClick={() => {
+                setComposerExpanded(true);
+                window.setTimeout(() => textareaRef.current?.focus(), 60);
+              }}
+              className="flex h-11 w-11 items-center justify-center rounded-xl text-[#4E5970] hover:bg-[#ECEFFB] hover:text-[#4F46E5] transition active:scale-95"
+              title="Type your question"
+              aria-label="Open Keyboard Input"
+            >
+              <Keyboard className="h-6 w-6" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (isSending) {
+                  handleStopGenerating();
+                } else {
+                  void handleToggleVoiceInput(true);
+                }
+              }}
+              disabled={isTranscribing}
+              className={`flex h-14 w-14 items-center justify-center rounded-full text-white transition active:scale-95 ${
+                isRecording
+                  ? 'bg-gradient-to-b from-red-500 to-red-600 shadow-[0_8px_24px_rgba(239,68,68,0.45)] animate-pulse'
+                  : 'bg-gradient-to-b from-[#6B7CFF] to-[#4856E8] shadow-[0_8px_22px_rgba(72,86,232,0.4)] hover:brightness-105'
+              }`}
+              title={
+                isSending
+                  ? 'Stop Response'
+                  : isRecording
+                  ? 'Tap to stop & ask AI'
+                  : 'Tap to speak your doubt'
+              }
+              aria-label="Speak your doubt"
+            >
+              {isTranscribing ? (
+                <Loader2 className="h-6 w-6 animate-spin" />
+              ) : isSending ? (
+                <Square className="h-5 w-5 fill-current" />
+              ) : (
+                <Mic className="h-7 w-7" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (messages.length > 0) {
+                  handleNewChat();
+                } else {
+                  setComposerExpanded(true);
+                  window.setTimeout(() => textareaRef.current?.focus(), 60);
+                }
+              }}
+              className="flex h-11 w-11 items-center justify-center rounded-xl text-[#4E5970] hover:bg-[#ECEFFB] hover:text-[#4F46E5] transition active:scale-95"
+              title={messages.length > 0 ? 'Start New Chat' : 'Write Doubt'}
+              aria-label="New Chat or Compose"
+            >
+              <SquarePen className="h-6 w-6" />
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

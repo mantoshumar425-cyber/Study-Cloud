@@ -281,3 +281,52 @@ export function createRateLimiter(opts: { windowMs: number; maxRequests: number;
     return next();
   };
 }
+
+export const INSTITUTE_REFERER_MAP: Record<string, string> = {
+  nt: 'https://nt.studybeepro.site/',
+  'mission-jeet': 'https://missionjeet.site/',
+  'study-fun': 'https://sf.studybeepro.site/',
+  vibrant: 'https://studybeepro.site/vibrante/',
+  'master-sahab': 'https://studybeepro.site/mastersahab/',
+  'yes-officer': 'https://studybeepro.site/yesoff/',
+  'sachin-academy': 'https://studybeepro.site/sachinacademy/',
+  rwa: 'https://rwa.studybeepro.site/',
+  'selection-way': 'https://selectionway.studybeepro.site/',
+  futurekul: 'https://studybeepro.site/futurekul/',
+  unacademy: 'https://unacademy.com/',
+  'unacademy-offline': 'https://unacademy.com/',
+  'unacademy-online': 'https://unacademy.com/',
+};
+
+export function resolveStreamReferer(refTag: string, targetUrl: string): string {
+  const cleanTag = String(refTag || '').trim().toLowerCase();
+  if (cleanTag && INSTITUTE_REFERER_MAP[cleanTag]) {
+    return INSTITUTE_REFERER_MAP[cleanTag];
+  }
+  try {
+    const host = new URL(targetUrl).hostname.toLowerCase();
+    if (host.includes('uacdn.net') || host.includes('unacademy')) return 'https://unacademy.com/';
+    if (host.includes('missionjeet')) return 'https://missionjeet.site/';
+    if (host.includes('sf.studybeepro')) return 'https://sf.studybeepro.site/';
+    if (host.includes('selectionway.studybeepro')) return 'https://selectionway.studybeepro.site/';
+    if (host.includes('rwa.studybeepro') || host.includes('rojgarwithankit')) {
+      return 'https://rwa.studybeepro.site/';
+    }
+    if (host.includes('studybeepro')) return 'https://nt.studybeepro.site/';
+    if (host.includes('classx.co.in') || host.includes('videocrypt')) {
+      return 'https://studybeepro.site/';
+    }
+  } catch {
+    // ignore invalid URL
+  }
+  return 'https://pw.studyparcham.in/';
+}
+
+export function isStudyCloudPortalRef(refTag: string, targetUrl: string): boolean {
+  const cleanTag = String(refTag || '').trim().toLowerCase();
+  if (cleanTag && Boolean(INSTITUTE_REFERER_MAP[cleanTag])) return true;
+  return /studybeepro|rojgarwithankit|missionjeet|dylnd2lqy6eys|nexttoppers|classx\.co\.in|videocrypt|uacdn\.net|unacademy/i.test(
+    targetUrl
+  );
+}
+

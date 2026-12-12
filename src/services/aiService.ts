@@ -4,12 +4,18 @@ import {
   AiFlashcardItem,
   AiGroundingSource,
   AiInteractiveMcq,
+  AiPersonaId,
   AiSavedThread,
   AiStudyContext,
   AiStudyLanguage,
   AiStudyMode,
   AiThinkingDepth,
 } from '../types';
+import { getAiPersonaMeta } from '../data/aiPersonas';
+import {
+  clearInstituteLockState,
+  getInstituteAuthHeaders,
+} from './instituteLockService';
 
 const AI_HISTORY_KEY = 'vidcloud_study_ai_history_v1';
 const AI_THREADS_KEY = 'studycloud_ai_threads_v2';
@@ -201,21 +207,27 @@ function serializeMessagesForApi(messages: AiChatMessage[]) {
 export async function askStudyAi(params: {
   messages: AiChatMessage[];
   context?: AiStudyContext;
+  persona?: AiPersonaId;
   mode?: AiStudyMode;
   language?: AiStudyLanguage;
   thinkingDepth?: AiThinkingDepth;
   useWebSearch?: boolean;
   signal?: AbortSignal;
 }): Promise<{ reply: string; sources: AiGroundingSource[] }> {
+  const persona = params.persona || 'study-cloud';
+  const personaName = getAiPersonaMeta(persona).title;
+
   const res = await fetch('/api/ai/chat', {
     method: 'POST',
     signal: params.signal,
     headers: {
       'Content-Type': 'application/json',
+      ...getInstituteAuthHeaders(),
     },
     body: JSON.stringify({
       messages: serializeMessagesForApi(params.messages),
       context: params.context || {},
+      persona,
       mode: params.mode || 'doubt',
       language: params.language || 'hinglish',
       thinkingDepth: params.thinkingDepth || 'balanced',
@@ -224,8 +236,11 @@ export async function askStudyAi(params: {
   });
 
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && data?.code === 'INSTITUTE_LOCKED') {
+    clearInstituteLockState();
+  }
   if (!res.ok || !data?.success || !data?.reply) {
-    throw new Error(data?.message || `Study Cloud AI returned error (${res.status}).`);
+    throw new Error(data?.message || `${personaName} returned error (${res.status}).`);
   }
   return {
     reply: String(data.reply),
@@ -236,6 +251,7 @@ export async function askStudyAi(params: {
 export async function streamStudyAi(params: {
   messages: AiChatMessage[];
   context?: AiStudyContext;
+  persona?: AiPersonaId;
   mode?: AiStudyMode;
   language?: AiStudyLanguage;
   thinkingDepth?: AiThinkingDepth;
@@ -243,15 +259,20 @@ export async function streamStudyAi(params: {
   signal?: AbortSignal;
   onDelta: (accumulatedText: string) => void;
 }): Promise<{ reply: string; sources: AiGroundingSource[] }> {
+  const persona = params.persona || 'study-cloud';
+  const personaName = getAiPersonaMeta(persona).title;
+
   const res = await fetch('/api/ai/stream', {
     method: 'POST',
     signal: params.signal,
     headers: {
       'Content-Type': 'application/json',
+      ...getInstituteAuthHeaders(),
     },
     body: JSON.stringify({
       messages: serializeMessagesForApi(params.messages),
       context: params.context || {},
+      persona,
       mode: params.mode || 'doubt',
       language: params.language || 'hinglish',
       thinkingDepth: params.thinkingDepth || 'balanced',
@@ -265,7 +286,10 @@ export async function streamStudyAi(params: {
       return askStudyAi(params);
     }
     const errJson = await res.json().catch(() => ({}));
-    throw new Error(errJson?.message || `Study Cloud AI returned error (${res.status}).`);
+    if (res.status === 401 && errJson?.code === 'INSTITUTE_LOCKED') {
+      clearInstituteLockState();
+    }
+    throw new Error(errJson?.message || `${personaName} returned error (${res.status}).`);
   }
 
   const reader = res.body.getReader();
@@ -287,26 +311,25 @@ export async function streamStudyAi(params: {
       if (!line.startsWith('data:')) continue;
       const payloadStr = line.slice(5).trim();
       if (!payloadStr) continue;
+      let evt: any = null;
       try {
-        const evt = JSON.parse(payloadStr);
-        if (evt.type === 'delta' && typeof evt.text === 'string') {
-          fullText += evt.text;
-          params.onDelta(fullText);
-        } else if (evt.type === 'done') {
-          sources = Array.isArray(evt.sources) ? evt.sources : [];
-        } else if (evt.type === 'error') {
-          throw new Error(evt.message || 'Study Cloud AI stream failed.');
-        }
-      } catch (e: any) {
-        if (e?.message && !e.message.includes('JSON')) {
-          throw e;
-        }
+        evt = JSON.parse(payloadStr);
+      } catch {
+        continue;
+      }
+      if (evt.type === 'delta' && typeof evt.text === 'string') {
+        fullText += evt.text;
+        params.onDelta(fullText);
+      } else if (evt.type === 'done') {
+        sources = Array.isArray(evt.sources) ? evt.sources : [];
+      } else if (evt.type === 'error') {
+        throw new Error(evt.message || `${personaName} stream failed.`);
       }
     }
   }
 
   if (!fullText.trim()) {
-    throw new Error('Study Cloud AI returned an empty answer. Please try again.');
+    return askStudyAi(params);
   }
 
   return { reply: fullText.trim(), sources };
@@ -317,6 +340,7 @@ export async function generateInteractivePractice(params: {
   kind: 'quiz' | 'flashcards';
   language: AiStudyLanguage;
   context?: AiStudyContext;
+  persona?: AiPersonaId;
   image?: AiChatImage | null;
   signal?: AbortSignal;
 }): Promise<{
@@ -326,18 +350,25 @@ export async function generateInteractivePractice(params: {
   const res = await fetch('/api/ai/structured-practice', {
     method: 'POST',
     signal: params.signal,
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      ...getInstituteAuthHeaders(),
+    },
     body: JSON.stringify({
       topic: params.topic,
       kind: params.kind,
       language: params.language,
       context: params.context || {},
+      persona: params.persona || 'study-cloud',
       ...(params.image?.mimeType && params.image?.data
         ? { image: { mimeType: params.image.mimeType, data: params.image.data } }
         : {}),
     }),
   });
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && data?.code === 'INSTITUTE_LOCKED') {
+    clearInstituteLockState();
+  }
   if (!res.ok || !data?.success) {
     throw new Error(data?.message || 'Could not generate interactive practice.');
   }
@@ -361,7 +392,10 @@ export async function transcribeVoiceDoubt(blob: Blob): Promise<string> {
   const mimeType = (blob.type || 'audio/webm').split(';')[0];
   const res = await fetch('/api/ai/transcribe', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      ...getInstituteAuthHeaders(),
+    },
     body: JSON.stringify({ mimeType, data: base64 }),
   });
   const data = await res.json().catch(() => ({}));
@@ -374,7 +408,10 @@ export async function transcribeVoiceDoubt(blob: Blob): Promise<string> {
 export async function synthesizeAiSpeech(text: string, language: AiStudyLanguage): Promise<string> {
   const res = await fetch('/api/ai/tts', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      ...getInstituteAuthHeaders(),
+    },
     body: JSON.stringify({ text, language }),
   });
   const data = await res.json().catch(() => ({}));
@@ -384,13 +421,22 @@ export async function synthesizeAiSpeech(text: string, language: AiStudyLanguage
   return `data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`;
 }
 
-export function exportAiConversationMarkdown(messages: AiChatMessage[], title = 'Study Cloud AI Notes') {
+export function exportAiConversationMarkdown(
+  messages: AiChatMessage[],
+  title?: string,
+  persona: AiPersonaId = 'study-cloud'
+) {
+  const personaCfg = getAiPersonaMeta(persona);
+  const personaLabel = personaCfg.title;
+  const filePrefix = personaCfg.filePrefix;
+  const finalTitle = title || `${personaLabel} Notes`;
+
   const lines = [
-    `# ${title}`,
+    `# ${finalTitle}`,
     `Generated on ${new Date().toLocaleString()}`,
     '',
     ...messages.map((m) => {
-      const who = m.role === 'user' ? 'Student' : 'Study Cloud AI';
+      const who = m.role === 'user' ? 'Student' : personaLabel;
       return `## ${who}\n\n${m.text}\n`;
     }),
   ];
@@ -398,10 +444,9 @@ export function exportAiConversationMarkdown(messages: AiChatMessage[], title = 
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `study-cloud-ai-notes-${Date.now()}.md`;
+  a.download = `${filePrefix}-${Date.now()}.md`;
   document.body.appendChild(a);
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
 }
-

@@ -41,19 +41,23 @@ export const StoreCartView: React.FC = () => {
       })
       .catch(() => {});
 
-    const token = await getIdToken();
-    if (!token) return;
-    const [enrRes, ordRes] = await Promise.all([
-      fetch('/api/platform/enrollments', { headers: { Authorization: `Bearer ${token}` } }),
-      fetch('/api/orders', { headers: { Authorization: `Bearer ${token}` } }),
-    ]);
-    const enrData = await enrRes.json().catch(() => ({}));
-    const ordData = await ordRes.json().catch(() => ({}));
-    if (enrData?.success && Array.isArray(enrData.enrollments)) {
-      setEnrollments(enrData.enrollments.map((e: any) => e.courseId));
-    }
-    if (ordData?.success && Array.isArray(ordData.orders)) {
-      setOrders(ordData.orders);
+    try {
+      const token = await getIdToken();
+      if (!token) return;
+      const [enrRes, ordRes] = await Promise.all([
+        fetch('/api/platform/enrollments', { headers: { Authorization: `Bearer ${token}` } }),
+        fetch('/api/orders', { headers: { Authorization: `Bearer ${token}` } }),
+      ]);
+      const enrData = await enrRes.json().catch(() => ({}));
+      const ordData = await ordRes.json().catch(() => ({}));
+      if (enrData?.success && Array.isArray(enrData.enrollments)) {
+        setEnrollments(enrData.enrollments.map((e: any) => e.courseId));
+      }
+      if (ordData?.success && Array.isArray(ordData.orders)) {
+        setOrders(ordData.orders);
+      }
+    } catch {
+      // ignore transient network failure
     }
   };
 
@@ -66,40 +70,56 @@ export const StoreCartView: React.FC = () => {
     const params = new URLSearchParams(window.location.search);
     const sid = params.get('stripe_session_id');
     if (!sid || !user) return;
+    let cancelled = false;
     void (async () => {
-      const token = await getIdToken();
-      if (!token) return;
-      const res = await fetch('/api/payments/verify-session', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ sessionId: sid }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (data?.success && data.paid) {
-        setStatusMsg('Payment verified via Stripe! Course unlocked in your profile.');
-        void refreshData();
-      } else {
-        setErrorMsg(data?.message || 'Could not confirm Stripe payment status.');
+      try {
+        const token = await getIdToken();
+        if (!token || cancelled) return;
+        const res = await fetch('/api/payments/verify-session', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ sessionId: sid }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (cancelled) return;
+        if (data?.success && data.paid) {
+          setStatusMsg('Payment verified via Stripe! Course unlocked in your profile.');
+          void refreshData();
+        } else {
+          setErrorMsg(data?.message || 'Could not confirm Stripe payment status.');
+        }
+      } catch (err: any) {
+        if (!cancelled) {
+          setErrorMsg(err?.message || 'Could not confirm Stripe payment status.');
+        }
       }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [user, getIdToken]);
 
   const handleApplyCoupon = async () => {
     setErrorMsg(null);
+    setStatusMsg(null);
     const total = cart.reduce((acc, c) => acc + c.price, 0);
-    const res = await fetch('/api/payments/validate-coupon', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code: couponInput.trim(), price: total }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data?.success) {
-      setAppliedCoupon(null);
-      setErrorMsg(data?.message || 'Invalid coupon.');
-      return;
+    try {
+      const res = await fetch('/api/payments/validate-coupon', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: couponInput.trim(), price: total }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        setAppliedCoupon(null);
+        setErrorMsg(data?.message || 'Invalid coupon.');
+        return;
+      }
+      setAppliedCoupon({ code: data.coupon.code, discountAmount: data.discountAmount });
+      setStatusMsg(`Coupon ${data.coupon.code} applied (-₹${data.discountAmount})!`);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not validate coupon right now.');
     }
-    setAppliedCoupon({ code: data.coupon.code, discountAmount: data.discountAmount });
-    setStatusMsg(`Coupon ${data.coupon.code} applied (-₹${data.discountAmount})!`);
   };
 
   const handleFreeEnroll = async (course: PlatformCourse) => {

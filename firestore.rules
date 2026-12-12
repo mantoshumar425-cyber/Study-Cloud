@@ -25,8 +25,20 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isVerified() {
+    function hasVerifiedEmail() {
       return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function hasVerifiedPhone() {
+      return isSignedIn()
+        && ('phone_number' in request.auth.token)
+        && request.auth.token.phone_number is string
+        && request.auth.token.phone_number.size() >= 6
+        && request.auth.token.phone_number.size() <= 24;
+    }
+
+    function isVerified() {
+      return hasVerifiedEmail() || hasVerifiedPhone();
     }
 
     function isOwner(userId) {
@@ -34,11 +46,11 @@ service cloud.firestore {
     }
 
     function isBootstrapAdmin() {
-      return isVerified() && request.auth.token.email == 'mantoshumar425@gmail.com';
+      return hasVerifiedEmail() && request.auth.token.email == 'mantoshumar425@gmail.com';
     }
 
     function isAdmin() {
-      return isVerified() && (
+      return hasVerifiedEmail() && (
         request.auth.token.email == 'mantoshumar425@gmail.com' ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
@@ -67,11 +79,12 @@ service cloud.firestore {
     }
 
     function isValidUserPrivate(data, userId) {
-      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt'])
+      return data.keys().hasAll(['uid', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['uid', 'email', 'mobile', 'createdAt', 'updatedAt'])
         && data.uid is string && data.uid == userId && data.uid.size() <= 128
-        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
-        && (!('mobile' in data) || (data.mobile is string && data.mobile.size() <= 24))
+        && ('email' in data || 'mobile' in data)
+        && (!('email' in data) || (data.email is string && data.email.size() >= 3 && data.email.size() <= 160))
+        && (!('mobile' in data) || (data.mobile is string && data.mobile.size() >= 6 && data.mobile.size() <= 24))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }

@@ -24,6 +24,7 @@ import {
   PiSeriesDetailResponse,
   PiTeacherProfileResponse,
 } from '../types';
+import { instituteFetch } from './instituteLockService';
 
 const LEGACY_CACHE_KEY = 'vidcloud_batches_cache';
 const LEGACY_CACHE_TIME_KEY = 'vidcloud_batches_cache_time';
@@ -418,11 +419,25 @@ type BatchDetailsResult = {
   subjects: BatchSubject[];
   mahapackBatches: any[];
   announcements: any[];
+  announcementsNeedsLogin?: boolean;
+  faqs?: Array<{ _id?: string; title: string; description: string }>;
 };
 
 const batchDetailsCache = new Map<string, { data: BatchDetailsResult; savedAt: number }>();
 const batchDetailsInFlight = new Map<string, Promise<BatchDetailsResult>>();
 const BATCH_DETAILS_TTL_MS = 2 * 60 * 1000;
+
+export function clearBatchDetailsCache(batchId?: string): void {
+  if (!batchId) {
+    batchDetailsCache.clear();
+    return;
+  }
+  for (const k of batchDetailsCache.keys()) {
+    if (k.startsWith(`${batchId}:`)) {
+      batchDetailsCache.delete(k);
+    }
+  }
+}
 
 export async function fetchBatchDetails(batchId: string): Promise<BatchDetailsResult> {
   const tokenKey = getPwAccessToken() ? 'u' : 'g';
@@ -481,9 +496,9 @@ export async function fetchTopicContents(
   batchId: string,
   subjectSlug: string,
   topicId: string,
-  contentType: 'videos' | 'notes' | 'DppNotes' | 'DppVideos' = 'videos',
+  contentType: 'videos' | 'notes' | 'DppNotes' | 'DppVideos' | 'DppQuiz' = 'videos',
   page = 1
-): Promise<{ items: Array<BatchVideoItem | BatchNoteItem>; paginate: any }> {
+): Promise<{ items: Array<BatchVideoItem | BatchNoteItem | any>; paginate: any }> {
   const params = new URLSearchParams({
     topicId,
     contentType,
@@ -543,18 +558,40 @@ export function resolveAttachmentUrl(att: BatchAttachmentItem): string {
   return `${cleanBase.endsWith('/') ? cleanBase : `${cleanBase}/`}${key.replace(/^\//, '')}`;
 }
 
-export function buildPdfProxyUrl(rawUrl: string, fileName?: string, download = false): string {
+export function buildPdfProxyUrl(
+  rawUrl: string,
+  fileName?: string,
+  download = false,
+  ref?: string
+): string {
+  const trimmed = (rawUrl || '').trim();
+  if (trimmed.startsWith('/api/pdf-proxy')) {
+    try {
+      const parsed = new URL(trimmed, 'http://localhost');
+      if (fileName && (!parsed.searchParams.get('name') || fileName !== 'study-notes.pdf')) {
+        parsed.searchParams.set('name', fileName);
+      }
+      if (download) parsed.searchParams.set('download', '1');
+      if (ref && !parsed.searchParams.get('ref')) {
+        parsed.searchParams.set('ref', ref);
+      }
+      return `/api/pdf-proxy?${parsed.searchParams.toString()}`;
+    } catch {
+      // fall through
+    }
+  }
   const qs = new URLSearchParams({
-    url: rawUrl,
+    url: trimmed,
     name: fileName || 'study-notes.pdf',
   });
   if (download) qs.set('download', '1');
+  if (ref) qs.set('ref', ref);
   return `/api/pdf-proxy?${qs.toString()}`;
 }
 
 export const PDF_VIEWER_EVENT = 'studycloud:open-pdf';
 
-export function openPdfViewer(rawUrl: string, title?: string): void {
+export function openPdfViewer(rawUrl: string, title?: string, ref?: string): void {
   const cleanUrl = (rawUrl || '').trim();
   if (!cleanUrl || typeof window === 'undefined') return;
   window.dispatchEvent(
@@ -562,17 +599,22 @@ export function openPdfViewer(rawUrl: string, title?: string): void {
       detail: {
         url: cleanUrl,
         title: (title || 'Study Notes.pdf').trim(),
+        ref: ref ? ref.trim() : undefined,
       },
     })
   );
 }
 
-export async function downloadPdfFile(rawUrl: string, fileName?: string): Promise<void> {
+export async function downloadPdfFile(
+  rawUrl: string,
+  fileName?: string,
+  ref?: string
+): Promise<void> {
   const safeName = (fileName || 'study-notes.pdf').trim();
   const finalName = safeName.toLowerCase().endsWith('.pdf') ? safeName : `${safeName}.pdf`;
-  const proxyUrl = buildPdfProxyUrl(rawUrl, finalName, true);
+  const proxyUrl = buildPdfProxyUrl(rawUrl, finalName, true, ref);
 
-  const res = await fetch(proxyUrl);
+  const res = await instituteFetch(proxyUrl);
   if (!res.ok) {
     throw new Error(`PDF download failed (${res.status})`);
   }
@@ -605,19 +647,23 @@ export interface ResolveVideoStreamParams {
   typeId?: string;
   isLive?: boolean;
   urlType?: string;
+  forceRefresh?: boolean;
 }
 
 const streamCache = new Map<string, { data: ResolvedStream; savedAt: number }>();
 const streamInFlight = new Map<string, Promise<ResolvedStream>>();
-const STREAM_CACHE_TTL_MS = 90 * 1000;
+const STREAM_CACHE_TTL_MS = 60 * 1000;
 
 export async function resolveVideoStream(params: ResolveVideoStreamParams): Promise<ResolvedStream> {
-  const cacheKey = `${params.batchId}:${params.programId || ''}:${params.videoId}:${params.findKey || ''}:${params.playType || 'Lecture'}`;
-  const cached = streamCache.get(cacheKey);
+  const forceRefresh = Boolean(params.forceRefresh);
+  const pwTokKey = getPwAccessToken().slice(-8) || 'pub';
+  const cacheKey = `${pwTokKey}:${params.batchId}:${params.programId || ''}:${params.videoId}:${params.findKey || ''}:${params.playType || 'Lecture'}`;
+  const cached = !forceRefresh ? streamCache.get(cacheKey) : undefined;
   if (cached && Date.now() - cached.savedAt < STREAM_CACHE_TTL_MS) {
     return cached.data;
   }
-  const existing = streamInFlight.get(cacheKey);
+  const inFlightKey = forceRefresh ? `${cacheKey}:refresh` : cacheKey;
+  const existing = streamInFlight.get(inFlightKey);
   if (existing) {
     return existing;
   }
@@ -640,6 +686,7 @@ export async function resolveVideoStream(params: ResolveVideoStreamParams): Prom
     if (params.videoUrl) qs.set('video_url', params.videoUrl);
     if (params.typeId) qs.set('typeId', params.typeId);
     if (params.urlType) qs.set('url_type', params.urlType);
+    if (forceRefresh) qs.set('refresh', '1');
 
     const res = await fetchWithRetry(`/api/stream?${qs.toString()}`, {
       headers: getPwRequestHeaders(),
@@ -654,10 +701,10 @@ export async function resolveVideoStream(params: ResolveVideoStreamParams): Prom
     streamCache.set(cacheKey, { data: json, savedAt: Date.now() });
     return json;
   })().finally(() => {
-    streamInFlight.delete(cacheKey);
+    streamInFlight.delete(inFlightKey);
   });
 
-  streamInFlight.set(cacheKey, reqPromise);
+  streamInFlight.set(inFlightKey, reqPromise);
   return reqPromise;
 }
 

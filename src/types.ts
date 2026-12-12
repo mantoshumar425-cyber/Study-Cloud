@@ -53,6 +53,8 @@ export interface BatchVideoItem {
   urlType?: string;
   typeId?: string;
   isDPPVideos?: boolean;
+  parentScheduleId?: string;
+  videoType?: string;
   videoDetails?: {
     _id?: string;
     id?: string;
@@ -88,6 +90,21 @@ export interface BatchNoteItem {
   topic?: string;
   date?: string;
   homeworkIds?: BatchNoteHomework[];
+}
+
+export interface BatchDppQuizItem {
+  _id: string;
+  exerciseId: string;
+  title: string;
+  totalQuestions: number;
+  totalMarks: number;
+  maxDuration: number;
+  isSubjective?: boolean;
+  isDha?: boolean;
+  createdAt?: string;
+  scheduleId?: string;
+  contentId?: string;
+  type?: string;
 }
 
 export interface ScheduledClassItem {
@@ -148,11 +165,18 @@ export interface WeeklyRoutineSlot {
   teacherImage?: string;
 }
 
+export interface BatchFaqItem {
+  _id?: string;
+  title: string;
+  description: string;
+}
+
 export interface TodayScheduleResponse {
   success: boolean;
   source?: string;
   date: string;
   classes: ScheduledClassItem[];
+  needsPwLogin?: boolean;
 }
 
 export interface WeeklyScheduleResponse {
@@ -160,6 +184,7 @@ export interface WeeklyScheduleResponse {
   source?: string;
   classes: ScheduledClassItem[];
   weeklyRoutine?: WeeklyRoutineSlot[];
+  needsPwLogin?: boolean;
 }
 
 export interface ResolvedStream {
@@ -365,6 +390,7 @@ export type FontStyleId =
 
 export type NavTab =
   | 'dashboard'
+  | 'ai-guru'
   | 'batches'
   | 'live'
   | 'khazana'
@@ -372,6 +398,20 @@ export type NavTab =
   | 'books'
   | 'institutes'
   | 'next-toppers'
+  | 'next-toppers-ai'
+  | 'next-toppers-downloads'
+  | 'selection-way-ai'
+  | 'pw-mirror'
+  | 'inst-rwa'
+  | 'inst-selection-way'
+  | 'inst-mission-jeet'
+  | 'inst-yes-officer'
+  | 'inst-study-fun'
+  | 'inst-futurekul'
+  | 'inst-master-sahab'
+  | 'inst-vibrant'
+  | 'inst-sachin-academy'
+  | 'inst-unacademy'
   | 'dpp'
   | 'community'
   | 'test'
@@ -385,7 +425,11 @@ export type NavTab =
   | 'downloads'
   | 'favorites'
   | 'history'
-  | 'settings';
+  | 'settings'
+  | 'privacy-policy'
+  | 'disclaimer'
+  | 'terms-conditions'
+  | 'copyright';
 
 export interface LeaderboardEntry {
   playerId: string;
@@ -533,9 +577,26 @@ export interface CouponCodeItem {
   active: boolean;
 }
 
+export type AiPersonaId =
+  | 'study-cloud'
+  | 'next-toppers'
+  | 'selection-way'
+  | 'pw-mirror'
+  | 'rwa'
+  | 'study-fun'
+  | 'mission-jeet'
+  | 'yes-officer'
+  | 'vibrant'
+  | 'master-sahab'
+  | 'sachin-academy'
+  | 'futurekul'
+  | 'unacademy-offline'
+  | 'unacademy-online';
 export type AiStudyLanguage = 'hinglish' | 'hindi' | 'english';
 export type AiStudyMode =
   | 'doubt'
+  | 'emotional'
+  | 'pdf-bank'
   | 'formula'
   | 'quiz'
   | 'flashcards'
@@ -549,6 +610,7 @@ export interface AiStudyContext {
   subjectName?: string;
   topicName?: string;
   lectureTitle?: string;
+  branch?: AiPersonaId;
 }
 
 export interface AiChatImage {
@@ -810,6 +872,10 @@ export interface NextToppersBatchItem {
   title: string;
   thumbnail: string;
   category: string;
+  validity?: string;
+  price?: number;
+  mrp?: number;
+  discountPercent?: number;
 }
 
 export interface NextToppersContentItem {

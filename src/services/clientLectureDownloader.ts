@@ -1,17 +1,23 @@
 import muxjs from 'mux.js';
+import { instituteFetch } from './instituteLockService';
 
 export interface BrowserDownloadProgress {
   percent: number;
   downloadedBytes: number;
   processedSecs: number;
   totalDurationSecs: number;
+  speedBytesPerSec?: number;
+  etaSecs?: number;
 }
 
 export interface BrowserDownloadParams {
   url: string;
-  format: 'mp4' | 'm4a';
+  format: 'mp4' | 'm4a' | 'pdf';
   isDirectMp4?: boolean;
   durationSecs?: number;
+  preferredQuality?: string;
+  fileName?: string;
+  ref?: string;
   signal?: AbortSignal;
   onProgress?: (progress: BrowserDownloadProgress) => void;
 }
@@ -21,6 +27,25 @@ export interface BrowserDownloadResult {
   sizeBytes: number;
   durationSecs: number;
   mimeType: string;
+}
+
+class SpeedTracker {
+  private lastSampleAt = Date.now();
+  private lastSampleBytes = 0;
+  private emaBps = 0;
+
+  record(totalBytes: number): number {
+    const now = Date.now();
+    const dtMs = now - this.lastSampleAt;
+    if (dtMs >= 350) {
+      const dBytes = Math.max(0, totalBytes - this.lastSampleBytes);
+      const instant = (dBytes * 1000) / Math.max(1, dtMs);
+      this.emaBps = this.emaBps > 0 ? this.emaBps * 0.6 + instant * 0.4 : instant;
+      this.lastSampleAt = now;
+      this.lastSampleBytes = totalBytes;
+    }
+    return Math.round(this.emaBps);
+  }
 }
 
 interface HlsKeyInfo {
@@ -39,19 +64,53 @@ interface HlsSegmentItem {
 
 const MP4_RANGE_CHUNK_BYTES = 3 * 1024 * 1024; // 3MB (< Vercel 4.5MB response limit)
 
-function toHlsProxyUrl(rawUrl: string): string {
+function toHlsProxyUrl(rawUrl: string, ref?: string): string {
   const trimmed = String(rawUrl || '').trim();
   if (!trimmed) return '';
-  if (trimmed.startsWith('/api/hls-proxy')) return trimmed;
+  const inferredRef =
+    ref ||
+    (/sf\.studybeepro/i.test(trimmed)
+      ? 'study-fun'
+      : /missionjeet/i.test(trimmed)
+      ? 'mission-jeet'
+      : /rwa|rojgar/i.test(trimmed)
+      ? 'rwa'
+      : /yesofficer/i.test(trimmed)
+      ? 'yes-officer'
+      : /vibrant/i.test(trimmed)
+      ? 'vibrant'
+      : /mastersahab/i.test(trimmed)
+      ? 'master-sahab'
+      : /sachinacademy/i.test(trimmed)
+      ? 'sachin-academy'
+      : /futurekul/i.test(trimmed)
+      ? 'futurekul'
+      : /selectionway|selectionbee/i.test(trimmed)
+      ? 'selection-way'
+      : /studybeepro|dylnd2lqy6eys|nexttoppers/i.test(trimmed)
+      ? 'nt'
+      : '');
+  const refSuffix = inferredRef ? `&ref=${encodeURIComponent(inferredRef)}` : '';
+
+  if (trimmed.startsWith('/api/hls-proxy')) {
+    if (inferredRef && !/[?&]ref=/.test(trimmed)) {
+      return `${trimmed}${trimmed.includes('?') ? '&' : '?'}ref=${encodeURIComponent(inferredRef)}`;
+    }
+    return trimmed;
+  }
   try {
     const parsed = new URL(trimmed, window.location.origin);
     if (parsed.pathname === '/api/hls-proxy') {
+      if (inferredRef && !parsed.searchParams.has('ref')) {
+        parsed.searchParams.set('ref', inferredRef);
+      }
       return `${parsed.pathname}${parsed.search}`;
     }
-    const sig = parsed.search ? parsed.search.slice(1) : '';
-    return `/api/hls-proxy?url=${encodeURIComponent(trimmed)}${sig ? `&sig=${encodeURIComponent(sig)}` : ''}`;
+    const rawSig = parsed.search ? parsed.search.slice(1) : '';
+    const sig = /(Signature=|Policy=|Key-Pair-Id=|Expires=)/i.test(rawSig) ? rawSig : '';
+    return `/api/hls-proxy?url=${encodeURIComponent(trimmed)}${sig ? `&sig=${encodeURIComponent(sig)}` : ''}${refSuffix}`;
   } catch {
-    return `/api/hls-proxy?url=${encodeURIComponent(trimmed)}`;
+    return `/api/hls-proxy?url=${encodeURIComponent(trimmed)}${refSuffix}`;
   }
 }
 
@@ -109,7 +168,7 @@ async function fetchWithRetry(
       throw new DOMException('Download cancelled', 'AbortError');
     }
     try {
-      const res = await fetch(url, init);
+      const res = await instituteFetch(url, init);
       if (!res.ok && res.status !== 206) {
         if (res.status >= 400 && res.status < 500 && res.status !== 403 && res.status !== 429) {
           throw new Error(`HTTP ${res.status}`);
@@ -130,13 +189,99 @@ async function fetchWithRetry(
   throw lastErr || new Error('Network request failed');
 }
 
+function toPdfProxyUrl(rawUrl: string, fileName?: string, ref?: string): string {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('/api/pdf-proxy')) {
+    try {
+      const parsed = new URL(trimmed, window.location.origin);
+      if (fileName && !parsed.searchParams.has('name')) parsed.searchParams.set('name', fileName);
+      if (ref && !parsed.searchParams.has('ref')) parsed.searchParams.set('ref', ref);
+      parsed.searchParams.set('download', '1');
+      return `${parsed.pathname}${parsed.search}`;
+    } catch {
+      return trimmed;
+    }
+  }
+  const qs = new URLSearchParams({
+    url: trimmed,
+    name: fileName || 'study-notes.pdf',
+    download: '1',
+  });
+  if (ref) qs.set('ref', ref);
+  return `/api/pdf-proxy?${qs.toString()}`;
+}
+
+async function downloadPdfDocument(
+  rawUrl: string,
+  fileName: string | undefined,
+  signal: AbortSignal | undefined,
+  onProgress?: (p: BrowserDownloadProgress) => void,
+  ref?: string
+): Promise<BrowserDownloadResult> {
+  const proxiedUrl = toPdfProxyUrl(rawUrl, fileName, ref);
+  const res = await fetchWithRetry(proxiedUrl, { signal }, 3);
+  const contentLen = Number(res.headers.get('content-length') || 0);
+  const resolvedType = res.headers.get('content-type')?.split(';')[0].trim() || 'application/pdf';
+  const tracker = new SpeedTracker();
+
+  if (res.body) {
+    const reader = res.body.getReader();
+    const chunks: BlobPart[] = [];
+    let received = 0;
+    while (true) {
+      if (signal?.aborted) {
+        await reader.cancel().catch(() => {});
+        throw new DOMException('Download cancelled', 'AbortError');
+      }
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        chunks.push(new Uint8Array(value));
+        received += value.byteLength;
+        const speedBytesPerSec = tracker.record(received);
+        const pct =
+          contentLen > 0
+            ? Math.min(95, Math.max(5, Math.round((received / contentLen) * 95)))
+            : Math.min(90, 20 + Math.round(received / (150 * 1024)));
+        const etaSecs =
+          contentLen > 0 && speedBytesPerSec > 0
+            ? Math.max(0, Math.round((contentLen - received) / speedBytesPerSec))
+            : undefined;
+        onProgress?.({
+          percent: pct,
+          downloadedBytes: received,
+          processedSecs: 0,
+          totalDurationSecs: 0,
+          speedBytesPerSec,
+          etaSecs,
+        });
+      }
+    }
+    const blob = new Blob(chunks, { type: resolvedType });
+    return { blob, sizeBytes: blob.size, durationSecs: 0, mimeType: resolvedType };
+  }
+
+  const ab = await res.arrayBuffer();
+  const blob = new Blob([ab], { type: resolvedType });
+  onProgress?.({
+    percent: 95,
+    downloadedBytes: blob.size,
+    processedSecs: 0,
+    totalDurationSecs: 0,
+  });
+  return { blob, sizeBytes: blob.size, durationSecs: 0, mimeType: resolvedType };
+}
+
 async function downloadDirectMp4(
   rawUrl: string,
   durationSecs: number,
   signal: AbortSignal | undefined,
-  onProgress?: (p: BrowserDownloadProgress) => void
+  onProgress?: (p: BrowserDownloadProgress) => void,
+  ref?: string
 ): Promise<BrowserDownloadResult> {
-  const proxiedUrl = toHlsProxyUrl(rawUrl);
+  const tracker = new SpeedTracker();
+  const proxiedUrl = toHlsProxyUrl(rawUrl, ref);
 
   const firstRes = await fetchWithRetry(
     proxiedUrl,
@@ -192,11 +337,18 @@ async function downloadDirectMp4(
         const chunk = new Uint8Array(await res.arrayBuffer());
         parts[idx] = chunk;
         received += chunk.byteLength;
+        const speedBytesPerSec = tracker.record(received);
+        const etaSecs =
+          speedBytesPerSec > 0
+            ? Math.max(0, Math.round((totalBytes - received) / speedBytesPerSec))
+            : undefined;
         onProgress?.({
           percent: Math.min(94, Math.max(2, Math.round((received / totalBytes) * 94))),
           downloadedBytes: received,
           processedSecs: Math.round((received / totalBytes) * durationSecs),
           totalDurationSecs: durationSecs,
+          speedBytesPerSec,
+          etaSecs,
         });
       }
     };
@@ -222,12 +374,14 @@ async function downloadDirectMp4(
       if (value) {
         chunks.push(new Uint8Array(value));
         received += value.byteLength;
+        const speedBytesPerSec = tracker.record(received);
         const pct = contentLen > 0 ? Math.min(94, Math.max(2, Math.round((received / contentLen) * 94))) : 45;
         onProgress?.({
           percent: pct,
           downloadedBytes: received,
           processedSecs: durationSecs,
           totalDurationSecs: durationSecs,
+          speedBytesPerSec,
         });
       }
     }
@@ -248,28 +402,42 @@ async function downloadDirectMp4(
 
 async function fetchHlsPlaylistText(
   rawUrl: string,
-  signal: AbortSignal | undefined
+  signal: AbortSignal | undefined,
+  ref?: string
 ): Promise<{ text: string; requestUrl: string }> {
-  const proxiedUrl = toHlsProxyUrl(rawUrl);
+  const proxiedUrl = toHlsProxyUrl(rawUrl, ref);
   const res = await fetchWithRetry(proxiedUrl, { signal }, 3);
   const text = await res.text();
   return { text, requestUrl: proxiedUrl };
 }
 
-function pickVariantFromMaster(masterText: string, baseUrl: string, preferLowest: boolean): string | null {
+function pickVariantFromMaster(
+  masterText: string,
+  baseUrl: string,
+  preferLowest: boolean,
+  preferredQuality?: string
+): string | null {
   const lines = masterText.split(/\r?\n/);
-  const variants: Array<{ bandwidth: number; url: string }> = [];
+  const variants: Array<{ height: number; bandwidth: number; url: string }> = [];
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();
     if (line.startsWith('#EXT-X-STREAM-INF:')) {
+      const resMatch = line.match(/RESOLUTION=\d+x(\d+)/i);
+      const nameMatch = line.match(/NAME="?(\d{3,4})p"?/i);
       const bwMatch = line.match(/BANDWIDTH=(\d+)/i);
+      const height = resMatch
+        ? Number(resMatch[1])
+        : nameMatch
+        ? Number(nameMatch[1])
+        : 480;
       const bandwidth = bwMatch ? Number(bwMatch[1]) : 800000;
       for (let j = i + 1; j < lines.length; j++) {
         const nextLine = lines[j].trim();
         if (!nextLine) continue;
         if (nextLine.startsWith('#')) continue;
         variants.push({
+          height,
           bandwidth,
           url: resolveRelativeUrl(nextLine, baseUrl),
         });
@@ -280,10 +448,28 @@ function pickVariantFromMaster(masterText: string, baseUrl: string, preferLowest
 
   if (variants.length === 0) return null;
   variants.sort((a, b) => a.bandwidth - b.bandwidth);
-  return preferLowest ? variants[0].url : variants[variants.length - 1].url;
+  if (preferLowest) return variants[0].url;
+  const targetNum = parseInt(String(preferredQuality || ''), 10);
+  if (Number.isFinite(targetNum) && targetNum > 0) {
+    let best = variants[0];
+    let bestDiff = Math.abs(best.height - targetNum);
+    for (const v of variants) {
+      const diff = Math.abs(v.height - targetNum);
+      if (diff < bestDiff) {
+        best = v;
+        bestDiff = diff;
+      }
+    }
+    return best.url;
+  }
+  return variants[variants.length - 1].url;
 }
 
-function parseMediaPlaylist(playlistText: string, baseUrl: string): {
+function parseMediaPlaylist(
+  playlistText: string,
+  baseUrl: string,
+  ref?: string
+): {
   mediaSequence: number;
   totalDurationSecs: number;
   segments: HlsSegmentItem[];
@@ -314,7 +500,7 @@ function parseMediaPlaylist(playlistText: string, baseUrl: string): {
       } else {
         currentKey = {
           method,
-          uri: toHlsProxyUrl(resolveRelativeUrl(attrs.URI, baseUrl)),
+          uri: toHlsProxyUrl(resolveRelativeUrl(attrs.URI, baseUrl), ref),
           ivHex: attrs.IV,
         };
       }
@@ -324,7 +510,7 @@ function parseMediaPlaylist(playlistText: string, baseUrl: string): {
     if (line.startsWith('#EXT-X-MAP:')) {
       const attrs = parseAttributes(line.slice('#EXT-X-MAP:'.length));
       if (attrs.URI) {
-        currentMapUri = toHlsProxyUrl(resolveRelativeUrl(attrs.URI, baseUrl));
+        currentMapUri = toHlsProxyUrl(resolveRelativeUrl(attrs.URI, baseUrl), ref);
       }
       continue;
     }
@@ -339,7 +525,7 @@ function parseMediaPlaylist(playlistText: string, baseUrl: string): {
       continue;
     }
 
-    const segUrl = toHlsProxyUrl(resolveRelativeUrl(line, baseUrl));
+    const segUrl = toHlsProxyUrl(resolveRelativeUrl(line, baseUrl), ref);
     const idx = segments.length;
     segments.push({
       index: idx,
@@ -362,26 +548,46 @@ function parseMediaPlaylist(playlistText: string, baseUrl: string): {
 export async function downloadLectureInBrowser(
   params: BrowserDownloadParams
 ): Promise<BrowserDownloadResult> {
-  const { url, format, isDirectMp4, durationSecs = 0, signal, onProgress } = params;
+  const {
+    url,
+    format,
+    isDirectMp4,
+    durationSecs = 0,
+    preferredQuality,
+    fileName,
+    ref,
+    signal,
+    onProgress,
+  } = params;
+
+  if (format === 'pdf' || url.startsWith('/api/pdf-proxy') || /\.pdf(\?|$)/i.test(url)) {
+    return downloadPdfDocument(url, fileName, signal, onProgress, ref);
+  }
+
   const mimeType = format === 'm4a' ? 'audio/mp4' : 'video/mp4';
 
-  if (isDirectMp4 || /\.mp4(\?|$)/i.test(url)) {
-    return downloadDirectMp4(url, durationSecs, signal, onProgress);
+  if (isDirectMp4 || /\.(mp4|webm)(\?|$)/i.test(url)) {
+    return downloadDirectMp4(url, durationSecs, signal, onProgress, ref);
   }
 
   // 1. Fetch HLS playlist (and resolve master -> variant if needed)
-  let { text: playlistText, requestUrl } = await fetchHlsPlaylistText(url, signal);
+  let { text: playlistText, requestUrl } = await fetchHlsPlaylistText(url, signal, ref);
   if (playlistText.includes('#EXT-X-STREAM-INF:')) {
-    const variantUrl = pickVariantFromMaster(playlistText, requestUrl, format === 'm4a');
+    const variantUrl = pickVariantFromMaster(
+      playlistText,
+      requestUrl,
+      format === 'm4a',
+      preferredQuality
+    );
     if (!variantUrl) {
       throw new Error('Is lecture ki stream playlist mein koi video track nahi mila.');
     }
-    const variantRes = await fetchHlsPlaylistText(variantUrl, signal);
+    const variantRes = await fetchHlsPlaylistText(variantUrl, signal, ref);
     playlistText = variantRes.text;
     requestUrl = variantRes.requestUrl;
   }
 
-  const parsed = parseMediaPlaylist(playlistText, requestUrl);
+  const parsed = parseMediaPlaylist(playlistText, requestUrl, ref);
   if (parsed.segments.length === 0) {
     throw new Error('Lecture video segments available nahi hain.');
   }
@@ -469,6 +675,7 @@ export async function downloadLectureInBrowser(
   const totalSegs = parsed.segments.length;
   const BATCH_SIZE = 4;
   let processedSecs = 0;
+  const hlsSpeedTracker = new SpeedTracker();
 
   for (let start = 0; start < totalSegs; start += BATCH_SIZE) {
     if (signal?.aborted) {
@@ -491,11 +698,19 @@ export async function downloadLectureInBrowser(
       processedSecs += batch[i].duration || 0;
       const doneCount = start + i + 1;
       const pct = Math.min(94, Math.max(2, Math.round((doneCount / totalSegs) * 94)));
+      const speedBytesPerSec = hlsSpeedTracker.record(totalOutputBytes);
+      const remainingSegs = totalSegs - doneCount;
+      const etaSecs =
+        speedBytesPerSec > 0 && doneCount > 0
+          ? Math.round((totalOutputBytes / doneCount) * remainingSegs / speedBytesPerSec)
+          : undefined;
       onProgress?.({
         percent: pct,
         downloadedBytes: totalOutputBytes,
         processedSecs: Math.round(processedSecs),
         totalDurationSecs: totalDuration,
+        speedBytesPerSec,
+        etaSecs,
       });
     }
   }

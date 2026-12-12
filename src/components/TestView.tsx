@@ -313,14 +313,18 @@ export const TestView: React.FC<TestViewProps> = ({
   const [submitted, setSubmitted] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
     void fetch(`/api/platform/tests?type=${encodeURIComponent(seriesFilter)}`)
       .then((r) => r.json())
       .then((d) => {
-        if (d?.success && Array.isArray(d.tests)) {
+        if (!cancelled && d?.success && Array.isArray(d.tests)) {
           setPlatformTests(d.tests);
         }
       })
       .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [seriesFilter]);
 
   // Saved Score History

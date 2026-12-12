@@ -8,13 +8,17 @@ const DB_NAME = 'studycloud_offline_vault';
 const DB_VERSION = 1;
 const STORE_NAME = 'lectures';
 
+export type DownloadSourceBranch = 'pw' | 'next-toppers' | 'institute' | 'direct';
+
 export interface OfflineLectureMeta {
   id: string;
   title: string;
   batchName?: string;
   subjectName?: string;
+  branch?: DownloadSourceBranch;
+  instituteName?: string;
   qualityLabel: string;
-  format: 'mp4' | 'm4a';
+  format: 'mp4' | 'm4a' | 'pdf';
   fileName: string;
   sizeBytes: number;
   durationSecs: number;
@@ -155,6 +159,24 @@ export function isMobileIosBrowser(): boolean {
 export function canShareMediaFiles(): boolean {
   if (typeof navigator === 'undefined' || typeof File === 'undefined') return false;
   return typeof navigator.share === 'function' && typeof navigator.canShare === 'function';
+}
+
+export async function getStorageEstimate(): Promise<{
+  usageBytes: number;
+  quotaBytes: number;
+} | null> {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.storage?.estimate) {
+      return null;
+    }
+    const est = await navigator.storage.estimate();
+    return {
+      usageBytes: Number(est.usage || 0),
+      quotaBytes: Number(est.quota || 0),
+    };
+  } catch {
+    return null;
+  }
 }
 
 /**

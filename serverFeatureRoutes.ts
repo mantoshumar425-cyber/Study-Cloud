@@ -13,13 +13,29 @@ import {
   applyCachedStudyParchamSig,
   refreshStudyParchamSigForUrl,
 } from './serverStudyParcham.ts';
-import { readVaultJson, writeVaultJson } from './serverVault.ts';
+import {
+  createRateLimiter,
+  isAllowedProxyHost,
+  isStudyCloudPortalRef,
+  readVaultJson,
+  resolveStreamReferer,
+  safeProxyFetch,
+  writeVaultJson,
+} from './serverVault.ts';
+import {
+  hasValidInstituteMediaAccess,
+  signInstituteProxyUrl,
+} from './serverInstituteAuth.ts';
 
 export interface FeatureRouteDeps {
   getGeminiClient: () => GoogleGenAI;
+  generateContentWithFallback: (params: {
+    contents: any;
+    config?: Record<string, any>;
+  }) => Promise<any>;
+  formatGeminiError: (err: any, personaLabel?: string) => { status: number; message: string };
   getCachedBatches: () => Promise<{ batches: any[]; vidyapeeth: any[] }>;
   getUserToken: (req: express.Request) => string;
-  getBearerToken: (forceRefresh?: boolean) => Promise<string>;
   fetchPublicPenPencilRaw: (apiPath: string) => Promise<{ ok: boolean; status: number; data: any; errorText: string }>;
   fetchVidcloudApiRaw: (
     apiPath: string,
@@ -316,7 +332,7 @@ setInterval(() => {
 function unwrapLocalProxyUrl(raw: string, req: express.Request): string {
   const trimmed = String(raw || '').trim();
   if (!trimmed) return '';
-  if (trimmed.startsWith('/api/hls-proxy')) {
+  if (trimmed.startsWith('/api/hls-proxy') || trimmed.startsWith('/api/pdf-proxy')) {
     try {
       const parsed = new URL(trimmed, 'http://localhost');
       const target = parsed.searchParams.get('url') || '';
@@ -342,12 +358,34 @@ function unwrapLocalProxyUrl(raw: string, req: express.Request): string {
   return trimmed;
 }
 
+function deriveSuggestedTitleFromUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    const segs = parsed.pathname.split('/').filter(Boolean);
+    const last = decodeURIComponent(segs[segs.length - 1] || '');
+    const stripped = last
+      .replace(/\.(m3u8|mp4|m4a|mp3|pdf|webm|mkv)(\?.*)?$/i, '')
+      .replace(/[_-]+/g, ' ')
+      .trim();
+    if (stripped && !/^(index|master|main|playlist|manifest)$/i.test(stripped)) {
+      return stripped.slice(0, 90);
+    }
+    const prev = decodeURIComponent(segs[segs.length - 2] || '');
+    if (prev && prev.length > 2) {
+      return prev.replace(/[_-]+/g, ' ').trim().slice(0, 90);
+    }
+  } catch {
+    // ignore
+  }
+  return 'Study Resource';
+}
+
 export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDeps): void {
   const {
-    getGeminiClient,
+    generateContentWithFallback,
+    formatGeminiError,
     getCachedBatches,
     getUserToken,
-    getBearerToken,
     fetchPublicPenPencilRaw,
     fetchVidcloudApiRaw,
     fetchPenPencilWithToken,
@@ -363,7 +401,6 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
     topic: string;
     count: number;
   }) {
-    const ai = getGeminiClient();
     const safeCount = Math.min(20, Math.max(3, Number(opts.count) || 5));
     const prompt = [
       `Create ${safeCount} authentic, exam-accurate multiple-choice questions for ${opts.exam || 'IIT-JEE / NEET'} in subject ${opts.subject || 'Science'}.`,
@@ -372,8 +409,7 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
       'Ensure accurate physics/chemistry/math/biology formulas and calculations.',
     ].join('\n');
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+    const response = await generateContentWithFallback({
       contents: prompt,
       config: {
         responseMimeType: 'application/json',
@@ -394,7 +430,9 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
       },
     });
 
-    const parsed = JSON.parse((response.text || '[]').trim());
+    const rawText = String(response.text || '[]').trim();
+    const fenceMatch = rawText.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+    const parsed = JSON.parse(fenceMatch ? fenceMatch[1].trim() : rawText);
     if (!Array.isArray(parsed) || parsed.length === 0) {
       throw new Error('AI returned an empty question set.');
     }
@@ -414,9 +452,10 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
       const questions = await generateMcqQuestionsViaGemini({ subject, exam, topic, count: Number(count) || 5 });
       return res.json({ success: true, questions });
     } catch (err: any) {
-      return res.status(500).json({
+      const formatted = formatGeminiError(err, 'AI Practice Test');
+      return res.status(formatted.status).json({
         success: false,
-        message: err?.message || 'Could not generate practice test right now.',
+        message: formatted.message,
       });
     }
   });
@@ -619,7 +658,7 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
 
         const targetTopics = requestedTopicId
           ? topics.filter((t) => t._id === requestedTopicId)
-          : topics.filter((t) => t.exercises > 0).slice(0, 4);
+          : topics.filter((t) => t.exercises > 0).slice(0, 12);
 
         await Promise.all(
           targetTopics.map(async (topic) => {
@@ -726,9 +765,10 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
       });
       return res.json({ success: true, source: 'ai-aligned', questions });
     } catch (err: any) {
-      return res.status(500).json({
+      const formatted = formatGeminiError(err, 'DPP Quiz Engine');
+      return res.status(formatted.status).json({
         success: false,
-        message: err?.message || 'Unable to start test right now.',
+        message: formatted.message,
       });
     }
   });
@@ -1603,9 +1643,7 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
       if (!String(query).trim()) {
         return res.status(400).json({ success: false, message: 'Please enter a concept or question.' });
       }
-      const ai = getGeminiClient();
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const response = await generateContentWithFallback({
         contents: String(query).trim(),
         config: {
           systemInstruction: `You are PW Pi Concept Solver for ${subject} (mode: ${mode}). Give crisp, accurate explanations, key formulas, units, and a quick exam tip in clean Hinglish/English.`,
@@ -1613,32 +1651,257 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
       });
       return res.json({ success: true, answer: (response.text || '').trim() });
     } catch (err: any) {
-      return res.status(500).json({ success: false, message: err?.message || 'Pi Concept Solver failed.' });
+      const formatted = formatGeminiError(err, 'PW Pi Solver');
+      return res.status(formatted.status).json({ success: false, message: formatted.message });
     }
   });
 
-  // 6. Offline Lecture Downloader & Quality Inspector (uses /usr/bin/ffmpeg + /api/hls-proxy)
-  app.get('/api/lecture-download/inspect', async (req, res) => {
-    try {
-      const rawHls = String(req.query.hls_url || '').trim();
-      const isDirectMp4 = String(req.query.is_direct_mp4 || '') === '1';
-      if (!rawHls) {
-        return res.status(400).json({ success: false, message: 'Video URL missing' });
+  // 6. Offline Lecture Downloader & Quality Inspector (Download Junction unified inspector)
+  async function inspectDownloadUrl(params: {
+    rawUrl: string;
+    refTag: string;
+    forceDirectMp4: boolean;
+    req: express.Request;
+  }): Promise<{ status: number; body: Record<string, any> }> {
+    const { rawUrl, refTag, forceDirectMp4, req } = params;
+    if (!rawUrl) {
+      return { status: 400, body: { success: false, message: 'Video or file URL missing' } };
+    }
+
+    const ytMatch = rawUrl.match(
+      /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{6,20})/
+    );
+    if (ytMatch?.[1]) {
+      return {
+        status: 200,
+        body: {
+          success: true,
+          mediaType: 'youtube',
+          isYoutube: true,
+          youtubeUrl: `https://www.youtube.com/watch?v=${ytMatch[1]}`,
+          suggestedTitle: 'YouTube Video Lecture',
+          durationSecs: 0,
+          options: [],
+        },
+      };
+    }
+
+    const unwrapped = unwrapLocalProxyUrl(rawUrl, req);
+    let resolvedUrl = applyCachedStudyParchamSig(unwrapped);
+    if (!isAllowedProxyHost(resolvedUrl)) {
+      return {
+        status: 400,
+        body: { success: false, message: 'Invalid or disallowed download URL host.' },
+      };
+    }
+
+    const isNtStream = isStudyCloudPortalRef(refTag, resolvedUrl) || rawUrl.includes('ref=');
+    if (isNtStream && !hasValidInstituteMediaAccess(req, refTag)) {
+      return {
+        status: 401,
+        body: {
+          success: false,
+          code: 'INSTITUTE_LOCKED',
+          message: 'Institutes locked hain. Access karne ke liye password enter karein.',
+        },
+      };
+    }
+    const streamReferer = isNtStream
+      ? resolveStreamReferer(refTag, resolvedUrl)
+      : 'https://pw.studyparcham.in/';
+
+    const suggestedTitle = deriveSuggestedTitleFromUrl(resolvedUrl);
+
+    if (
+      rawUrl.startsWith('/api/pdf-proxy') ||
+      /\.pdf(\?|$)/i.test(resolvedUrl)
+    ) {
+      let estMb: number | undefined;
+      try {
+        const probe = await safeProxyFetch(
+          resolvedUrl,
+          { 'User-Agent': USER_AGENT, Referer: streamReferer, Range: 'bytes=0-0' },
+          8000
+        );
+        const cr = probe.response.headers.get('content-range') || '';
+        const cl = probe.response.headers.get('content-length') || '';
+        const totalMatch = cr.match(/\/(\d+)$/);
+        const totalBytes = totalMatch ? Number(totalMatch[1]) : Number(cl || 0);
+        if (totalBytes > 0) {
+          estMb = Math.max(0.2, Number((totalBytes / (1024 * 1024)).toFixed(1)));
+        }
+        await probe.response.body?.cancel().catch(() => {});
+      } catch {
+        // optional size probe
+      }
+      return {
+        status: 200,
+        body: {
+          success: true,
+          mediaType: 'pdf',
+          suggestedTitle,
+          durationSecs: 0,
+          options: [
+            {
+              id: 'pdf-doc',
+              label: 'PDF Notes / Document',
+              subLabel: estMb ? `Offline Vault + Device (${estMb} MB)` : 'Save PDF to Offline Vault & Device',
+              qualityTag: 'PDF',
+              format: 'pdf',
+              url: resolvedUrl,
+              estimatedMb: estMb,
+              isPdf: true,
+            },
+          ],
+        },
+      };
+    }
+
+    if (forceDirectMp4 || /\.(mp4|m4a|mp3|webm)(\?|$)/i.test(resolvedUrl)) {
+      let estMb: number | undefined;
+      const isAudioOnly = /\.(m4a|mp3)(\?|$)/i.test(resolvedUrl);
+      try {
+        const probe = await safeProxyFetch(
+          resolvedUrl,
+          { 'User-Agent': USER_AGENT, Referer: streamReferer, Range: 'bytes=0-0' },
+          8000
+        );
+        const cr = probe.response.headers.get('content-range') || '';
+        const cl = probe.response.headers.get('content-length') || '';
+        const totalMatch = cr.match(/\/(\d+)$/);
+        const totalBytes = totalMatch ? Number(totalMatch[1]) : Number(cl || 0);
+        if (totalBytes > 0) {
+          estMb = Math.max(1, Math.round(totalBytes / (1024 * 1024)));
+        }
+        await probe.response.body?.cancel().catch(() => {});
+      } catch {
+        // optional probe
       }
 
-      let resolvedUrl = applyCachedStudyParchamSig(unwrapLocalProxyUrl(rawHls, req));
-      if (isDirectMp4 || /\.mp4(\?|$)/i.test(resolvedUrl)) {
-        return res.json({
+      return {
+        status: 200,
+        body: {
           success: true,
+          mediaType: isAudioOnly ? 'audio' : 'mp4',
+          suggestedTitle,
+          durationSecs: 0,
+          options: isAudioOnly
+            ? [
+                {
+                  id: 'm4a-audio',
+                  label: 'Audio Only (M4A)',
+                  subLabel: estMb ? `Direct Audio (${estMb} MB)` : 'Direct Audio File',
+                  qualityTag: 'Audio',
+                  format: 'm4a',
+                  url: resolvedUrl,
+                  estimatedMb: estMb,
+                  isDirectMp4: true,
+                },
+              ]
+            : [
+                {
+                  id: 'mp4-hd',
+                  label: 'HD MP4 Video',
+                  subLabel: estMb ? `Original MP4 (${estMb} MB)` : 'Original MP4 Stream',
+                  qualityTag: 'HD',
+                  format: 'mp4',
+                  url: resolvedUrl,
+                  estimatedMb: estMb,
+                  isDirectMp4: true,
+                },
+                {
+                  id: 'm4a-audio',
+                  label: 'Audio Only (M4A)',
+                  subLabel: 'Data Saver Revision Audio',
+                  qualityTag: 'Audio',
+                  format: 'm4a',
+                  url: resolvedUrl,
+                  isDirectMp4: true,
+                },
+              ],
+        },
+      };
+    }
+
+    let { response: masterRes, finalUrl } = await safeProxyFetch(
+      resolvedUrl,
+      { 'User-Agent': USER_AGENT, Referer: streamReferer },
+      15000
+    );
+    resolvedUrl = finalUrl;
+
+    if (masterRes.status === 403 && !isNtStream) {
+      const refreshed = await refreshStudyParchamSigForUrl(resolvedUrl);
+      if (refreshed && isAllowedProxyHost(refreshed)) {
+        resolvedUrl = refreshed;
+        const retried = await safeProxyFetch(
+          resolvedUrl,
+          { 'User-Agent': USER_AGENT, Referer: streamReferer },
+          15000
+        );
+        masterRes = retried.response;
+        resolvedUrl = retried.finalUrl;
+      }
+    }
+
+    if (!masterRes.ok) {
+      return {
+        status: masterRes.status,
+        body: {
+          success: false,
+          message: `Stream playlist unavailable (${masterRes.status})`,
+        },
+      };
+    }
+
+    const ct = (masterRes.headers.get('content-type') || '').toLowerCase();
+    if (ct.includes('application/pdf')) {
+      const cl = Number(masterRes.headers.get('content-length') || 0);
+      const estMb = cl > 0 ? Math.max(0.2, Number((cl / (1024 * 1024)).toFixed(1))) : undefined;
+      await masterRes.body?.cancel().catch(() => {});
+      return {
+        status: 200,
+        body: {
+          success: true,
+          mediaType: 'pdf',
+          suggestedTitle,
+          durationSecs: 0,
+          options: [
+            {
+              id: 'pdf-doc',
+              label: 'PDF Notes / Document',
+              subLabel: estMb ? `Offline Vault + Device (${estMb} MB)` : 'Save PDF to Offline Vault & Device',
+              qualityTag: 'PDF',
+              format: 'pdf',
+              url: resolvedUrl,
+              estimatedMb: estMb,
+              isPdf: true,
+            },
+          ],
+        },
+      };
+    }
+
+    if (ct.includes('video/mp4') || ct.includes('audio/')) {
+      const cl = Number(masterRes.headers.get('content-length') || 0);
+      const estMb = cl > 0 ? Math.max(1, Math.round(cl / (1024 * 1024))) : undefined;
+      await masterRes.body?.cancel().catch(() => {});
+      return {
+        status: 200,
+        body: {
+          success: true,
+          mediaType: 'mp4',
+          suggestedTitle,
           durationSecs: 0,
           options: [
             {
               id: 'mp4-hd',
               label: 'HD MP4 Video',
-              subLabel: 'Original MP4 Stream',
+              subLabel: estMb ? `Direct Stream (${estMb} MB)` : 'Direct Video Stream',
               qualityTag: 'HD',
               format: 'mp4',
               url: resolvedUrl,
+              estimatedMb: estMb,
               isDirectMp4: true,
             },
             {
@@ -1651,133 +1914,162 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
               isDirectMp4: true,
             },
           ],
-        });
-      }
-
-      let masterRes = await fetch(resolvedUrl, {
-        headers: { 'User-Agent': USER_AGENT, Referer: 'https://pw.studyparcham.in/' },
-      });
-      if (masterRes.status === 403) {
-        const refreshed = await refreshStudyParchamSigForUrl(resolvedUrl);
-        if (refreshed) {
-          resolvedUrl = refreshed;
-          masterRes = await fetch(resolvedUrl, {
-            headers: { 'User-Agent': USER_AGENT, Referer: 'https://pw.studyparcham.in/' },
-          });
-        }
-      }
-      if (!masterRes.ok) {
-        return res.status(masterRes.status).json({
-          success: false,
-          message: `Stream playlist unavailable (${masterRes.status})`,
-        });
-      }
-      const text = await masterRes.text();
-      const baseParsed = new URL(resolvedUrl);
-      const baseDir = `${baseParsed.origin}${baseParsed.pathname.replace(/[^/]+$/, '')}`;
-      const sigParams = baseParsed.search ? baseParsed.search.slice(1) : '';
-
-      const attachSig = (u: string) => {
-        const abs = u.startsWith('http') ? u : new URL(u, baseDir).toString();
-        if (!sigParams) return abs;
-        const parsed = new URL(abs);
-        if (!parsed.searchParams.has('Signature')) {
-          new URLSearchParams(sigParams).forEach((v, k) => {
-            if (!parsed.searchParams.has(k)) parsed.searchParams.set(k, v);
-          });
-        }
-        return parsed.toString();
+        },
       };
+    }
 
-      const lines = text.split(/\r?\n/);
-      const variants: Array<{ height: number; bandwidth: number; url: string }> = [];
-      let totalDurationSecs = 0;
+    const text = await masterRes.text();
+    const baseParsed = new URL(resolvedUrl);
+    const baseDir = `${baseParsed.origin}${baseParsed.pathname.replace(/[^/]+$/, '')}`;
+    const sigParams = baseParsed.search ? baseParsed.search.slice(1) : '';
 
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i].trim();
-        if (line.startsWith('#EXTINF:')) {
-          const sec = parseFloat(line.slice(8).split(',')[0]);
-          if (Number.isFinite(sec)) totalDurationSecs += sec;
-        }
-        if (line.startsWith('#EXT-X-STREAM-INF:')) {
-          const resMatch = line.match(/RESOLUTION=\d+x(\d+)/i);
-          const bwMatch = line.match(/BANDWIDTH=(\d+)/i);
-          const height = resMatch ? Number(resMatch[1]) : 480;
-          const bandwidth = bwMatch ? Number(bwMatch[1]) : 800000;
-          const nextLine = (lines[i + 1] || '').trim();
-          if (nextLine && !nextLine.startsWith('#')) {
-            variants.push({ height, bandwidth, url: attachSig(nextLine) });
-          }
+    const attachSig = (u: string) => {
+      const abs = u.startsWith('http') ? u : new URL(u, baseDir).toString();
+      if (!sigParams) return abs;
+      const parsed = new URL(abs);
+      if (!parsed.searchParams.has('Signature')) {
+        new URLSearchParams(sigParams).forEach((v, k) => {
+          if (!parsed.searchParams.has(k)) parsed.searchParams.set(k, v);
+        });
+      }
+      return parsed.toString();
+    };
+
+    const lines = text.split(/\r?\n/);
+    const variants: Array<{ height: number; bandwidth: number; url: string }> = [];
+    let totalDurationSecs = 0;
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (line.startsWith('#EXTINF:')) {
+        const sec = parseFloat(line.slice(8).split(',')[0]);
+        if (Number.isFinite(sec)) totalDurationSecs += sec;
+      }
+      if (line.startsWith('#EXT-X-STREAM-INF:')) {
+        const resMatch = line.match(/RESOLUTION=\d+x(\d+)/i);
+        const nameMatch = line.match(/NAME="?(\d{3,4})p"?/i);
+        const bwMatch = line.match(/BANDWIDTH=(\d+)/i);
+        const height = resMatch
+          ? Number(resMatch[1])
+          : nameMatch
+          ? Number(nameMatch[1])
+          : 480;
+        const bandwidth = bwMatch ? Number(bwMatch[1]) : 800000;
+        const nextLine = (lines[i + 1] || '').trim();
+        if (nextLine && !nextLine.startsWith('#')) {
+          variants.push({ height, bandwidth, url: attachSig(nextLine) });
         }
       }
+    }
 
-      // If duration wasn't in master playlist, sample first variant for accurate ETA/progress
-      if (totalDurationSecs === 0 && variants.length > 0) {
-        try {
-          const vRes = await fetch(variants[0].url, { headers: { 'User-Agent': USER_AGENT } });
-          if (vRes.ok) {
-            const vTxt = await vRes.text();
-            for (const vl of vTxt.split(/\r?\n/)) {
-              if (vl.startsWith('#EXTINF:')) {
-                const sec = parseFloat(vl.slice(8).split(',')[0]);
-                if (Number.isFinite(sec)) totalDurationSecs += sec;
-              }
+    // If duration wasn't in master playlist, sample first variant for accurate ETA/progress
+    if (totalDurationSecs === 0 && variants.length > 0 && isAllowedProxyHost(variants[0].url)) {
+      try {
+        const { response: vRes } = await safeProxyFetch(
+          variants[0].url,
+          { 'User-Agent': USER_AGENT, Referer: streamReferer },
+          10000
+        );
+        if (vRes.ok) {
+          const vTxt = await vRes.text();
+          for (const vl of vTxt.split(/\r?\n/)) {
+            if (vl.startsWith('#EXTINF:')) {
+              const sec = parseFloat(vl.slice(8).split(',')[0]);
+              if (Number.isFinite(sec)) totalDurationSecs += sec;
             }
           }
-        } catch {
-          // optional duration estimate
         }
+      } catch {
+        // optional duration estimate
       }
+    }
 
-      variants.sort((a, b) => a.height - b.height);
-      const seenH = new Set<number>();
-      const options: any[] = [];
-      for (const v of variants) {
-        if (seenH.has(v.height)) continue;
-        seenH.add(v.height);
-        const estMb =
-          totalDurationSecs > 0
-            ? Math.max(5, Math.round((v.bandwidth * totalDurationSecs) / (8 * 1024 * 1024)))
-            : undefined;
-        options.push({
-          id: `mp4-${v.height}p`,
-          label: `${v.height}p MP4`,
-          subLabel: `Video + Audio (${formatDurationLabel(totalDurationSecs)})`,
-          qualityTag: `${v.height}p`,
-          format: 'mp4',
-          url: v.url,
-          estimatedMb: estMb,
-        });
-      }
-
-      if (options.length === 0) {
-        options.push({
-          id: 'mp4-auto',
-          label: 'Standard MP4',
-          subLabel: 'Video + Audio',
-          qualityTag: 'Auto',
-          format: 'mp4',
-          url: resolvedUrl,
-        });
-      }
-
-      // Audio-only option using lowest bandwidth stream for speed
-      const audioSrc = variants[0]?.url || resolvedUrl;
+    variants.sort((a, b) => a.height - b.height);
+    const seenH = new Set<number>();
+    const options: any[] = [];
+    for (const v of variants) {
+      if (seenH.has(v.height)) continue;
+      seenH.add(v.height);
+      const estMb =
+        totalDurationSecs > 0
+          ? Math.max(5, Math.round((v.bandwidth * totalDurationSecs) / (8 * 1024 * 1024)))
+          : undefined;
       options.push({
-        id: 'm4a-audio',
-        label: 'Audio Only (M4A)',
-        subLabel: 'Lightweight Audio Revision',
-        qualityTag: 'Audio',
-        format: 'm4a',
-        url: audioSrc,
-        estimatedMb: totalDurationSecs > 0 ? Math.max(2, Math.round((96000 * totalDurationSecs) / (8 * 1024 * 1024))) : undefined,
+        id: `mp4-${v.height}p`,
+        label: `${v.height}p MP4`,
+        subLabel: estMb
+          ? `Video + Audio (${formatDurationLabel(totalDurationSecs)} · ~${estMb} MB)`
+          : `Video + Audio (${formatDurationLabel(totalDurationSecs)})`,
+        qualityTag: `${v.height}p`,
+        format: 'mp4',
+        url: v.url,
+        estimatedMb: estMb,
       });
+    }
 
-      return res.json({
+    if (options.length === 0) {
+      options.push({
+        id: 'mp4-auto',
+        label: 'Standard MP4',
+        subLabel: totalDurationSecs > 0 ? `Video + Audio (${formatDurationLabel(totalDurationSecs)})` : 'Video + Audio',
+        qualityTag: 'Auto',
+        format: 'mp4',
+        url: resolvedUrl,
+      });
+    }
+
+    const audioSrc = variants[0]?.url || resolvedUrl;
+    const audioEstMb =
+      totalDurationSecs > 0
+        ? Math.max(2, Math.round((96000 * totalDurationSecs) / (8 * 1024 * 1024)))
+        : undefined;
+    options.push({
+      id: 'm4a-audio',
+      label: 'Audio Only (M4A)',
+      subLabel: audioEstMb
+        ? `Lightweight Revision Audio (~${audioEstMb} MB)`
+        : 'Lightweight Audio Revision',
+      qualityTag: 'Audio',
+      format: 'm4a',
+      url: audioSrc,
+      estimatedMb: audioEstMb,
+    });
+
+    return {
+      status: 200,
+      body: {
         success: true,
+        mediaType: 'hls',
+        suggestedTitle,
         durationSecs: Math.round(totalDurationSecs),
         options,
+      },
+    };
+  }
+
+  app.get('/api/lecture-download/inspect', async (req, res) => {
+    try {
+      const result = await inspectDownloadUrl({
+        rawUrl: String(req.query.hls_url || '').trim(),
+        refTag: String(req.query.ref || '').trim(),
+        forceDirectMp4: String(req.query.is_direct_mp4 || '') === '1',
+        req,
       });
+      return res.status(result.status).json(result.body);
+    } catch (err: any) {
+      return res.status(500).json({ success: false, message: err?.message || 'Inspect failed' });
+    }
+  });
+
+  app.post('/api/lecture-download/inspect-url', async (req, res) => {
+    try {
+      const result = await inspectDownloadUrl({
+        rawUrl: String(req.body?.url || req.body?.hls_url || '').trim(),
+        refTag: String(req.body?.ref || '').trim(),
+        forceDirectMp4: Boolean(req.body?.isDirectMp4),
+        req,
+      });
+      return res.status(result.status).json(result.body);
     } catch (err: any) {
       return res.status(500).json({ success: false, message: err?.message || 'Inspect failed' });
     }
@@ -1787,15 +2079,26 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
     try {
       const {
         url = '',
-        title = 'PW Lecture',
+        title = 'Lecture',
         qualityLabel = '720p',
         format = 'mp4',
         durationSecs = 0,
         isDirectMp4 = false,
+        ref = '',
       } = req.body || {};
       const resolvedUrl = applyCachedStudyParchamSig(unwrapLocalProxyUrl(String(url), req));
-      if (!resolvedUrl) {
-        return res.status(400).json({ success: false, message: 'Download URL is required' });
+      if (!resolvedUrl || !isAllowedProxyHost(resolvedUrl)) {
+        return res.status(400).json({ success: false, message: 'Valid download URL is required' });
+      }
+      const cleanRefTag = String(ref || '').trim();
+      const isNtStream =
+        isStudyCloudPortalRef(cleanRefTag, resolvedUrl) || String(url).includes('ref=');
+      if (isNtStream && !hasValidInstituteMediaAccess(req, cleanRefTag)) {
+        return res.status(401).json({
+          success: false,
+          code: 'INSTITUTE_LOCKED',
+          message: 'Institutes locked hain. Access karne ke liye password enter karein.',
+        });
       }
 
       const jobId = crypto.randomBytes(8).toString('hex');
@@ -1804,7 +2107,7 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
           .replace(/[/\\?%*:|"<>]/g, '_')
           .replace(/\s+/g, ' ')
           .trim()
-          .slice(0, 80) || 'PW_Lecture';
+          .slice(0, 80) || (isNtStream ? 'Institute_Lecture' : 'Study_Lecture');
       const ext = format === 'm4a' ? 'm4a' : 'mp4';
       const fileName = `${safeTitle} (${qualityLabel}).${ext}`;
       const filePath = path.join(os.tmpdir(), `sc_dl_${jobId}.${ext}`);
@@ -1828,10 +2131,17 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
       if (!isMp4Input) {
         try {
           const parsed = new URL(resolvedUrl);
-          const sigQ = parsed.search ? parsed.search.slice(1) : '';
-          ffmpegInput = `http://127.0.0.1:${localPort}/api/hls-proxy?url=${encodeURIComponent(
+          const rawQ = parsed.search ? parsed.search.slice(1) : '';
+          const sigQ = /(Signature=|Policy=|Key-Pair-Id=|Expires=)/i.test(rawQ) ? rawQ : '';
+          const effectiveRef = cleanRefTag || (isNtStream ? 'nt' : '');
+          const rawProxyUrl = `http://127.0.0.1:${localPort}/api/hls-proxy?url=${encodeURIComponent(
             resolvedUrl
-          )}${sigQ ? `&sig=${encodeURIComponent(sigQ)}` : ''}`;
+          )}${sigQ ? `&sig=${encodeURIComponent(sigQ)}` : ''}${
+            effectiveRef ? `&ref=${encodeURIComponent(effectiveRef)}` : ''
+          }`;
+          ffmpegInput = isNtStream
+            ? signInstituteProxyUrl(rawProxyUrl, effectiveRef, resolvedUrl)
+            : rawProxyUrl;
         } catch {
           ffmpegInput = resolvedUrl;
         }
@@ -2094,5 +2404,668 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
     } catch (err: any) {
       return res.status(500).json({ success: false, message: err?.message || 'Failed to sync leaderboard' });
     }
+  });
+
+  // ---------------------------------------------------------------------------
+  // Mobile OTP Authentication Gateway ("from StudyClouds")
+  // ---------------------------------------------------------------------------
+  const OTP_HMAC_SECRET =
+    process.env.STUDYCLOUD_OTP_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+  const OTP_TTL_MS = 5 * 60 * 1000;
+  const OTP_RESEND_COOLDOWN_MS = 30 * 1000;
+  const OTP_HOURLY_WINDOW_MS = 60 * 60 * 1000;
+  const OTP_MAX_HOURLY_SENDS = 5;
+  const OTP_MAX_VERIFY_ATTEMPTS = 5;
+
+  type SmsProvider = 'twilio' | 'fast2sms' | 'msg91';
+
+  interface StoredOtpChallenge {
+    e164: string;
+    salt: string;
+    otpHashHex: string;
+    createdAt: number;
+    expiresAt: number;
+    lastSentAt: number;
+    hourlyWindowStart: number;
+    hourlyCount: number;
+    attempts: number;
+    pendingName?: string;
+    pendingTargetClass?: string;
+    pendingTargetExam?: string;
+  }
+
+  interface StoredOtpUser {
+    uid: string;
+    mobile: string;
+    displayName: string;
+    targetClass: string;
+    targetExam: string;
+    xp: number;
+    level: number;
+    rankTitle: string;
+    currentStreak: number;
+    completedCount: number;
+    createdAt: string;
+    updatedAt: string;
+  }
+
+  const disabledSmsProviders = new Map<SmsProvider, string>();
+  let msg91DiagnosticCache: {
+    checkedAt: number;
+    validKey: boolean;
+    otpCredits: number | null;
+    txCredits: number | null;
+    warning: string | null;
+  } | null = null;
+
+  const looksLikePlaceholder = (val: string): boolean =>
+    /placeholder|your_|example|dummy|changeme|replace_?me|test_?key|^xxx+$/i.test(val.trim());
+
+  const probeMsg91Status = async (forceRefresh = false) => {
+    const authkey = process.env.MSG91_AUTH_KEY?.trim() || '';
+    const templateId = process.env.MSG91_TEMPLATE_ID?.trim() || '';
+    if (!authkey || !templateId || looksLikePlaceholder(authkey) || looksLikePlaceholder(templateId)) {
+      return {
+        validKey: false,
+        otpCredits: null,
+        txCredits: null,
+        warning: 'MSG91 authkey or template_id not configured.',
+      };
+    }
+    if (!forceRefresh && msg91DiagnosticCache && Date.now() - msg91DiagnosticCache.checkedAt < 60_000) {
+      return msg91DiagnosticCache;
+    }
+
+    let validKey = false;
+    let otpCredits: number | null = null;
+    let txCredits: number | null = null;
+    let warning: string | null = null;
+
+    try {
+      const validateRes = await fetch(
+        `https://control.msg91.com/api/validate.php?authkey=${encodeURIComponent(authkey)}`,
+        { signal: AbortSignal.timeout(7000) }
+      );
+      const validateText = (await validateRes.text().catch(() => '')).trim();
+      validKey =
+        validateRes.ok &&
+        validateText !== '201' &&
+        validateText !== '0' &&
+        !/invalid|error|false/i.test(validateText);
+
+      if (!validKey) {
+        warning = `MSG91 Auth Key rejected (${validateText || validateRes.status}).`;
+      } else {
+        const [bal4Res, bal1Res] = await Promise.all([
+          fetch(
+            `https://control.msg91.com/api/balance.php?authkey=${encodeURIComponent(authkey)}&type=4`,
+            { signal: AbortSignal.timeout(7000) }
+          ).catch(() => null),
+          fetch(
+            `https://control.msg91.com/api/balance.php?authkey=${encodeURIComponent(authkey)}&type=1`,
+            { signal: AbortSignal.timeout(7000) }
+          ).catch(() => null),
+        ]);
+
+        const parseBal = async (resp: Response | null): Promise<{ credits: number | null; err: string | null }> => {
+          if (!resp) return { credits: null, err: null };
+          const raw = (await resp.text().catch(() => '')).trim();
+          if (!raw) return { credits: null, err: null };
+          if (raw.startsWith('{')) {
+            try {
+              const j = JSON.parse(raw);
+              if (j?.msgType === 'error' || j?.type === 'error') {
+                return { credits: null, err: String(j?.msg || j?.message || 'MSG91 balance error') };
+              }
+              if (typeof j?.balance !== 'undefined') {
+                const n = Number.parseFloat(String(j.balance));
+                return { credits: Number.isFinite(n) ? n : null, err: null };
+              }
+            } catch {
+              // ignore non-JSON
+            }
+          }
+          if (/^-?\d+(\.\d+)?$/.test(raw)) {
+            return { credits: Number.parseFloat(raw), err: null };
+          }
+          if (/invalid|error|blocked|expired/i.test(raw)) {
+            return { credits: null, err: raw.slice(0, 120) };
+          }
+          return { credits: null, err: null };
+        };
+
+        const b4 = await parseBal(bal4Res);
+        const b1 = await parseBal(bal1Res);
+        otpCredits = b4.credits;
+        txCredits = b1.credits;
+
+        if (otpCredits !== null && otpCredits <= 0 && (txCredits === null || txCredits <= 0)) {
+          warning = 'MSG91 OTP SMS balance is 0 credits — recharge MSG91 OTP route or enable Firebase Phone Sign-In so real SMS can deliver.';
+          disabledSmsProviders.set('msg91', warning);
+        } else if (b4.err) {
+          warning = `MSG91 account check: ${b4.err}`;
+        }
+      }
+    } catch (err: any) {
+      warning = `MSG91 connectivity check failed: ${String(err?.message || 'timeout')}`;
+    }
+
+    msg91DiagnosticCache = {
+      checkedAt: Date.now(),
+      validKey,
+      otpCredits,
+      txCredits,
+      warning,
+    };
+    return msg91DiagnosticCache;
+  };
+
+  const detectSmsProvider = (): SmsProvider | null => {
+    const sid = process.env.TWILIO_ACCOUNT_SID?.trim() || '';
+    const token = process.env.TWILIO_AUTH_TOKEN?.trim() || '';
+    const from = process.env.TWILIO_PHONE_NUMBER?.trim() || '';
+    if (
+      !disabledSmsProviders.has('twilio') &&
+      /^AC[a-f0-9]{32}$/i.test(sid) &&
+      token.length >= 20 &&
+      /^\+?[1-9]\d{6,14}$/.test(from) &&
+      !looksLikePlaceholder(sid) &&
+      !looksLikePlaceholder(token) &&
+      !looksLikePlaceholder(from)
+    ) {
+      return 'twilio';
+    }
+
+    const f2sKey = process.env.FAST2SMS_API_KEY?.trim() || '';
+    if (
+      !disabledSmsProviders.has('fast2sms') &&
+      f2sKey.length >= 16 &&
+      !looksLikePlaceholder(f2sKey)
+    ) {
+      return 'fast2sms';
+    }
+
+    const msgKey = process.env.MSG91_AUTH_KEY?.trim() || '';
+    const msgTemplate = process.env.MSG91_TEMPLATE_ID?.trim() || '';
+    if (
+      !disabledSmsProviders.has('msg91') &&
+      msgKey.length >= 16 &&
+      msgTemplate.length >= 10 &&
+      !looksLikePlaceholder(msgKey) &&
+      !looksLikePlaceholder(msgTemplate)
+    ) {
+      return 'msg91';
+    }
+    return null;
+  };
+
+  const normalizeOtpPhone = (raw: string): string | null => {
+    const cleaned = String(raw || '').replace(/[\s\-().]/g, '').trim();
+    if (/^\+[1-9]\d{7,14}$/.test(cleaned)) {
+      return cleaned;
+    }
+    if (/^0[1-9]\d{9}$/.test(cleaned)) {
+      return `+91${cleaned.slice(1)}`;
+    }
+    if (/^[1-9]\d{9}$/.test(cleaned)) {
+      return `+91${cleaned}`;
+    }
+    if (/^91[1-9]\d{9}$/.test(cleaned)) {
+      return `+${cleaned}`;
+    }
+    return null;
+  };
+
+  const maskOtpPhone = (e164: string): string => {
+    if (e164.length <= 7) return e164;
+    const prefix = e164.slice(0, 3);
+    const tail = e164.slice(-4);
+    const stars = '•'.repeat(Math.max(4, e164.length - 7));
+    return `${prefix} ${stars}${tail}`;
+  };
+
+  const otpPhoneHash = (e164: string): string =>
+    crypto.createHash('sha256').update(e164).digest('hex');
+
+  const signOtpToken = (uid: string, phone: string): string => {
+    const payload = {
+      uid,
+      phone,
+      iat: Date.now(),
+      exp: Date.now() + 30 * 24 * 60 * 60 * 1000,
+    };
+    const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
+    const sig = crypto.createHmac('sha256', OTP_HMAC_SECRET).update(encoded).digest('base64url');
+    return `${encoded}.${sig}`;
+  };
+
+  const verifyOtpTokenFromReq = (
+    req: express.Request
+  ): { uid: string; phone: string } | null => {
+    const authHeader = String(req.headers.authorization || '');
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!token || !token.includes('.')) return null;
+    const [encoded, sig] = token.split('.');
+    if (!encoded || !sig) return null;
+    const expectedSig = crypto
+      .createHmac('sha256', OTP_HMAC_SECRET)
+      .update(encoded)
+      .digest('base64url');
+    const sigBuf = Buffer.from(sig);
+    const expectedBuf = Buffer.from(expectedSig);
+    if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+      return null;
+    }
+    try {
+      const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
+      if (!parsed?.uid || !parsed?.phone || Number(parsed?.exp || 0) < Date.now()) {
+        return null;
+      }
+      return { uid: String(parsed.uid), phone: String(parsed.phone) };
+    } catch {
+      return null;
+    }
+  };
+
+  const sendSmsViaProvider = async (
+    provider: SmsProvider,
+    e164: string,
+    otp: string
+  ): Promise<void> => {
+    const smsText = `Your StudyClouds verification OTP is ${otp}. Valid for 5 minutes. Do not share this code with anyone. - StudyClouds`;
+
+    if (provider === 'twilio') {
+      const sid = process.env.TWILIO_ACCOUNT_SID!.trim();
+      const token = process.env.TWILIO_AUTH_TOKEN!.trim();
+      const from = process.env.TWILIO_PHONE_NUMBER!.trim();
+      const body = new URLSearchParams({ To: e164, From: from, Body: smsText });
+      const resp = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${Buffer.from(`${sid}:${token}`).toString('base64')}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: body.toString(),
+        signal: AbortSignal.timeout(12000),
+      });
+      if (!resp.ok) {
+        const errPayload = await resp.text().catch(() => '');
+        throw new Error(`Twilio SMS failed (${resp.status}): ${errPayload.slice(0, 180)}`);
+      }
+      return;
+    }
+
+    if (provider === 'fast2sms') {
+      const apiKey = process.env.FAST2SMS_API_KEY!.trim();
+      const localNumber = e164.startsWith('+91') ? e164.slice(3) : e164.replace(/^\+/, '');
+      const resp = await fetch('https://www.fast2sms.com/dev/bulkV2', {
+        method: 'POST',
+        headers: {
+          authorization: apiKey,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          route: process.env.FAST2SMS_ROUTE?.trim() || 'q',
+          message: smsText,
+          language: 'english',
+          flash: 0,
+          numbers: localNumber,
+        }),
+        signal: AbortSignal.timeout(12000),
+      });
+      const json: any = await resp.json().catch(() => ({}));
+      if (!resp.ok || json?.return === false) {
+        const msgText = Array.isArray(json?.message)
+          ? String(json.message[0] || '')
+          : typeof json?.message === 'string'
+          ? json.message
+          : '';
+        throw new Error(msgText || `Fast2SMS failed (${resp.status})`);
+      }
+      return;
+    }
+
+    if (provider === 'msg91') {
+      const authkey = process.env.MSG91_AUTH_KEY!.trim();
+      const diag = await probeMsg91Status(true);
+      if (!diag.validKey) {
+        throw new Error(diag.warning || 'MSG91 invalid authkey');
+      }
+      if (diag.otpCredits !== null && diag.otpCredits <= 0 && (diag.txCredits === null || diag.txCredits <= 0)) {
+        throw new Error(
+          diag.warning || 'MSG91 OTP SMS balance is 0 credits — unauthorized/unfunded SMS send.'
+        );
+      }
+
+      const mobileDigits = e164.replace(/^\+/, '');
+      const templateId = process.env.MSG91_TEMPLATE_ID!.trim();
+      const senderId = process.env.MSG91_SENDER_ID?.trim();
+      const url = new URL('https://control.msg91.com/api/v5/otp');
+      url.searchParams.set('mobile', mobileDigits);
+      url.searchParams.set('otp', otp);
+      url.searchParams.set('otp_expiry', '5');
+      url.searchParams.set('template_id', templateId);
+      url.searchParams.set('realTimeResponse', '1');
+      if (senderId) url.searchParams.set('sender', senderId);
+
+      const resp = await fetch(url.toString(), {
+        method: 'POST',
+        headers: {
+          authkey,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ OTP: otp, var1: otp, brand: 'StudyClouds' }),
+        signal: AbortSignal.timeout(12000),
+      });
+      const json: any = await resp.json().catch(() => ({}));
+      if (
+        !resp.ok ||
+        json?.type === 'error' ||
+        json?.hasError ||
+        (json?.status && /error|fail|reject/i.test(String(json.status)))
+      ) {
+        const msgText =
+          (typeof json?.message === 'string' && json.message) ||
+          (typeof json?.errors === 'string' && json.errors) ||
+          (Array.isArray(json?.errors) && json.errors[0]) ||
+          '';
+        throw new Error(String(msgText || `MSG91 SMS failed (${resp.status})`));
+      }
+    }
+  };
+
+  const otpSendIpLimiter = createRateLimiter({
+    windowMs: 10 * 60 * 1000,
+    maxRequests: 12,
+    message: 'Too many OTP requests from this IP. Please try again in a few minutes.',
+  });
+
+  const otpVerifyIpLimiter = createRateLimiter({
+    windowMs: 10 * 60 * 1000,
+    maxRequests: 15,
+    message: 'Too many OTP verification attempts. Please pause before retrying.',
+  });
+
+  app.get('/api/auth/otp/status', async (_req, res) => {
+    let provider = detectSmsProvider();
+    let gatewayWarning: string | null = null;
+    let otpCredits: number | null = null;
+
+    if (provider === 'msg91') {
+      const diag = await probeMsg91Status();
+      otpCredits = diag.otpCredits;
+      gatewayWarning = diag.warning;
+      provider = detectSmsProvider();
+    } else if (!provider && disabledSmsProviders.size > 0) {
+      gatewayWarning = Array.from(disabledSmsProviders.values())[0] || null;
+    }
+
+    return res.json({
+      success: true,
+      smsGatewayConfigured: Boolean(provider),
+      provider: provider || 'firebase-phone',
+      brand: 'StudyClouds',
+      otpCredits,
+      gatewayWarning,
+    });
+  });
+
+  app.post('/api/auth/otp/send', otpSendIpLimiter, async (req, res) => {
+    try {
+      const initialProvider = detectSmsProvider();
+      if (!initialProvider) {
+        return res.status(501).json({
+          success: false,
+          providerNotConfigured: true,
+          fallbackToFirebase: true,
+          message:
+            Array.from(disabledSmsProviders.values())[0] ||
+            'Branded server SMS gateway keys (TWILIO / FAST2SMS / MSG91) are not configured on this server. Using Firebase Phone SMS fallback.',
+        });
+      }
+
+      const body = req.body || {};
+      const e164 = normalizeOtpPhone(String(body.phone || body.mobile || ''));
+      if (!e164) {
+        return res.status(400).json({
+          success: false,
+          message: 'Please enter a valid 10-digit Indian or E.164 mobile number.',
+        });
+      }
+
+      const key = `sc_otp_chal_${otpPhoneHash(e164)}`;
+      const existing = readVaultJson<StoredOtpChallenge>(key)?.data;
+      const now = Date.now();
+
+      if (existing && now - existing.lastSentAt < OTP_RESEND_COOLDOWN_MS) {
+        const waitSecs = Math.ceil((OTP_RESEND_COOLDOWN_MS - (now - existing.lastSentAt)) / 1000);
+        return res.status(429).json({
+          success: false,
+          message: `Please wait ${waitSecs}s before requesting another OTP.`,
+        });
+      }
+
+      const inSameHour = existing && now - existing.hourlyWindowStart < OTP_HOURLY_WINDOW_MS;
+      const hourlyWindowStart = inSameHour ? existing!.hourlyWindowStart : now;
+      const hourlyCount = inSameHour ? existing!.hourlyCount : 0;
+
+      if (hourlyCount >= OTP_MAX_HOURLY_SENDS) {
+        return res.status(429).json({
+          success: false,
+          message: 'Maximum hourly OTP limit reached for this number. Please try again later.',
+        });
+      }
+
+      const otp = String(crypto.randomInt(100000, 1000000));
+      const salt = crypto.randomBytes(16).toString('hex');
+      const otpHashHex = crypto.scryptSync(otp, salt, 32).toString('hex');
+
+      let sentProvider: SmsProvider | null = null;
+      let lastNonCredError = '';
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const candProvider = detectSmsProvider();
+        if (!candProvider) break;
+        try {
+          await sendSmsViaProvider(candProvider, e164, otp);
+          sentProvider = candProvider;
+          break;
+        } catch (provErr: any) {
+          const msg = String(provErr?.message || '');
+          const isCredErr =
+            /\b(401|403|412)\b|20003|21212|authentication|authorization|invalid\s*(username|key|auth|token|sid|credentials)|unauthorized|missing/i.test(
+              msg
+            );
+          if (isCredErr) {
+            disabledSmsProviders.set(candProvider, msg);
+            continue;
+          }
+          lastNonCredError = msg;
+          break;
+        }
+      }
+
+      if (!sentProvider) {
+        if (lastNonCredError) {
+          return res.status(502).json({
+            success: false,
+            message: lastNonCredError,
+          });
+        }
+        return res.status(501).json({
+          success: false,
+          providerNotConfigured: true,
+          fallbackToFirebase: true,
+          message:
+            'Server SMS gateway credentials need setup — switching to Firebase Phone verification.',
+        });
+      }
+
+      const challenge: StoredOtpChallenge = {
+        e164,
+        salt,
+        otpHashHex,
+        createdAt: now,
+        expiresAt: now + OTP_TTL_MS,
+        lastSentAt: now,
+        hourlyWindowStart,
+        hourlyCount: hourlyCount + 1,
+        attempts: 0,
+        pendingName: String(body.name || '').trim().slice(0, 80) || undefined,
+        pendingTargetClass: String(body.targetClass || '').trim().slice(0, 32) || undefined,
+        pendingTargetExam: String(body.targetExam || '').trim().slice(0, 40) || undefined,
+      };
+      writeVaultJson(key, challenge);
+
+      return res.json({
+        success: true,
+        provider: sentProvider,
+        brand: 'StudyClouds',
+        maskedPhone: maskOtpPhone(e164),
+        expiresInSecs: Math.floor(OTP_TTL_MS / 1000),
+      });
+    } catch (err: any) {
+      return res.status(502).json({
+        success: false,
+        message: String(err?.message || 'Failed to dispatch SMS OTP from StudyClouds.'),
+      });
+    }
+  });
+
+  app.post('/api/auth/otp/verify', otpVerifyIpLimiter, (req, res) => {
+    try {
+      const body = req.body || {};
+      const e164 = normalizeOtpPhone(String(body.phone || body.mobile || ''));
+      const otpInput = String(body.otp || '').replace(/\D/g, '');
+      if (!e164 || otpInput.length !== 6) {
+        return res.status(400).json({
+          success: false,
+          message: 'Valid mobile number and 6-digit OTP code are required.',
+        });
+      }
+
+      const chalKey = `sc_otp_chal_${otpPhoneHash(e164)}`;
+      const entry = readVaultJson<StoredOtpChallenge>(chalKey);
+      const challenge = entry?.data;
+      if (!challenge || !challenge.otpHashHex || challenge.expiresAt < Date.now()) {
+        return res.status(400).json({
+          success: false,
+          message: 'OTP has expired or was not requested. Please tap Resend OTP.',
+        });
+      }
+
+      if (challenge.attempts >= OTP_MAX_VERIFY_ATTEMPTS) {
+        return res.status(429).json({
+          success: false,
+          message: 'Too many incorrect OTP guesses. Please request a fresh OTP.',
+        });
+      }
+
+      const computed = crypto.scryptSync(otpInput, challenge.salt, 32);
+      const stored = Buffer.from(challenge.otpHashHex, 'hex');
+      const matched = computed.length === stored.length && crypto.timingSafeEqual(computed, stored);
+
+      if (!matched) {
+        const nextAttempts = challenge.attempts + 1;
+        if (nextAttempts >= OTP_MAX_VERIFY_ATTEMPTS) {
+          // Invalidate challenge immediately
+          writeVaultJson(chalKey, { ...challenge, expiresAt: 0, attempts: nextAttempts });
+          return res.status(400).json({
+            success: false,
+            message: 'Too many wrong attempts. Challenge locked — please request a new OTP.',
+          });
+        }
+        writeVaultJson(chalKey, { ...challenge, attempts: nextAttempts });
+        return res.status(400).json({
+          success: false,
+          message: `Incorrect OTP (${OTP_MAX_VERIFY_ATTEMPTS - nextAttempts} attempts left).`,
+        });
+      }
+
+      // Consume challenge so it cannot be replayed
+      writeVaultJson(chalKey, { ...challenge, expiresAt: 0, attempts: OTP_MAX_VERIFY_ATTEMPTS });
+
+      const userKey = `sc_otp_user_${otpPhoneHash(e164)}`;
+      const existingUser = readVaultJson<StoredOtpUser>(userKey)?.data;
+      const nowIso = new Date().toISOString();
+      const uid = existingUser?.uid || `otp_${otpPhoneHash(e164).slice(0, 24)}`;
+
+      const requestedName = String(body.name || challenge.pendingName || '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 80);
+      const requestedClass = String(body.targetClass || challenge.pendingTargetClass || '')
+        .trim()
+        .slice(0, 32);
+      const requestedExam = String(body.targetExam || challenge.pendingTargetExam || '')
+        .trim()
+        .slice(0, 40);
+
+      const profile: StoredOtpUser = {
+        uid,
+        mobile: e164,
+        displayName:
+          requestedName || existingUser?.displayName || `Scholar ${e164.slice(-4)}`,
+        targetClass: requestedClass || existingUser?.targetClass || 'Class 12',
+        targetExam: requestedExam || existingUser?.targetExam || 'IIT-JEE',
+        xp: existingUser?.xp || 0,
+        level: existingUser?.level || 1,
+        rankTitle: existingUser?.rankTitle || 'Beginner Explorer',
+        currentStreak: existingUser?.currentStreak || 0,
+        completedCount: existingUser?.completedCount || 0,
+        createdAt: existingUser?.createdAt || nowIso,
+        updatedAt: nowIso,
+      };
+      writeVaultJson(userKey, profile);
+
+      const token = signOtpToken(uid, e164);
+      return res.json({
+        success: true,
+        token,
+        profile,
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        message: err?.message || 'OTP verification failed.',
+      });
+    }
+  });
+
+  app.get('/api/auth/otp/me', (req, res) => {
+    const verified = verifyOtpTokenFromReq(req);
+    if (!verified) {
+      return res.status(401).json({ success: false, message: 'Invalid or expired OTP session.' });
+    }
+    const userKey = `sc_otp_user_${otpPhoneHash(verified.phone)}`;
+    const profile = readVaultJson<StoredOtpUser>(userKey)?.data;
+    if (!profile) {
+      return res.status(404).json({ success: false, message: 'Student profile not found.' });
+    }
+    return res.json({ success: true, profile });
+  });
+
+  app.post('/api/auth/otp/profile', (req, res) => {
+    const verified = verifyOtpTokenFromReq(req);
+    if (!verified) {
+      return res.status(401).json({ success: false, message: 'Invalid or expired OTP session.' });
+    }
+    const userKey = `sc_otp_user_${otpPhoneHash(verified.phone)}`;
+    const existing = readVaultJson<StoredOtpUser>(userKey)?.data;
+    if (!existing) {
+      return res.status(404).json({ success: false, message: 'Student profile not found.' });
+    }
+    const body = req.body || {};
+    const updated: StoredOtpUser = {
+      ...existing,
+      displayName:
+        String(body.displayName ?? existing.displayName).trim().slice(0, 80) || existing.displayName,
+      targetClass:
+        String(body.targetClass ?? existing.targetClass).trim().slice(0, 32) || existing.targetClass,
+      targetExam:
+        String(body.targetExam ?? existing.targetExam).trim().slice(0, 40) || existing.targetExam,
+      updatedAt: new Date().toISOString(),
+    };
+    writeVaultJson(userKey, updated);
+    return res.json({ success: true, profile: updated });
   });
 }

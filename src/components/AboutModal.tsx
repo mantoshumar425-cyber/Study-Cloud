@@ -80,6 +80,25 @@ export const AboutModal: React.FC<AboutModalProps> = ({ onClose }) => {
             <span>Continue Studying</span>
           </button>
         </div>
+
+        <div className="mt-4 pt-3.5 border-t border-[var(--card-border)] space-y-1.5 text-[11px] text-[var(--text-secondary)]">
+          <div className="flex flex-wrap items-center justify-center gap-2.5 font-semibold">
+            <a href="/privacy-policy.html" target="_blank" rel="noopener noreferrer" className="hover:text-[var(--primary-color)] hover:underline">
+              Privacy Policy
+            </a>
+            <span aria-hidden="true">·</span>
+            <a href="/disclaimer.html" target="_blank" rel="noopener noreferrer" className="hover:text-[var(--primary-color)] hover:underline">
+              Disclaimer
+            </a>
+            <span aria-hidden="true">·</span>
+            <a href="/terms-and-conditions.html" target="_blank" rel="noopener noreferrer" className="hover:text-[var(--primary-color)] hover:underline">
+              Terms
+            </a>
+          </div>
+          <div className="text-[10.5px] opacity-80">
+            Copyright &copy; 2026 Study Cloud. All rights reserved.
+          </div>
+        </div>
       </div>
     </div>
   );

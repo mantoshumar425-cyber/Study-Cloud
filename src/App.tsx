@@ -25,6 +25,7 @@ import {
   LibraryBig,
   Building2,
   CheckCircle2,
+  Bot,
 } from 'lucide-react';
 import pwHeroStudyCloudImg from './assets/images/pw_hero_study_cloud_1796237636606.jpg';
 import { AdventureState, BatchItem, WatchHistoryItem, ThemeId, NavTab, AppControls } from './types';
@@ -39,6 +40,7 @@ import {
   clearWatchHistory as clearWatchHistoryService,
   removeWatchHistoryItem as removeWatchHistoryItemService,
   getStoredTheme,
+  openPdfViewer,
   prefetchPiHome,
   setStoredTheme,
   STUDY_CLOUD_TELEGRAM_URL,
@@ -74,6 +76,7 @@ import { DownloadsView } from './components/DownloadsView';
 import { ShareWebsiteModal } from './components/ShareWebsiteModal';
 import { PdfViewerModal } from './components/PdfViewerModal';
 import { FloatingStudyAi } from './components/FloatingStudyAi';
+import { StudyAiPanel } from './components/StudyAiPanel';
 import { DashboardView } from './components/DashboardView';
 import { LiveClassView } from './components/LiveClassView';
 import { DppView } from './components/DppView';
@@ -89,6 +92,15 @@ import { InfinityAdGateModal } from './components/InfinityAdGateModal';
 import { BooksLibraryView } from './components/BooksLibraryView';
 import { InstitutesHubView } from './components/InstitutesHubView';
 import { NextToppersView } from './components/NextToppersView';
+import { PwMirrorView } from './components/PwMirrorView';
+import { SelectionWayView } from './components/SelectionWayView';
+import { InstitutePortalView } from './components/InstitutePortalView';
+import { InstituteLockGate } from './components/InstituteLockGate';
+import { LegalPoliciesView } from './components/LegalPoliciesView';
+import {
+  isInstituteUnlocked,
+  subscribeInstituteLock,
+} from './services/instituteLockService';
 import {
   fetchInfinityAdStatus,
   getLocalInfinityUnlock,
@@ -96,6 +108,7 @@ import {
 } from './services/infinityAdService';
 import { registerDownloadActionHandlers } from './services/lectureDownloadManager';
 import {
+  getOfflineLectureRecord,
   listOfflineLectureMeta,
   OfflineLectureMeta,
   subscribeOfflineVault,
@@ -104,8 +117,22 @@ import { syncLeaderboardScore } from './services/adventureService';
 
 const VALID_NAV_TABS: NavTab[] = [
   'dashboard',
+  'ai-guru',
   'batches',
   'next-toppers',
+  'next-toppers-ai',
+  'next-toppers-downloads',
+  'selection-way-ai',
+  'pw-mirror',
+  'inst-rwa',
+  'inst-selection-way',
+  'inst-mission-jeet',
+  'inst-yes-officer',
+  'inst-study-fun',
+  'inst-futurekul',
+  'inst-master-sahab',
+  'inst-vibrant',
+  'inst-sachin-academy',
   'live',
   'khazana',
   'pi',
@@ -124,6 +151,10 @@ const VALID_NAV_TABS: NavTab[] = [
   'favorites',
   'history',
   'settings',
+  'privacy-policy',
+  'disclaimer',
+  'terms-conditions',
+  'copyright',
 ];
 
 function getInitialNavTab(): NavTab {
@@ -186,8 +217,33 @@ export default function App() {
 
   // Pagination for large 18k batch catalog
   const [displayCount, setDisplayCount] = useState(36);
+  const [instUnlocked, setInstUnlocked] = useState<boolean>(() => isInstituteUnlocked());
+
+  useEffect(() => {
+    return subscribeInstituteLock(() => {
+      setInstUnlocked(isInstituteUnlocked());
+    });
+  }, []);
 
   const playOfflineItem = (item: OfflineLectureMeta) => {
+    const isNtOffline =
+      item.branch === 'next-toppers' ||
+      /next toppers|next_toppers|aarambh|abhay|nirbhay|prarambh/i.test(
+        `${item.batchName || ''} ${item.fileName || ''}`
+      );
+    if (isNtOffline && !isInstituteUnlocked()) {
+      navigateToTab('next-toppers-downloads');
+      return;
+    }
+    if (item.format === 'pdf') {
+      void getOfflineLectureRecord(item.id).then((rec) => {
+        if (rec?.blob) {
+          const blobUrl = URL.createObjectURL(rec.blob);
+          openPdfViewer(blobUrl, item.fileName || `${item.title}.pdf`);
+        }
+      });
+      return;
+    }
     setActiveLecture({
       batchId: 'offline-vault',
       batchName: item.batchName || 'Offline Downloads',
@@ -349,6 +405,20 @@ export default function App() {
   };
 
   const handleResumeHistoryItem = (item: WatchHistoryItem) => {
+    if (!isInstituteUnlocked() && item.batchId?.startsWith('nt_')) {
+      navigateToTab('next-toppers');
+      return;
+    }
+    if (!isInstituteUnlocked() && item.batchId?.startsWith('inst_')) {
+      const rest = item.batchId.slice(5);
+      const instId = rest.split('_')[0];
+      if (instId) {
+        navigateToTab(`inst-${instId}` as NavTab);
+        return;
+      }
+      navigateToTab('institutes');
+      return;
+    }
     if (item.batchId && item.subjectId && item.topicId && item.videoId) {
       setActiveLecture({
         batchId: item.batchId,
@@ -625,24 +695,131 @@ export default function App() {
           ) : currentTab === 'books' ? (
             /* VIEW 0C2: FREE BOOKS & MODULES LIBRARY */
             <div className="w-full px-3 sm:px-5 lg:px-6 py-4 sm:py-5">
-              <BooksLibraryView />
+              {!instUnlocked ? (
+                <InstituteLockGate
+                  title="Free Books Library Locked"
+                  onUnlocked={() => setInstUnlocked(true)}
+                  onBack={() => navigateToTab('batches')}
+                />
+              ) : (
+                <BooksLibraryView />
+              )}
             </div>
           ) : currentTab === 'institutes' ? (
             /* VIEW 0C3: MULTI-INSTITUTE COACHING HUB */
             <div className="w-full px-3 sm:px-5 lg:px-6 py-4 sm:py-5">
-              <InstitutesHubView
-                onOpenBooks={() => navigateToTab('books')}
-                onOpenNextToppers={() => navigateToTab('next-toppers')}
-              />
+              {!instUnlocked ? (
+                <InstituteLockGate
+                  title="Coaching Institutes Hub Locked"
+                  onUnlocked={() => setInstUnlocked(true)}
+                  onBack={() => navigateToTab('batches')}
+                />
+              ) : (
+                <InstitutesHubView
+                  onOpenBooks={() => navigateToTab('books')}
+                  onOpenNextToppers={() => navigateToTab('next-toppers')}
+                  onOpenPwMirror={() => navigateToTab('pw-mirror')}
+                  onOpenSelectionWay={() => navigateToTab('selection-way-ai')}
+                  onSelectTab={navigateToTab}
+                />
+              )}
             </div>
-          ) : currentTab === 'next-toppers' ? (
-            /* VIEW 0C4: IN-APP NEXT TOPPERS BATCHES & LECTURES */
+          ) : currentTab === 'next-toppers' ||
+            currentTab === 'next-toppers-ai' ||
+            currentTab === 'next-toppers-downloads' ? (
+            /* VIEW 0C4: IN-APP NEXT TOPPERS SEPARATE BRANCH (BATCHES, AI, DOWNLOADS) */
             <div className="w-full px-3 sm:px-5 lg:px-6 py-4 sm:py-5">
-              <NextToppersView
-                onPlayLecture={(lec) => {
-                  setActiveLecture(lec);
-                  handleRefreshHistory();
-                }}
+              {!instUnlocked ? (
+                <InstituteLockGate
+                  title="Next Toppers Branch Locked"
+                  onUnlocked={() => setInstUnlocked(true)}
+                  onBack={() => navigateToTab('batches')}
+                />
+              ) : (
+                <NextToppersView
+                  initialSubTab={
+                    currentTab === 'next-toppers-ai'
+                      ? 'ai'
+                      : currentTab === 'next-toppers-downloads'
+                      ? 'downloads'
+                      : 'batches'
+                  }
+                  onSubTabChange={(sub) =>
+                    navigateToTab(
+                      sub === 'ai'
+                        ? 'next-toppers-ai'
+                        : sub === 'downloads'
+                        ? 'next-toppers-downloads'
+                        : 'next-toppers'
+                    )
+                  }
+                  onPlayLecture={(lec) => {
+                    setActiveLecture(lec);
+                    handleRefreshHistory();
+                  }}
+                  onPlayOffline={(item) => playOfflineItem(item)}
+                />
+              )}
+            </div>
+          ) : currentTab === 'selection-way-ai' ? (
+            /* VIEW 0C4B: DEDICATED SELECTION WAY & EXAM AI */
+            <div className="w-full px-3 sm:px-5 lg:px-6 py-4 sm:py-5">
+              {!instUnlocked ? (
+                <InstituteLockGate
+                  title="Selection Way AI Locked"
+                  onUnlocked={() => setInstUnlocked(true)}
+                  onBack={() => navigateToTab('batches')}
+                />
+              ) : (
+                <SelectionWayView />
+              )}
+            </div>
+          ) : currentTab === 'pw-mirror' ? (
+            /* VIEW 0C5: IN-APP PW BACKUP / PW MIRROR PORTAL */
+            <div className="w-full px-3 sm:px-5 lg:px-6 py-4 sm:py-5">
+              {!instUnlocked ? (
+                <InstituteLockGate
+                  title="PW Backup & Mirror Locked"
+                  onUnlocked={() => setInstUnlocked(true)}
+                  onBack={() => navigateToTab('batches')}
+                />
+              ) : (
+                <PwMirrorView
+                  onPlayLecture={(lec) => {
+                    setActiveLecture(lec);
+                    handleRefreshHistory();
+                  }}
+                />
+              )}
+            </div>
+          ) : currentTab.startsWith('inst-') ? (
+            /* VIEW 0C6: IN-APP MULTI-INSTITUTE PORTALS (RWA, MISSION JEET, SCIENCE & FUN, ETC.) */
+            <div className="w-full px-3 sm:px-5 lg:px-6 py-4 sm:py-5">
+              {!instUnlocked ? (
+                <InstituteLockGate
+                  title="Coaching Institute Portal Locked"
+                  onUnlocked={() => setInstUnlocked(true)}
+                  onBack={() => navigateToTab('batches')}
+                />
+              ) : (
+                <InstitutePortalView
+                  key={currentTab}
+                  instituteId={currentTab.replace(/^inst-/, '')}
+                  onPlayLecture={(lec) => {
+                    setActiveLecture(lec);
+                    handleRefreshHistory();
+                  }}
+                />
+              )}
+            </div>
+          ) : currentTab === 'ai-guru' ? (
+            /* VIEW 0D0: HOME AI GURU EXPERIENCE */
+            <div className="w-full px-3 sm:px-5 lg:px-6 py-4 sm:py-5">
+              <StudyAiPanel
+                variant="page"
+                aiPersona="study-cloud"
+                scopeKey="home:global"
+                onClose={() => navigateToTab('batches')}
               />
             </div>
           ) : currentTab === 'doubts' ? (
@@ -837,6 +1014,18 @@ export default function App() {
               }}
             />
           </div>
+        ) : currentTab === 'privacy-policy' ||
+          currentTab === 'disclaimer' ||
+          currentTab === 'terms-conditions' ||
+          currentTab === 'copyright' ? (
+          /* VIEW 4B: LEGAL POLICIES (PRIVACY, DISCLAIMER, TERMS, COPYRIGHT 2026) */
+          <div className="mx-auto max-w-6xl px-3 sm:px-5 py-4 sm:py-5">
+            <LegalPoliciesView
+              initialDoc={currentTab}
+              onSelectDoc={(doc) => navigateToTab(doc)}
+              onBack={() => navigateToTab('batches')}
+            />
+          </div>
         ) : (
           /* VIEW 5: PHYSICS WALLAH (PW.LIVE) WEBSITE HOME & BATCHES DISCOVERY */
           <div className="w-full">
@@ -1021,6 +1210,15 @@ export default function App() {
                       >
                         <span>Explore Batches</span>
                         <ArrowRight className="h-4 w-4" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => navigateToTab('ai-guru')}
+                        className="inline-flex items-center gap-2 rounded-lg border border-[#4F46E5]/35 bg-[#EEF2FF] px-4 py-3 text-xs sm:text-sm font-bold text-[#4F46E5] hover:bg-[#4F46E5] hover:text-white transition whitespace-nowrap"
+                      >
+                        <Bot className="h-4 w-4" />
+                        <span>AI Guru</span>
                       </button>
 
                       <button
@@ -1575,12 +1773,13 @@ export default function App() {
                     <div className="flex flex-col items-start gap-1.5 text-xs text-[var(--text-secondary)]">
                       {[
                         { id: 'next-toppers' as NavTab, label: 'Next Toppers' },
+                        { id: 'pw-mirror' as NavTab, label: 'PW Backup Mirror' },
                         { id: 'pi' as NavTab, label: 'Pi Pro OTT' },
                         { id: 'khazana' as NavTab, label: 'Khazana Vault' },
                         { id: 'books' as NavTab, label: 'Free Books Library' },
                         { id: 'institutes' as NavTab, label: 'Institutes Hub' },
                         { id: 'test' as NavTab, label: 'CBT Test Series' },
-                        { id: 'downloads' as NavTab, label: 'Offline Downloads' },
+                        { id: 'downloads' as NavTab, label: 'Download Junction' },
                       ].map((item) => (
                         <button
                           key={item.id}
@@ -1596,22 +1795,43 @@ export default function App() {
 
                   <div className="space-y-2">
                     <div className="font-['Sora'] text-xs font-extrabold uppercase tracking-wider text-[var(--text-primary)]">
-                      Preferences &amp; Tools
+                      Legal &amp; Preferences
                     </div>
                     <div className="flex flex-col items-start gap-1.5 text-xs text-[var(--text-secondary)]">
+                      <button
+                        type="button"
+                        onClick={() => navigateToTab('privacy-policy')}
+                        className="hover:text-[var(--primary-color)] transition"
+                      >
+                        Privacy Policy
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => navigateToTab('disclaimer')}
+                        className="hover:text-[var(--primary-color)] transition"
+                      >
+                        Disclaimer &amp; DMCA
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => navigateToTab('terms-conditions')}
+                        className="hover:text-[var(--primary-color)] transition"
+                      >
+                        Terms &amp; Conditions
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => navigateToTab('copyright')}
+                        className="hover:text-[var(--primary-color)] transition"
+                      >
+                        Copyright &copy; 2026
+                      </button>
                       <button
                         type="button"
                         onClick={() => setIsThemeModalOpen(true)}
                         className="hover:text-[var(--primary-color)] transition"
                       >
                         Appearance &amp; Theme
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setIsAddBatchModalOpen(true)}
-                        className="hover:text-[var(--primary-color)] transition"
-                      >
-                        Add Custom Batch ID
                       </button>
                       <button
                         type="button"
@@ -1632,8 +1852,24 @@ export default function App() {
                 </div>
 
                 <div className="pt-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-[var(--text-tertiary)]">
-                  <span>Study Cloud · Learn · Practice · Grow</span>
-                  <span>Free 18,000+ Batches, PDF Notes &amp; Test Series</span>
+                  <span>Copyright &copy; 2026 Study Cloud. All rights reserved.</span>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <a href="/privacy-policy.html" target="_blank" rel="noopener noreferrer" className="hover:text-[var(--primary-color)] transition">
+                      Privacy Policy
+                    </a>
+                    <span aria-hidden="true">·</span>
+                    <a href="/disclaimer.html" target="_blank" rel="noopener noreferrer" className="hover:text-[var(--primary-color)] transition">
+                      Disclaimer
+                    </a>
+                    <span aria-hidden="true">·</span>
+                    <a href="/terms-and-conditions.html" target="_blank" rel="noopener noreferrer" className="hover:text-[var(--primary-color)] transition">
+                      Terms &amp; Conditions
+                    </a>
+                    <span aria-hidden="true">·</span>
+                    <a href="/copyright.html" target="_blank" rel="noopener noreferrer" className="hover:text-[var(--primary-color)] transition">
+                      Copyright Notice
+                    </a>
+                  </div>
                 </div>
               </div>
             </footer>
@@ -1753,8 +1989,8 @@ export default function App() {
         }}
       />
 
-      {/* Draggable Floating AI Icon on Home Screen */}
-      {!activeLecture && <FloatingStudyAi />}
+      {/* Draggable Floating AI Icon (Switches AI mentor automatically per branch) */}
+      {!activeLecture && <FloatingStudyAi currentTab={currentTab} />}
       </div>
     </div>
   );
