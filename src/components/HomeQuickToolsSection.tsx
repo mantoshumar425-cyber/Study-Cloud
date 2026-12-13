@@ -10,7 +10,6 @@ import {
   FileText,
   FolderOpen,
   GraduationCap,
-  HelpCircle,
   Loader2,
   Megaphone,
   Play,
@@ -22,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  BatchItem,
   BatchNoteItem,
   NavTab,
   PiCategory,
@@ -42,6 +42,10 @@ import {
 interface HomeQuickToolsSectionProps {
   watchHistory: WatchHistoryItem[];
   downloadsCount: number;
+  featuredBatch?: BatchItem | null;
+  totalBatchesCount?: number;
+  heroImageSrc?: string;
+  onSelectFeaturedBatch?: (batch: BatchItem) => void;
   onResumeHistory: (item: WatchHistoryItem) => void;
   onNavigateTab: (tab: NavTab) => void;
   onOpenAddBatch: () => void;
@@ -67,15 +71,17 @@ interface HomeQuickToolsSectionProps {
 export const HomeQuickToolsSection: React.FC<HomeQuickToolsSectionProps> = ({
   watchHistory,
   downloadsCount,
+  featuredBatch,
+  totalBatchesCount = 0,
+  heroImageSrc,
+  onSelectFeaturedBatch,
   onResumeHistory,
   onNavigateTab,
   onOpenAddBatch,
   onPlayQuickEpisode,
 }) => {
-  // Community Popup (#srOverlay equivalent)
   const [showCommunityPopup, setShowCommunityPopup] = useState(false);
 
-  // Study Material Collapsible Explorer State
   const [materialOpen, setMaterialOpen] = useState(false);
   const [exams, setExams] = useState<PiCategory[]>([]);
   const [loadingExams, setLoadingExams] = useState(false);
@@ -86,7 +92,6 @@ export const HomeQuickToolsSection: React.FC<HomeQuickToolsSectionProps> = ({
   const [seriesDetail, setSeriesDetail] = useState<PiSeriesDetailResponse | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
 
-  // Load Exam categories when Study Material accordion is opened first time
   useEffect(() => {
     if (!materialOpen || exams.length > 0) return;
     let cancelled = false;
@@ -155,173 +160,252 @@ export const HomeQuickToolsSection: React.FC<HomeQuickToolsSectionProps> = ({
   };
 
   return (
-    <div className="space-y-4">
-      {/* 1. Continue Watching Horizontal Slider (shown when watchHistory has items) */}
-      {watchHistory.length > 0 && (
-        <div className="rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-3.5 sm:p-4 shadow-sm space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Clock className="h-4 w-4 text-[var(--primary-color)]" />
-              <h3 className="font-['Sora'] text-sm sm:text-base font-extrabold text-[var(--text-primary)]">
-                Continue Watching
-              </h3>
+    <div className="space-y-5">
+      {/* Asymmetric 12-Column Bento: Featured Spotlight + Resume & Launchpad */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+        {/* Left: Featured Batch Spotlight */}
+        <div className="lg:col-span-5 flex flex-col">
+          <div className="pw-spotlight-card flex-1 flex flex-col overflow-hidden rounded-2xl">
+            <div className="relative aspect-[16/9] w-full overflow-hidden bg-[var(--bg-tertiary)] border-b border-[var(--card-border)]/70">
+              {featuredBatch?.photo || heroImageSrc ? (
+                <img
+                  src={featuredBatch?.photo || heroImageSrc}
+                  alt={featuredBatch?.name || 'Study Cloud Featured Batch'}
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center bg-[var(--bg-secondary)]">
+                  <GraduationCap className="h-10 w-10 text-[var(--primary-color)]" />
+                </div>
+              )}
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigateTab('history')}
-              className="text-xs font-bold text-[var(--primary-color)] hover:underline"
-            >
-              All History
-            </button>
-          </div>
 
-          <div className="flex gap-3 overflow-x-auto pb-1 no-scrollbar">
-            {watchHistory.slice(0, 8).map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => onResumeHistory(item)}
-                className="group shrink-0 w-[215px] sm:w-[240px] rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-2.5 text-left hover:border-[var(--primary-color)] transition"
-              >
-                <div className="flex items-center justify-between gap-2 text-[11px] font-bold">
-                  <span className="truncate text-[var(--primary-color)]">
-                    {item.batchName || 'Recorded Lecture'}
+            <div className="flex flex-1 flex-col justify-between p-5 gap-4">
+              <div>
+                <p className="text-xs font-semibold text-[var(--primary-color)] tabular-nums">
+                  Featured Program ·{' '}
+                  {totalBatchesCount > 0 ? `${totalBatchesCount.toLocaleString()} Batches` : 'Syncing'}
+                </p>
+                <h2 className="mt-1 font-display text-lg sm:text-xl font-bold text-[var(--text-primary)] line-clamp-1">
+                  {featuredBatch ? featuredBatch.name : 'PROJECT 45 · All Batches'}
+                </h2>
+                <p className="mt-1 text-xs sm:text-sm text-[var(--text-secondary)] line-clamp-2">
+                  Complete HD lectures, structured PDF notes, daily practice sheets, and full CBT test access.
+                </p>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 pt-3 border-t border-[var(--card-border)]">
+                <div className="flex items-baseline gap-2">
+                  <span className="font-display text-base font-bold text-[var(--primary-color)] tabular-nums">
+                    FREE
                   </span>
-                  <span className="font-mono text-[var(--text-secondary)] shrink-0">
-                    {item.progressPercent || 0}%
-                  </span>
+                  <span className="text-xs text-[var(--text-tertiary)]">Full Access</span>
                 </div>
-                <div className="mt-1 flex items-center gap-2">
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--primary-color)]/15 text-[var(--primary-color)]">
-                    <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
-                  </span>
-                  <span className="font-['Sora'] text-xs font-bold text-[var(--text-primary)] line-clamp-2 group-hover:text-[var(--primary-color)]">
-                    {item.title}
-                  </span>
-                </div>
-                <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-[var(--bg-tertiary)]">
-                  <div
-                    className="h-full rounded-full bg-[var(--primary-color)]"
-                    style={{ width: `${Math.min(100, Math.max(5, item.progressPercent || 0))}%` }}
-                  />
-                </div>
-              </button>
-            ))}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (featuredBatch && onSelectFeaturedBatch) {
+                      onSelectFeaturedBatch(featuredBatch);
+                    } else {
+                      document.getElementById('batches-catalog')?.scrollIntoView({ behavior: 'smooth' });
+                    }
+                  }}
+                  className="sc-card-cta rounded-xl px-4 py-2 text-xs font-semibold shadow-sm transition active:scale-95 whitespace-nowrap"
+                >
+                  Open Batch
+                </button>
+              </div>
+            </div>
           </div>
         </div>
-      )}
 
-      {/* 2. Important Links Card + Community / Downloads Quick Banner */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-        {/* Important Links Hub */}
-        <div className="lg:col-span-7 rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4 sm:p-5 shadow-[var(--card-shadow)] flex flex-col justify-between space-y-3.5">
-          <div>
-            <h3 className="font-['Sora'] text-sm sm:text-base font-extrabold text-[var(--text-primary)]">
-              Important Links &amp; Study Hub
-            </h3>
-            <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-              Instant access to Pi OTT Concept Series, Custom Batches, Official Telegram &amp; Doubt Support.
-            </p>
+        {/* Right: Continue Watching + Ecosystem Launchpad */}
+        <div className="lg:col-span-7 flex flex-col justify-between gap-4 rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-5 shadow-[var(--card-shadow)]">
+          {/* Resume / Quick Tracks */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Clock className="h-4 w-4 text-[var(--primary-color)]" />
+                <h3 className="font-display text-base font-bold text-[var(--text-primary)]">
+                  {watchHistory.length > 0 ? 'Pick Up Where You Left Off' : 'Quick Study Pathways'}
+                </h3>
+              </div>
+              {watchHistory.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('history')}
+                  className="text-xs font-semibold text-[var(--primary-color)] hover:underline whitespace-nowrap"
+                >
+                  All History
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('dashboard')}
+                  className="text-xs font-semibold text-[var(--primary-color)] hover:underline whitespace-nowrap"
+                >
+                  Student Dashboard
+                </button>
+              )}
+            </div>
+
+            {watchHistory.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {watchHistory.slice(0, 3).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onResumeHistory(item)}
+                    className="group flex flex-col justify-between rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)]/65 p-3.5 text-left hover:border-[var(--primary-color)]/60 transition"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
+                      <span className="truncate text-[var(--primary-color)]">
+                        {item.batchName || 'Lecture'}
+                      </span>
+                      <span className="font-mono tabular-nums text-[var(--text-tertiary)] shrink-0">
+                        {item.progressPercent || 0}%
+                      </span>
+                    </div>
+                    <div className="mt-2 font-display text-xs font-bold text-[var(--text-primary)] line-clamp-2 group-hover:text-[var(--primary-color)] transition-colors">
+                      {item.title}
+                    </div>
+                    <div className="mt-2.5 h-1 w-full overflow-hidden rounded-full bg-[var(--bg-tertiary)]">
+                      <div
+                        className="h-full rounded-full bg-[var(--primary-color)]"
+                        style={{ width: `${Math.min(100, Math.max(6, item.progressPercent || 0))}%` }}
+                      />
+                    </div>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('next-toppers')}
+                  className="group rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)]/65 p-3.5 text-left hover:border-[var(--primary-color)]/60 transition"
+                >
+                  <div className="text-[11px] font-semibold text-[var(--primary-color)]">
+                    Class 9–12 Boards
+                  </div>
+                  <div className="mt-1 font-display text-sm font-bold text-[var(--text-primary)] group-hover:text-[var(--primary-color)]">
+                    Next Toppers
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                    Batches, Notes &amp; AI
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('khazana')}
+                  className="group rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)]/65 p-3.5 text-left hover:border-[var(--primary-color)]/60 transition"
+                >
+                  <div className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                    Faculty Archive
+                  </div>
+                  <div className="mt-1 font-display text-sm font-bold text-[var(--text-primary)] group-hover:text-[var(--primary-color)]">
+                    Khazana Vault
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                    Chapter-wise lectures
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('live')}
+                  className="group rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)]/65 p-3.5 text-left hover:border-[var(--primary-color)]/60 transition"
+                >
+                  <div className="text-[11px] font-semibold text-rose-500">
+                    Interactive Sessions
+                  </div>
+                  <div className="mt-1 font-display text-sm font-bold text-[var(--text-primary)] group-hover:text-[var(--primary-color)]">
+                    Live Classes
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                    Schedule &amp; Q&amp;A
+                  </div>
+                </button>
+              </div>
+            )}
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          {/* Bottom Unified Action Bar */}
+          <div className="pt-3 border-t border-[var(--card-border)] grid grid-cols-2 sm:grid-cols-5 gap-2.5">
             <button
               type="button"
               onClick={() => onNavigateTab('pi')}
-              className="flex items-center justify-center gap-1.5 rounded-lg bg-[var(--primary-color)] px-3 py-2.5 text-xs font-bold text-white shadow-sm hover:opacity-95 transition whitespace-nowrap"
+              className="sc-card-cta flex h-10 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold shadow-sm transition whitespace-nowrap"
             >
               <Sparkles className="h-3.5 w-3.5 shrink-0" />
-              <span>Pi Platform</span>
+              <span>Pi OTT</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigateTab('ai-guru')}
+              className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[var(--primary-color)]/25 bg-[var(--primary-color)]/10 px-3 text-xs font-semibold text-[var(--primary-color)] hover:bg-[var(--primary-color)] hover:text-white transition whitespace-nowrap"
+            >
+              <Bot className="h-3.5 w-3.5 shrink-0" />
+              <span>AI Guru</span>
             </button>
 
             <button
               type="button"
               onClick={onOpenAddBatch}
-              className="flex items-center justify-center gap-1.5 rounded-lg border border-[var(--card-border)] bg-[var(--bg-secondary)] px-3 py-2.5 text-xs font-bold text-[var(--text-primary)] hover:border-[var(--primary-color)] hover:text-[var(--primary-color)] transition whitespace-nowrap"
+              className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)]/70 px-3 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--primary-color)]/60 transition whitespace-nowrap"
             >
               <Plus className="h-3.5 w-3.5 shrink-0 text-[var(--primary-color)]" />
-              <span>Add Batches</span>
-            </button>
-
-            <a
-              href={STUDY_CLOUD_TELEGRAM_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center justify-center gap-1.5 rounded-lg border border-[var(--card-border)] bg-[var(--bg-secondary)] px-3 py-2.5 text-xs font-bold text-[var(--text-primary)] hover:border-[#229ED9] hover:text-[#229ED9] transition whitespace-nowrap"
-            >
-              <Send className="h-3.5 w-3.5 shrink-0 text-[#229ED9]" />
-              <span>Telegram</span>
-            </a>
-
-            <button
-              type="button"
-              onClick={() => onNavigateTab('ai-guru')}
-              className="flex items-center justify-center gap-1.5 rounded-lg border border-[#4F46E5]/30 bg-[#EEF2FF] px-3 py-2.5 text-xs font-bold text-[#4F46E5] hover:bg-[#4F46E5] hover:text-white transition whitespace-nowrap"
-            >
-              <Bot className="h-3.5 w-3.5 shrink-0" />
-              <span>AI Guru</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Open Community & Downloads Banner */}
-        <div className="lg:col-span-5 rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4 sm:p-5 shadow-[var(--card-shadow)] flex flex-col justify-between space-y-3.5">
-          <div>
-            <h3 className="font-['Sora'] text-sm sm:text-base font-extrabold text-[var(--text-primary)]">
-              Community &amp; Offline Vault
-            </h3>
-            <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-              Join official updates on @study_cloud or play your saved offline lectures anytime.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              onClick={() => setShowCommunityPopup(true)}
-              className="flex items-center justify-center gap-2 rounded-lg bg-[var(--primary-color)] px-3 py-2.5 text-xs sm:text-sm font-bold text-white shadow-sm hover:opacity-95 transition whitespace-nowrap"
-            >
-              <Megaphone className="h-4 w-4 shrink-0" />
-              <span>Open Community</span>
+              <span>Add Batch</span>
             </button>
 
             <button
               type="button"
               onClick={() => onNavigateTab('downloads')}
-              className="flex items-center justify-center gap-2 rounded-lg border border-[var(--card-border)] bg-[var(--bg-secondary)] px-3 py-2.5 text-xs sm:text-sm font-bold text-[var(--text-primary)] hover:border-emerald-600 hover:text-emerald-700 transition whitespace-nowrap"
+              className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)]/70 px-3 text-xs font-semibold text-[var(--text-primary)] hover:border-emerald-500/60 transition whitespace-nowrap tabular-nums"
             >
-              <Download className="h-4 w-4 shrink-0 text-emerald-600" />
-              <span>
-                Download Junction{downloadsCount > 0 ? ` (${downloadsCount})` : ''}
-              </span>
+              <Download className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <span className="truncate">Vault{downloadsCount > 0 ? ` (${downloadsCount})` : ''}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowCommunityPopup(true)}
+              className="col-span-2 sm:col-span-1 flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)]/70 px-3 text-xs font-semibold text-[var(--text-primary)] hover:border-[#229ED9] hover:text-[#229ED9] transition whitespace-nowrap"
+            >
+              <Megaphone className="h-3.5 w-3.5 shrink-0 text-[#229ED9]" />
+              <span>Community</span>
             </button>
           </div>
         </div>
       </div>
 
-      {/* 3. Collapsible Study Material Explorer */}
-      <div className="rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] shadow-sm overflow-hidden">
+      {/* Expandable Study Material Explorer */}
+      <div className="rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] shadow-[var(--card-shadow)] overflow-hidden">
         <button
           type="button"
           onClick={() => setMaterialOpen((prev) => !prev)}
-          className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left hover:bg-[var(--bg-secondary)] transition"
+          className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left hover:bg-[var(--bg-secondary)]/60 transition"
         >
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--primary-color)]/15 text-[var(--primary-color)]">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--primary-color)]/12 text-[var(--primary-color)]">
               <BookOpen className="h-4 w-4" />
             </div>
-            <div>
-              <div className="font-['Sora'] text-sm sm:text-base font-extrabold text-[var(--text-primary)]">
+            <div className="min-w-0">
+              <div className="font-display text-sm sm:text-base font-bold text-[var(--text-primary)] truncate">
                 Study Material Explorer
               </div>
-              <div className="text-[11px] text-[var(--text-secondary)]">
+              <div className="text-xs text-[var(--text-secondary)] truncate">
                 Browse Exam PDFs, Notes &amp; Concept Lectures by Goal
               </div>
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <span className="text-[11px] font-bold text-[var(--primary-color)]">
-              {selectedSeries ? selectedSeries.title : selectedExam ? selectedExam.name : 'Exams'}
+            <span className="text-xs font-semibold text-[var(--primary-color)] max-w-[160px] truncate">
+              {selectedSeries ? selectedSeries.title : selectedExam ? selectedExam.name : 'Open Explorer'}
             </span>
             <ChevronDown
               className={`h-4 w-4 text-[var(--text-secondary)] transition-transform duration-200 ${
@@ -332,10 +416,9 @@ export const HomeQuickToolsSection: React.FC<HomeQuickToolsSectionProps> = ({
         </button>
 
         {materialOpen && (
-          <div className="border-t border-[var(--card-border)] bg-[var(--bg-secondary)]/55 p-4 space-y-3.5">
-            {/* Dynamic Breadcrumb */}
+          <div className="border-t border-[var(--card-border)] bg-[var(--bg-secondary)]/45 p-5 space-y-4">
             {(selectedExam || selectedSeries) && (
-              <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
                 <button
                   type="button"
                   onClick={() => {
@@ -377,7 +460,6 @@ export const HomeQuickToolsSection: React.FC<HomeQuickToolsSectionProps> = ({
               </div>
             )}
 
-            {/* Level 1: Exams Grid */}
             {!selectedExam ? (
               loadingExams ? (
                 <div className="flex items-center justify-center py-6 gap-2 text-xs text-[var(--text-secondary)]">
@@ -385,13 +467,13 @@ export const HomeQuickToolsSection: React.FC<HomeQuickToolsSectionProps> = ({
                   <span>Loading Study Material exams...</span>
                 </div>
               ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   {exams.map((exam) => (
                     <button
                       key={exam.id}
                       type="button"
                       onClick={() => void handlePickExam(exam)}
-                      className="flex items-center gap-2.5 rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] p-3 text-left hover:border-[var(--primary-color)] transition"
+                      className="flex items-center gap-2.5 rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] p-3 text-left hover:border-[var(--primary-color)]/60 transition"
                     >
                       <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-secondary)] p-1">
                         {exam.icon ? (
@@ -406,10 +488,10 @@ export const HomeQuickToolsSection: React.FC<HomeQuickToolsSectionProps> = ({
                         )}
                       </div>
                       <div className="min-w-0">
-                        <div className="font-['Sora'] text-xs font-extrabold text-[var(--text-primary)] truncate">
+                        <div className="font-display text-xs font-bold text-[var(--text-primary)] truncate">
                           {exam.name}
                         </div>
-                        <div className="text-[10px] text-[var(--text-secondary)] truncate">
+                        <div className="text-[11px] text-[var(--text-secondary)] truncate">
                           {exam.tagline}
                         </div>
                       </div>
@@ -418,7 +500,6 @@ export const HomeQuickToolsSection: React.FC<HomeQuickToolsSectionProps> = ({
                 </div>
               )
             ) : !selectedSeries ? (
-              /* Level 2: Subject / Series Folders */
               loadingSeriesList ? (
                 <div className="flex items-center justify-center py-6 gap-2 text-xs text-[var(--text-secondary)]">
                   <Loader2 className="h-5 w-5 animate-spin text-[var(--primary-color)]" />
@@ -429,22 +510,22 @@ export const HomeQuickToolsSection: React.FC<HomeQuickToolsSectionProps> = ({
                   No study folders returned for this exam right now.
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                   {seriesList.slice(0, 12).map((item, idx) => (
                     <button
                       key={`${item.id}-${idx}`}
                       type="button"
                       onClick={() => void handlePickSeries(item)}
-                      className="flex items-center gap-2.5 rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] p-3 text-left hover:border-[var(--primary-color)] transition"
+                      className="flex items-center gap-2.5 rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] p-3 text-left hover:border-[var(--primary-color)]/60 transition"
                     >
                       <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--primary-color)]/10 text-[var(--primary-color)]">
                         <FolderOpen className="h-4 w-4" />
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="text-[10px] font-bold text-[var(--primary-color)] truncate">
+                        <div className="text-[11px] font-semibold text-[var(--primary-color)] truncate">
                           {item.subjectName} · {item.teacherName}
                         </div>
-                        <div className="font-['Sora'] text-xs font-bold text-[var(--text-primary)] line-clamp-1">
+                        <div className="font-display text-xs font-bold text-[var(--text-primary)] line-clamp-1">
                           {item.title}
                         </div>
                       </div>
@@ -453,7 +534,6 @@ export const HomeQuickToolsSection: React.FC<HomeQuickToolsSectionProps> = ({
                 </div>
               )
             ) : (
-              /* Level 3: Chapters, Notes PDFs & Lectures */
               <div className="space-y-3">
                 {(seriesDetail?.subjects || []).length > 1 && (
                   <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
@@ -462,7 +542,7 @@ export const HomeQuickToolsSection: React.FC<HomeQuickToolsSectionProps> = ({
                         key={`${subj.id}-${idx}`}
                         type="button"
                         onClick={() => void handlePickSeries(selectedSeries, subj.id)}
-                        className={`shrink-0 rounded-lg px-2.5 py-1 text-xs font-bold transition ${
+                        className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                           seriesDetail?.activeSubjectId === subj.id
                             ? 'bg-[var(--primary-color)] text-white'
                             : 'border border-[var(--card-border)] bg-[var(--card-bg)] text-[var(--text-secondary)]'
@@ -483,7 +563,7 @@ export const HomeQuickToolsSection: React.FC<HomeQuickToolsSectionProps> = ({
                         onClick={() =>
                           void handlePickSeries(selectedSeries, seriesDetail?.activeSubjectId, tp.id)
                         }
-                        className={`shrink-0 rounded-lg px-2.5 py-1 text-xs font-bold transition ${
+                        className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                           seriesDetail?.activeTopicId === tp.id
                             ? 'bg-emerald-600 text-white'
                             : 'border border-[var(--card-border)] bg-[var(--card-bg)] text-[var(--text-secondary)]'
@@ -502,7 +582,6 @@ export const HomeQuickToolsSection: React.FC<HomeQuickToolsSectionProps> = ({
                   </div>
                 ) : (
                   <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
-                    {/* PDF Notes first */}
                     {(seriesDetail?.notes || []).map((n: BatchNoteItem, nIdx: number) =>
                       (n.homeworkIds || []).map((hw, hIdx) =>
                         (hw.attachmentIds || []).map((att, aIdx) => {
@@ -512,11 +591,11 @@ export const HomeQuickToolsSection: React.FC<HomeQuickToolsSectionProps> = ({
                           return (
                             <div
                               key={`${n._id || nIdx}-${hw._id || hIdx}-${att._id || aIdx}`}
-                              className="flex items-center justify-between gap-2 rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] px-3 py-2"
+                              className="flex items-center justify-between gap-2 rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] px-3.5 py-2.5"
                             >
-                              <div className="flex items-center gap-2 min-w-0">
+                              <div className="flex items-center gap-2.5 min-w-0">
                                 <FileText className="h-4 w-4 shrink-0 text-rose-500" />
-                                <span className="text-xs font-bold text-[var(--text-primary)] truncate">
+                                <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
                                   {name}
                                 </span>
                               </div>
@@ -524,14 +603,14 @@ export const HomeQuickToolsSection: React.FC<HomeQuickToolsSectionProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => openPdfViewer(directUrl, name)}
-                                  className="rounded-lg border border-[var(--card-border)] bg-[var(--bg-secondary)] px-2.5 py-1 text-[11px] font-bold text-[var(--text-primary)] hover:border-[var(--primary-color)]"
+                                  className="rounded-lg border border-[var(--card-border)] bg-[var(--bg-secondary)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-primary)] hover:border-[var(--primary-color)]"
                                 >
                                   View PDF
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => downloadPdfFile(directUrl, name)}
-                                  className="rounded-lg bg-[var(--primary-color)] px-2.5 py-1 text-[11px] font-bold text-white"
+                                  className="rounded-lg bg-[var(--primary-color)] px-2.5 py-1 text-[11px] font-semibold text-white"
                                 >
                                   Download
                                 </button>
@@ -542,7 +621,6 @@ export const HomeQuickToolsSection: React.FC<HomeQuickToolsSectionProps> = ({
                       )
                     )}
 
-                    {/* Video Lectures */}
                     {(seriesDetail?.episodes || []).slice(0, 8).map((ep, eIdx) => (
                       <button
                         key={`${ep.id}-${eIdx}`}
@@ -566,15 +644,15 @@ export const HomeQuickToolsSection: React.FC<HomeQuickToolsSectionProps> = ({
                             rawVideoUrl: ep.rawVideoUrl || '',
                           })
                         }
-                        className="flex w-full items-center justify-between gap-2 rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] px-3 py-2 text-left hover:border-[var(--primary-color)] transition"
+                        className="flex w-full items-center justify-between gap-2 rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] px-3.5 py-2.5 text-left hover:border-[var(--primary-color)] transition"
                       >
-                        <div className="flex items-center gap-2 min-w-0">
+                        <div className="flex items-center gap-2.5 min-w-0">
                           <Video className="h-4 w-4 shrink-0 text-[var(--primary-color)]" />
-                          <span className="text-xs font-bold text-[var(--text-primary)] truncate">
+                          <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
                             {ep.title}
                           </span>
                         </div>
-                        <span className="text-[11px] font-bold text-[var(--primary-color)] shrink-0">
+                        <span className="text-[11px] font-semibold text-[var(--primary-color)] shrink-0">
                           Play
                         </span>
                       </button>
@@ -587,7 +665,7 @@ export const HomeQuickToolsSection: React.FC<HomeQuickToolsSectionProps> = ({
         )}
       </div>
 
-      {/* Community Popup Modal (inspired by #srOverlay / #srPopup with Study Cloud Telegram) */}
+      {/* Community Popup Modal */}
       {showCommunityPopup && (
         <div
           onClick={() => setShowCommunityPopup(false)}
@@ -595,23 +673,23 @@ export const HomeQuickToolsSection: React.FC<HomeQuickToolsSectionProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative w-full max-w-sm rounded-3xl border border-[var(--card-border)] bg-[var(--card-bg)] p-6 text-center shadow-2xl space-y-4"
+            className="relative w-full max-w-sm rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-6 text-center shadow-2xl space-y-4"
           >
             <button
               type="button"
               onClick={() => setShowCommunityPopup(false)}
-              className="absolute top-3.5 right-3.5 flex h-9 w-9 items-center justify-center rounded-full bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition"
+              className="absolute top-3.5 right-3.5 flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition"
               aria-label="Close community popup"
             >
               <X className="h-4 w-4" />
             </button>
 
-            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-br from-[#229ED9] to-[#2563EB] text-white shadow-lg">
-              <Send className="h-7 w-7" />
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#229ED9] text-white shadow-md">
+              <Send className="h-6 w-6" />
             </div>
 
             <div className="space-y-1.5">
-              <h3 className="font-['Sora'] text-xl font-extrabold text-[var(--text-primary)]">
+              <h3 className="font-display text-lg font-bold text-[var(--text-primary)]">
                 Join Study Cloud Community
               </h3>
               <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
@@ -625,7 +703,7 @@ export const HomeQuickToolsSection: React.FC<HomeQuickToolsSectionProps> = ({
                 href={STUDY_CLOUD_TELEGRAM_URL}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#229ED9] px-4 text-sm font-bold text-white shadow hover:opacity-95 transition"
+                className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#229ED9] px-4 text-sm font-semibold text-white shadow-sm hover:opacity-95 transition"
               >
                 <Send className="h-4 w-4" />
                 <span>Join Telegram (@study_cloud)</span>
@@ -638,7 +716,7 @@ export const HomeQuickToolsSection: React.FC<HomeQuickToolsSectionProps> = ({
                   setShowCommunityPopup(false);
                   onNavigateTab('community');
                 }}
-                className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[var(--primary-color)] px-4 text-sm font-bold text-white shadow hover:opacity-95 transition"
+                className="sc-card-cta flex h-11 w-full items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold shadow-sm transition"
               >
                 <Users className="h-4 w-4" />
                 <span>Open In-App Community Lounge</span>

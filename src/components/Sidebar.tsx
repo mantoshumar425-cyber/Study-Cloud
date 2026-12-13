@@ -38,6 +38,8 @@ import {
   Scale,
   FileCheck2,
   Copyright,
+  Info,
+  RotateCw,
 } from 'lucide-react';
 import { NavTab, ThemeId } from '../types';
 import { useAuth } from '../contexts/AuthContext';
@@ -58,6 +60,8 @@ interface SidebarProps {
   onOpenThemes: () => void;
   onOpenAbout: () => void;
   onOpenShare?: () => void;
+  onRefresh?: () => void;
+  isRefreshing?: boolean;
   currentTheme: ThemeId;
   favoritesCount: number;
   downloadsCount?: number;
@@ -79,6 +83,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenThemes,
   onOpenAbout,
   onOpenShare,
+  onRefresh,
+  isRefreshing = false,
   currentTheme,
   favoritesCount,
   downloadsCount = 0,
@@ -86,10 +92,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   adventureStats,
   isMobileOpen,
   onCloseMobile,
-  isDesktopCollapsed,
 }) => {
   const { isAdmin } = useAuth();
-  const [institutesExpanded, setInstitutesExpanded] = useState(true);
+  const [institutesExpanded, setInstitutesExpanded] = useState(false);
   const [instUnlocked, setInstUnlocked] = useState(() => isInstituteUnlocked());
 
   React.useEffect(() => {
@@ -98,37 +103,44 @@ export const Sidebar: React.FC<SidebarProps> = ({
     });
   }, []);
 
+  React.useEffect(() => {
+    if (!isMobileOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCloseMobile();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isMobileOpen, onCloseMobile]);
+
   const mainItems: Array<{
     id: NavTab;
     label: string;
-    subtitle: string;
     icon: React.ComponentType<{ className?: string }>;
   }> = [
-    { id: 'dashboard', label: 'Dashboard', subtitle: 'Overview & continue learning', icon: LayoutDashboard },
-    { id: 'ai-guru', label: 'AI Guru', subtitle: 'Academic · Support · PDF Bank', icon: Bot },
-    { id: 'batches', label: 'Batches', subtitle: '18,000+ recorded courses', icon: BookOpen },
-    { id: 'pw-mirror', label: 'PW Backup', subtitle: 'PW Mirror portal & batches', icon: Layers },
-    { id: 'live', label: 'Live Classes', subtitle: 'Stream, Q&A & attendance', icon: Radio },
-    { id: 'khazana', label: 'Khazana', subtitle: 'Faculty lecture vault', icon: Gem },
-    { id: 'pi', label: 'Pi', subtitle: 'Pi Pro OTT concept vault', icon: Sigma },
-    { id: 'dpp', label: 'Daily DPP', subtitle: 'MCQs & subjective sheets', icon: BookOpenCheck },
-    { id: 'books', label: 'Free Books', subtitle: '4,760+ NCERT & PYQ books', icon: LibraryBig },
-    { id: 'test', label: 'Test Series', subtitle: 'Chapter, weekly & CBT', icon: ClipboardCheck },
-    { id: 'doubts', label: 'Doubt Center', subtitle: 'Text & photo doubts', icon: HelpCircle },
-    { id: 'leaderboard', label: 'Leaderboard', subtitle: 'AIR, percentile & XP', icon: Trophy },
-    { id: 'cart', label: 'Course Store', subtitle: 'Courses, coupons & orders', icon: ShoppingCart },
-    { id: 'community', label: 'Community', subtitle: 'Channels & study lounge', icon: Users },
+    { id: 'batches', label: 'Explore Batches', icon: BookOpen },
+    { id: 'dashboard', label: 'Student Dashboard', icon: LayoutDashboard },
+    { id: 'ai-guru', label: 'AI Guru Mentor', icon: Bot },
+    { id: 'pw-mirror', label: 'PW Backup Mirror', icon: Layers },
+    { id: 'live', label: 'Live Classes', icon: Radio },
+    { id: 'khazana', label: 'Khazana Vault', icon: Gem },
+    { id: 'pi', label: 'Pi Pro OTT', icon: Sigma },
+    { id: 'dpp', label: 'Daily DPP', icon: BookOpenCheck },
+    { id: 'books', label: 'Free Books', icon: LibraryBig },
+    { id: 'test', label: 'CBT Test Series', icon: ClipboardCheck },
+    { id: 'doubts', label: 'Doubt Center', icon: HelpCircle },
+    { id: 'leaderboard', label: 'Leaderboard', icon: Trophy },
+    { id: 'cart', label: 'Course Store', icon: ShoppingCart },
+    { id: 'community', label: 'Community', icon: Users },
   ];
 
   const nextToppersBranchItems: Array<{
     id: NavTab;
     label: string;
-    subtitle: string;
     icon: React.ComponentType<{ className?: string }>;
   }> = [
-    { id: 'next-toppers', label: 'NT Batches & Notes', subtitle: 'Class 9-12 separate branch', icon: Award },
-    { id: 'next-toppers-ai', label: 'Next Toppers AI', subtitle: 'CBSE & Board doubt mentor', icon: Bot },
-    { id: 'next-toppers-downloads', label: 'NT Downloads', subtitle: 'Offline NT lecture vault', icon: FolderDown },
+    { id: 'next-toppers', label: 'NT Batches & Notes', icon: Award },
+    { id: 'next-toppers-ai', label: 'Next Toppers AI', icon: Bot },
+    { id: 'next-toppers-downloads', label: 'NT Downloads', icon: FolderDown },
   ];
 
   const utilityItems: Array<{
@@ -141,7 +153,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'profile', label: 'My Profile', icon: User },
     { id: 'downloads', label: 'Download Junction', icon: Download, count: downloadsCount },
     { id: 'favorites', label: 'Favorites', icon: Heart, count: favoritesCount },
-    { id: 'history', label: 'History', icon: History },
+    { id: 'history', label: 'Watch History', icon: History },
     { id: 'settings', label: 'Settings', icon: Settings2 },
     ...(isAdmin ? [{ id: 'admin' as NavTab, label: 'Admin Console', icon: Shield }] : []),
   ];
@@ -151,252 +163,211 @@ export const Sidebar: React.FC<SidebarProps> = ({
     onCloseMobile();
   };
 
-  const renderSidebarInner = (compact: boolean) => (
-    <div className="flex h-full flex-col bg-[var(--bg-secondary)] text-[var(--text-primary)] select-none">
-      {/* Brand Header */}
-      <div className="flex h-[62px] shrink-0 items-center justify-between border-b border-[var(--card-border)] px-3">
-        <button
-          type="button"
-          onClick={() => {
-            onOpenAbout();
-            onCloseMobile();
-          }}
-          className="flex items-center gap-2.5 min-w-0 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-color)] rounded-xl"
-          title="About Study Cloud"
-        >
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl shadow-sm ring-1 ring-slate-200 dark:ring-white/15">
+  if (!isMobileOpen) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex">
+      <div
+        onClick={onCloseMobile}
+        className="fixed inset-0 bg-black/55 backdrop-blur-sm transition-opacity"
+        aria-hidden="true"
+      />
+
+      <aside className="relative z-10 flex h-full w-[310px] sm:w-[340px] max-w-[90vw] flex-col border-r border-[var(--card-border)] bg-[var(--bg-primary)] text-[var(--text-primary)] shadow-2xl select-none">
+        {/* Drawer Header */}
+        <div className="flex h-16 shrink-0 items-center justify-between border-b border-[var(--card-border)] px-4">
+          <div className="flex items-center gap-2.5 min-w-0">
             <img
               src={STUDY_CLOUD_LOGO}
-              alt="Study Cloud Logo"
-              className="h-full w-full object-cover"
+              alt="Study Cloud"
+              className="h-8 w-8 shrink-0 rounded-lg object-cover ring-1 ring-[var(--card-border)]"
             />
-          </div>
-          {!compact && (
             <div className="min-w-0">
-              <div className="font-['Sora'] text-sm sm:text-base font-extrabold tracking-tight text-[var(--text-primary)] truncate">
-                Study Cloud
+              <div className="font-display text-sm font-bold text-[var(--text-primary)] truncate">
+                Study Cloud Directory
               </div>
-              <div className="text-[11px] font-medium text-[var(--text-secondary)] truncate">
-                Learn · Practice · Grow
+              <div className="text-[11px] text-[var(--text-tertiary)] truncate">
+                All Streams, Portals &amp; Tools
               </div>
             </div>
-          )}
-        </button>
+          </div>
 
-        {/* Close button shown inside mobile drawer */}
-        <button
-          type="button"
-          onClick={onCloseMobile}
-          className="flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--card-border)] bg-[var(--bg-tertiary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] lg:hidden"
-          aria-label="Close slidebar"
-        >
-          <X className="h-4 w-4" />
-        </button>
-      </div>
-
-      {/* Navigation Sections */}
-      <div className="flex-1 overflow-y-auto px-2.5 py-3.5 space-y-4">
-        {/* Section 1: PW / Study Cloud Workspace */}
-        <div className="space-y-1">
-          {!compact && (
-            <div className="px-2.5 pb-1 text-[10.5px] font-extrabold uppercase tracking-[0.08em] text-[var(--text-secondary)]/85">
-              Study Cloud Workspace
-            </div>
-          )}
-          {mainItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = currentTab === item.id;
-            const isLockedItem = !instUnlocked && (item.id === 'pw-mirror' || item.id === 'books');
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleNav(item.id)}
-                title={compact ? item.label : undefined}
-                className={`group flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-all ${
-                  isActive
-                    ? 'bg-[var(--primary-color)] text-white shadow-sm'
-                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)]'
-                } ${compact ? 'justify-center px-2' : ''}`}
-              >
-                <Icon
-                  className={`h-4 w-4 shrink-0 ${
-                    isActive ? 'text-white' : 'text-[var(--text-secondary)] group-hover:text-[var(--primary-color)]'
-                  }`}
-                />
-                {!compact && (
-                  <div className="min-w-0 flex-1">
-                    <div className="font-['Sora'] text-[13px] font-bold tracking-[-0.01em] leading-tight whitespace-nowrap truncate">
-                      {item.label}
-                    </div>
-                    <div
-                      className={`text-[11px] font-medium truncate ${
-                        isActive ? 'text-white/85' : 'text-[var(--text-secondary)]'
-                      }`}
-                    >
-                      {item.subtitle}
-                    </div>
-                  </div>
-                )}
-                {!compact && isLockedItem && (
-                  <Lock className={`h-3.5 w-3.5 shrink-0 ${isActive ? 'text-white/90' : 'text-amber-500'}`} />
-                )}
-                {!compact && isActive && !isLockedItem && (
-                  <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-85" />
-                )}
-              </button>
-            );
-          })}
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition"
+            aria-label="Close workspace directory"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
 
-        {/* Section 2: Next Toppers Separate Branch */}
-        <div className="space-y-1 border-t border-[var(--card-border)] pt-3.5">
-          {!compact && (
-            <div className="px-2.5 pb-1 text-[10.5px] font-extrabold uppercase tracking-[0.08em] text-[var(--primary-color)]">
+        {/* Quick Action Row */}
+        <div className="grid grid-cols-4 gap-2 border-b border-[var(--card-border)] bg-[var(--bg-secondary)]/55 px-4 py-3">
+          <button
+            type="button"
+            onClick={() => {
+              onOpenThemes();
+              onCloseMobile();
+            }}
+            className="flex flex-col items-center justify-center gap-1 rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] py-2 text-[11px] font-semibold text-[var(--text-secondary)] hover:border-[var(--primary-color)]/60 hover:text-[var(--text-primary)] transition"
+          >
+            <Palette className="h-4 w-4 text-[var(--primary-color)]" />
+            <span>Theme</span>
+          </button>
+
+          {onRefresh && (
+            <button
+              type="button"
+              onClick={() => {
+                onRefresh();
+                onCloseMobile();
+              }}
+              disabled={isRefreshing}
+              className="flex flex-col items-center justify-center gap-1 rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] py-2 text-[11px] font-semibold text-[var(--text-secondary)] hover:border-[var(--primary-color)]/60 hover:text-[var(--text-primary)] transition"
+            >
+              <RotateCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin text-[var(--primary-color)]' : ''}`} />
+              <span>Sync</span>
+            </button>
+          )}
+
+          {onOpenShare && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenShare();
+                onCloseMobile();
+              }}
+              className="flex flex-col items-center justify-center gap-1 rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] py-2 text-[11px] font-semibold text-[var(--text-secondary)] hover:border-[var(--primary-color)]/60 hover:text-[var(--text-primary)] transition"
+            >
+              <Share2 className="h-4 w-4 text-[var(--primary-color)]" />
+              <span>Share</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              onOpenAbout();
+              onCloseMobile();
+            }}
+            className="flex flex-col items-center justify-center gap-1 rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] py-2 text-[11px] font-semibold text-[var(--text-secondary)] hover:border-[var(--primary-color)]/60 hover:text-[var(--text-primary)] transition"
+          >
+            <Info className="h-4 w-4 text-[var(--text-secondary)]" />
+            <span>About</span>
+          </button>
+        </div>
+
+        {/* Scrollable Directory */}
+        <div className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+          {/* Learning Workspace */}
+          <div className="space-y-1">
+            <div className="px-2.5 pb-1 text-[11px] font-semibold text-[var(--text-tertiary)]">
+              Learning Workspace
+            </div>
+            <div className="grid grid-cols-1 gap-0.5">
+              {mainItems.map((item) => {
+                const Icon = item.icon;
+                const isActive = currentTab === item.id;
+                const isLockedItem = !instUnlocked && (item.id === 'pw-mirror' || item.id === 'books');
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleNav(item.id)}
+                    className={`group flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] transition-colors ${
+                      isActive
+                        ? 'bg-[var(--primary-color)]/12 text-[var(--primary-color)] font-semibold'
+                        : 'text-[var(--text-secondary)] font-medium hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <Icon
+                      className={`h-4 w-4 shrink-0 ${
+                        isActive
+                          ? 'text-[var(--primary-color)]'
+                          : 'text-[var(--text-tertiary)] group-hover:text-[var(--text-primary)]'
+                      }`}
+                    />
+                    <span className="min-w-0 flex-1 whitespace-nowrap truncate">{item.label}</span>
+                    {isLockedItem && <Lock className="h-3.5 w-3.5 shrink-0 text-amber-500" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Next Toppers Branch */}
+          <div className="space-y-1 border-t border-[var(--card-border)] pt-4">
+            <div className="px-2.5 pb-1 text-[11px] font-semibold text-[var(--text-tertiary)]">
               Next Toppers Branch
             </div>
-          )}
-          {nextToppersBranchItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = currentTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleNav(item.id)}
-                title={compact ? item.label : undefined}
-                className={`group flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-all ${
-                  isActive
-                    ? 'bg-[var(--primary-color)] text-white shadow-sm'
-                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)]'
-                } ${compact ? 'justify-center px-2' : ''}`}
-              >
-                <Icon
-                  className={`h-4 w-4 shrink-0 ${
-                    isActive ? 'text-white' : 'text-[var(--primary-color)]'
+            {nextToppersBranchItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = currentTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleNav(item.id)}
+                  className={`group flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] transition-colors ${
+                    isActive
+                      ? 'bg-[var(--primary-color)]/12 text-[var(--primary-color)] font-semibold'
+                      : 'text-[var(--text-secondary)] font-medium hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]'
                   }`}
-                />
-                {!compact && (
-                  <div className="min-w-0 flex-1">
-                    <div className="font-['Sora'] text-[13px] font-bold tracking-[-0.01em] leading-tight whitespace-nowrap truncate">
-                      {item.label}
-                    </div>
-                    <div
-                      className={`text-[11px] font-medium truncate ${
-                        isActive ? 'text-white/85' : 'text-[var(--text-secondary)]'
-                      }`}
-                    >
-                      {item.subtitle}
-                    </div>
-                  </div>
-                )}
-                {!compact && !instUnlocked && (
-                  <Lock className={`h-3.5 w-3.5 shrink-0 ${isActive ? 'text-white/90' : 'text-amber-500'}`} />
-                )}
-                {!compact && instUnlocked && isActive && (
-                  <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-85" />
-                )}
-              </button>
-            );
-          })}
-        </div>
+                >
+                  <Icon
+                    className={`h-4 w-4 shrink-0 ${
+                      isActive
+                        ? 'text-[var(--primary-color)]'
+                        : 'text-[var(--text-tertiary)] group-hover:text-[var(--text-primary)]'
+                    }`}
+                  />
+                  <span className="min-w-0 flex-1 whitespace-nowrap truncate">{item.label}</span>
+                  {!instUnlocked && <Lock className="h-3.5 w-3.5 shrink-0 text-amber-500" />}
+                </button>
+              );
+            })}
+          </div>
 
-        {/* Section 3: Selection Way & All Institutes Hub inside Slidebar */}
-        <div className="space-y-1 border-t border-[var(--card-border)] pt-3.5">
-          {!compact && (
-            <div className="px-2.5 pb-1 text-[10.5px] font-extrabold uppercase tracking-[0.08em] text-[var(--text-secondary)]/85">
-              Selection Way &amp; Institutes
+          {/* Portals & Institutes */}
+          <div className="space-y-1 border-t border-[var(--card-border)] pt-4">
+            <div className="px-2.5 pb-1 text-[11px] font-semibold text-[var(--text-tertiary)]">
+              Portals &amp; Institutes
             </div>
-          )}
 
-          {/* Dedicated Selection Way AI Item */}
-          <button
-            type="button"
-            onClick={() => handleNav('selection-way-ai')}
-            title={compact ? 'Selection Way AI' : undefined}
-            className={`group flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-all ${
-              currentTab === 'selection-way-ai'
-                ? 'bg-[var(--primary-color)] text-white shadow-sm'
-                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)]'
-            } ${compact ? 'justify-center px-2' : ''}`}
-          >
-            <Bot
-              className={`h-4 w-4 shrink-0 ${
-                currentTab === 'selection-way-ai' ? 'text-white' : 'text-[var(--primary-color)]'
+            <button
+              type="button"
+              onClick={() => handleNav('selection-way-ai')}
+              className={`group flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] transition-colors ${
+                currentTab === 'selection-way-ai'
+                  ? 'bg-[var(--primary-color)]/12 text-[var(--primary-color)] font-semibold'
+                  : 'text-[var(--text-secondary)] font-medium hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]'
               }`}
-            />
-            {!compact && (
-              <div className="min-w-0 flex-1">
-                <div className="font-['Sora'] text-[13px] font-bold tracking-[-0.01em] leading-tight whitespace-nowrap truncate">
-                  Selection Way AI
-                </div>
-                <div
-                  className={`text-[11px] font-medium truncate ${
-                    currentTab === 'selection-way-ai' ? 'text-white/85' : 'text-[var(--text-secondary)]'
-                  }`}
-                >
-                  SSC, Railway, Banking &amp; GK
-                </div>
-              </div>
-            )}
-            {!compact && !instUnlocked && (
-              <Lock
-                className={`h-3.5 w-3.5 shrink-0 ${
-                  currentTab === 'selection-way-ai' ? 'text-white/90' : 'text-amber-500'
-                }`}
-              />
-            )}
-            {!compact && instUnlocked && currentTab === 'selection-way-ai' && (
-              <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-85" />
-            )}
-          </button>
+            >
+              <Bot className="h-4 w-4 shrink-0" />
+              <span className="min-w-0 flex-1 whitespace-nowrap truncate">Selection Way AI</span>
+              {!instUnlocked && <Lock className="h-3.5 w-3.5 shrink-0 text-amber-500" />}
+            </button>
 
-          {/* All Institutes Grid Overview Button */}
-          <button
-            type="button"
-            onClick={() => handleNav('institutes')}
-            title={compact ? 'Institutes Hub' : undefined}
-            className={`group flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-all ${
-              currentTab === 'institutes'
-                ? 'bg-[var(--primary-color)] text-white shadow-sm'
-                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)]'
-            } ${compact ? 'justify-center px-2' : ''}`}
-          >
-            <Building2
-              className={`h-4 w-4 shrink-0 ${
-                currentTab === 'institutes' ? 'text-white' : 'text-[var(--text-secondary)] group-hover:text-[var(--primary-color)]'
+            <button
+              type="button"
+              onClick={() => handleNav('institutes')}
+              className={`group flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] transition-colors ${
+                currentTab === 'institutes'
+                  ? 'bg-[var(--primary-color)]/12 text-[var(--primary-color)] font-semibold'
+                  : 'text-[var(--text-secondary)] font-medium hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]'
               }`}
-            />
-            {!compact && (
-              <div className="min-w-0 flex-1">
-                <div className="font-['Sora'] text-[13px] font-bold tracking-[-0.01em] leading-tight whitespace-nowrap truncate">
-                  All Institutes Hub
-                </div>
-                <div
-                  className={`text-[11px] font-medium truncate ${
-                    currentTab === 'institutes' ? 'text-white/85' : 'text-[var(--text-secondary)]'
-                  }`}
-                >
-                  Unacademy, RWA, Selection &amp; more
-                </div>
-              </div>
-            )}
-            {!compact && !instUnlocked && (
-              <Lock
-                className={`h-3.5 w-3.5 shrink-0 ${
-                  currentTab === 'institutes' ? 'text-white/90' : 'text-amber-500'
-                }`}
-              />
-            )}
-          </button>
+            >
+              <Building2 className="h-4 w-4 shrink-0" />
+              <span className="min-w-0 flex-1 whitespace-nowrap truncate">Institutes Hub</span>
+              {!instUnlocked && <Lock className="h-3.5 w-3.5 shrink-0 text-amber-500" />}
+            </button>
 
-          {/* Expandable Direct Coaching Portals inside Slidebar */}
-          {!compact && (
             <div className="pt-1 space-y-0.5">
               <button
                 type="button"
                 onClick={() => setInstitutesExpanded((v) => !v)}
-                className="flex w-full items-center justify-between px-2.5 py-1 text-[10.5px] font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition"
+                className="flex h-8 w-full items-center justify-between rounded-lg px-2.5 text-[12px] font-medium text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition"
               >
                 <span>Coaching Portals ({INSTITUTE_PORTALS.length})</span>
                 {institutesExpanded ? (
@@ -415,10 +386,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         key={portal.id}
                         type="button"
                         onClick={() => handleNav(portal.internalTab!)}
-                        className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left transition ${
+                        className={`flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[12.5px] transition ${
                           isPortalActive
-                            ? 'bg-[var(--bg-tertiary)] text-[var(--primary-color)] font-bold'
-                            : 'text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)]'
+                            ? 'bg-[var(--primary-color)]/12 text-[var(--primary-color)] font-semibold'
+                            : 'text-[var(--text-secondary)] font-medium hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]'
                         }`}
                       >
                         <img
@@ -426,20 +397,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           alt={portal.shortName}
                           loading="lazy"
                           referrerPolicy="no-referrer"
-                          className="h-5 w-5 shrink-0 rounded-md object-contain bg-[var(--bg-primary)]"
+                          className="h-4 w-4 shrink-0 rounded object-contain bg-[var(--card-bg)]"
                         />
-                        <div className="min-w-0 flex-1">
-                          <div className="text-[12px] font-semibold truncate">
-                            {portal.shortName}
-                          </div>
-                        </div>
-                        {!instUnlocked ? (
-                          <Lock className="h-3 w-3 shrink-0 text-amber-500" />
-                        ) : (
-                          <span className="text-[10px] font-semibold text-[var(--text-tertiary)] shrink-0">
-                            In-App
-                          </span>
-                        )}
+                        <span className="min-w-0 flex-1 truncate">{portal.shortName}</span>
+                        {!instUnlocked && <Lock className="h-3 w-3 shrink-0 text-amber-500" />}
                       </button>
                     );
                   }
@@ -453,19 +414,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         target="_blank"
                         rel="noopener noreferrer"
                         onClick={onCloseMobile}
-                        className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)] transition"
+                        className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[12.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)] transition"
                       >
                         <img
                           src={portal.logoUrl}
                           alt={portal.shortName}
                           loading="lazy"
                           referrerPolicy="no-referrer"
-                          className="h-5 w-5 shrink-0 rounded-md object-contain bg-[var(--bg-primary)]"
+                          className="h-4 w-4 shrink-0 rounded object-contain bg-[var(--card-bg)]"
                         />
-                        <span className="min-w-0 flex-1 text-[12px] font-semibold truncate">
-                          {portal.shortName}
-                        </span>
-                        <ExternalLink className="h-3 w-3 shrink-0 opacity-65" />
+                        <span className="min-w-0 flex-1 truncate">{portal.shortName}</span>
+                        <ExternalLink className="h-3 w-3 shrink-0 opacity-60" />
                       </a>
                     );
                   }
@@ -475,242 +434,143 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       key={portal.id}
                       type="button"
                       onClick={() => handleNav('institutes')}
-                      className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)] transition"
+                      className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[12.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)] transition"
                     >
                       <img
                         src={portal.logoUrl}
                         alt={portal.shortName}
                         loading="lazy"
                         referrerPolicy="no-referrer"
-                        className="h-5 w-5 shrink-0 rounded-md object-contain bg-[var(--bg-primary)]"
+                        className="h-4 w-4 shrink-0 rounded object-contain bg-[var(--card-bg)]"
                       />
-                      <span className="min-w-0 flex-1 text-[12px] font-semibold truncate">
-                        {portal.shortName}
-                      </span>
+                      <span className="min-w-0 flex-1 truncate">{portal.shortName}</span>
                       <Lock className="h-3 w-3 shrink-0 text-amber-500" />
                     </button>
                   );
                 })}
             </div>
-          )}
-        </div>
+          </div>
 
-        {/* Theme & Library Section */}
-        <div className="space-y-1 border-t border-[var(--card-border)] pt-3.5">
-          {!compact && (
-            <div className="px-2.5 pb-1 text-[11px] font-bold tracking-wide text-[var(--text-secondary)]">
-              Library &amp; Theme
+          {/* Library & Account */}
+          <div className="space-y-1 border-t border-[var(--card-border)] pt-4">
+            <div className="px-2.5 pb-1 text-[11px] font-semibold text-[var(--text-tertiary)]">
+              Library &amp; Account
             </div>
-          )}
 
-          {utilityItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = currentTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleNav(item.id)}
-                title={compact ? item.label : undefined}
-                className={`group flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition ${
-                  isActive
-                    ? 'bg-[var(--bg-tertiary)] text-[var(--primary-color)] font-bold'
-                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)]'
-                } ${compact ? 'justify-center px-2' : ''}`}
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                {!compact && (
-                  <span className="flex-1 text-[13px] font-semibold whitespace-nowrap truncate">
-                    {item.label}
-                  </span>
-                )}
-                {!compact && item.count !== undefined && item.count > 0 && (
-                  <span className="font-mono tabular-nums text-[11px] font-bold text-[var(--primary-color)]">
-                    {item.count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+            {utilityItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = currentTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleNav(item.id)}
+                  className={`group flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] transition-colors ${
+                    isActive
+                      ? 'bg-[var(--primary-color)]/12 text-[var(--primary-color)] font-semibold'
+                      : 'text-[var(--text-secondary)] font-medium hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className="flex-1 whitespace-nowrap truncate">{item.label}</span>
+                  {item.count !== undefined && item.count > 0 && (
+                    <span className="font-mono tabular-nums text-[11px] font-semibold text-[var(--primary-color)]">
+                      {item.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
 
-          {/* Official Telegram Channel */}
-          <a
-            href={STUDY_CLOUD_TELEGRAM_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={onCloseMobile}
-            title={compact ? 'Join Telegram' : undefined}
-            className={`group flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-[var(--text-primary)] hover:bg-[#229ED9]/10 hover:text-[#229ED9] transition ${
-              compact ? 'justify-center px-2' : ''
-            }`}
-          >
-            <Send className="h-4 w-4 shrink-0 text-[#229ED9]" />
-            {!compact && (
-              <div className="min-w-0 flex-1 flex items-center justify-between gap-2">
-                <span className="text-[13px] font-semibold whitespace-nowrap">Join Telegram</span>
-                <span className="text-[10px] font-extrabold tracking-wide text-[#229ED9]">
-                  @study_cloud
-                </span>
-              </div>
-            )}
-          </a>
+            <a
+              href={STUDY_CLOUD_TELEGRAM_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={onCloseMobile}
+              className="group flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] font-medium text-[var(--text-secondary)] hover:bg-[#229ED9]/10 hover:text-[#229ED9] transition"
+            >
+              <Send className="h-4 w-4 shrink-0 text-[#229ED9]" />
+              <span className="min-w-0 flex-1 whitespace-nowrap truncate">Telegram (@study_cloud)</span>
+            </a>
 
-          {/* Share & Promote Website Trigger */}
-          {onOpenShare && (
             <button
               type="button"
               onClick={() => {
-                onOpenShare();
+                onOpenThemes();
                 onCloseMobile();
               }}
-              title={compact ? 'Share Website' : undefined}
-              className={`group flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--primary-color)]/10 hover:text-[var(--primary-color)] transition ${
-                compact ? 'justify-center px-2' : ''
-              }`}
+              className="group flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)] transition"
             >
-              <Share2 className="h-4 w-4 shrink-0 text-[var(--primary-color)]" />
-              {!compact && (
-                <div className="min-w-0 flex-1 flex items-center justify-between gap-2">
-                  <span className="text-[13px] font-semibold whitespace-nowrap">Share Website</span>
-                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-600">
-                    QR &amp; Link
-                  </span>
-                </div>
-              )}
+              <Palette className="h-4 w-4 shrink-0 text-[var(--primary-color)]" />
+              <span className="flex-1 whitespace-nowrap">Appearance</span>
+              <span className="text-[11px] capitalize text-[var(--text-tertiary)] truncate">
+                {currentTheme.replace('-', ' ')}
+              </span>
             </button>
-          )}
+          </div>
 
-          {/* Theme Modal Trigger inside Slidebar */}
-          <button
-            type="button"
-            onClick={() => {
-              onOpenThemes();
-              onCloseMobile();
-            }}
-            title={compact ? 'Theme' : undefined}
-            className={`group flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)] transition ${
-              compact ? 'justify-center px-2' : ''
-            }`}
-          >
-            <Palette className="h-4 w-4 shrink-0 text-[var(--primary-color)]" />
-            {!compact && (
-              <div className="min-w-0 flex-1 flex items-center justify-between gap-2">
-                <span className="text-[13px] font-semibold whitespace-nowrap">Theme</span>
-                <span className="text-[11px] capitalize text-[var(--text-secondary)] truncate">
-                  {currentTheme.replace('-', ' ')}
-                </span>
-              </div>
-            )}
-          </button>
-        </div>
-
-        {/* Legal & Policies Section */}
-        <div className="space-y-1 border-t border-[var(--card-border)] pt-3.5">
-          {!compact && (
-            <div className="px-2.5 pb-1 text-[10.5px] font-extrabold uppercase tracking-[0.08em] text-[var(--text-secondary)]/85">
-              Legal &amp; Policies
+          {/* Legal */}
+          <div className="space-y-1 border-t border-[var(--card-border)] pt-4">
+            <div className="px-2.5 pb-1 text-[11px] font-semibold text-[var(--text-tertiary)]">
+              Legal
             </div>
-          )}
-          {(
-            [
-              { id: 'privacy-policy', label: 'Privacy Policy', icon: ShieldCheck },
-              { id: 'disclaimer', label: 'Disclaimer', icon: Scale },
-              { id: 'terms-conditions', label: 'Terms & Conditions', icon: FileCheck2 },
-              { id: 'copyright', label: 'Copyright © 2026', icon: Copyright },
-            ] as const
-          ).map((doc) => {
-            const Icon = doc.icon;
-            const active = currentTab === doc.id;
-            return (
-              <button
-                key={doc.id}
-                type="button"
-                onClick={() => handleNav(doc.id)}
-                title={compact ? doc.label : undefined}
-                className={`group flex w-full items-center gap-3 rounded-xl px-3 py-1.5 text-left transition ${
-                  active
-                    ? 'bg-[var(--bg-tertiary)] text-[var(--primary-color)] font-bold'
-                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)]'
-                } ${compact ? 'justify-center px-2' : ''}`}
-              >
-                <Icon className="h-3.5 w-3.5 shrink-0" />
-                {!compact && (
-                  <span className="text-[12px] font-semibold whitespace-nowrap truncate">
-                    {doc.label}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+            {(
+              [
+                { id: 'privacy-policy', label: 'Privacy Policy', icon: ShieldCheck },
+                { id: 'disclaimer', label: 'Disclaimer', icon: Scale },
+                { id: 'terms-conditions', label: 'Terms & Conditions', icon: FileCheck2 },
+                { id: 'copyright', label: 'Copyright © 2026', icon: Copyright },
+              ] as const
+            ).map((doc) => {
+              const Icon = doc.icon;
+              const active = currentTab === doc.id;
+              return (
+                <button
+                  key={doc.id}
+                  type="button"
+                  onClick={() => handleNav(doc.id)}
+                  className={`group flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[12.5px] transition-colors ${
+                    active
+                      ? 'bg-[var(--primary-color)]/12 text-[var(--primary-color)] font-semibold'
+                      : 'text-[var(--text-secondary)] font-medium hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span className="whitespace-nowrap truncate">{doc.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
-      </div>
 
-      {/* Bottom Adventure Summary */}
-      {!compact ? (
-        <div className="shrink-0 border-t border-[var(--card-border)] p-2.5">
+        {/* Bottom Adventure Summary */}
+        <div className="shrink-0 border-t border-[var(--card-border)] p-3 bg-[var(--bg-secondary)]/55">
           <button
             type="button"
             onClick={() => handleNav('leaderboard')}
-            className="w-full text-left rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] hover:border-[var(--primary-color)]/50 p-2.5 space-y-1.5 transition"
+            className="w-full text-left rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] hover:border-[var(--primary-color)]/50 p-3 space-y-1.5 transition"
             title="Open Total XP Leaderboard"
           >
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="flex items-center gap-1.5 font-bold text-[var(--text-primary)]">
+            <div className="flex items-center justify-between text-xs">
+              <span className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
                 <Compass className="h-3.5 w-3.5 text-[var(--primary-color)]" />
                 <span>Lv.{adventureStats.level} {adventureStats.rank}</span>
               </span>
-              <ChevronRight className="h-3.5 w-3.5 text-emerald-600" />
+              <ChevronRight className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />
             </div>
             <div className="flex items-center justify-between font-mono tabular-nums text-[11px] text-[var(--text-secondary)]">
-              <span className="flex items-center gap-1 text-emerald-600 font-bold">
+              <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-semibold">
                 <Trophy className="h-3 w-3" />
                 {adventureStats.xp} XP
               </span>
-              <span className="flex items-center gap-1 text-amber-600 font-bold">
+              <span className="flex items-center gap-1 text-amber-600 dark:text-amber-400 font-semibold">
                 <Flame className="h-3 w-3" />
-                {adventureStats.currentStreak}d Streak
+                {adventureStats.currentStreak}d streak
               </span>
             </div>
           </button>
         </div>
-      ) : (
-        <button
-          type="button"
-          onClick={() => handleNav('leaderboard')}
-          className="w-full shrink-0 border-t border-[var(--card-border)] py-2.5 flex flex-col items-center gap-0.5 font-mono tabular-nums text-[10px] font-bold text-amber-600 hover:bg-[var(--bg-tertiary)] transition"
-          title="Open Total XP Leaderboard"
-        >
-          <Flame className="h-3.5 w-3.5" />
-          <span>{adventureStats.currentStreak}d</span>
-        </button>
-      )}
-    </div>
-  );
-
-  return (
-    <>
-      {/* Desktop Persistent Collapsible Slidebar */}
-      <aside
-        className={`hidden lg:block shrink-0 border-r border-[var(--card-border)] bg-[var(--bg-secondary)] transition-[width] duration-200 sticky top-0 h-[100dvh] z-30 ${
-          isDesktopCollapsed ? 'w-[70px]' : 'w-[252px]'
-        }`}
-      >
-        {renderSidebarInner(isDesktopCollapsed)}
       </aside>
-
-      {/* Mobile & Tablet Slide-Over Drawer */}
-      {isMobileOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
-          <div
-            onClick={onCloseMobile}
-            className="fixed inset-0 bg-black/65 backdrop-blur-sm transition-opacity"
-            aria-hidden="true"
-          />
-          <aside className="relative z-10 h-full w-[274px] max-w-[85vw] border-r border-[var(--card-border)] bg-[var(--bg-secondary)] shadow-2xl">
-            {renderSidebarInner(false)}
-          </aside>
-        </div>
-      )}
-    </>
+    </div>
   );
 };

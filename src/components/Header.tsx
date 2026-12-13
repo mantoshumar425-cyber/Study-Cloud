@@ -1,19 +1,5 @@
 import React from 'react';
-import {
-  Download,
-  FolderDown,
-  Palette,
-  RotateCw,
-  Info,
-  Menu,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Share2,
-  Bell,
-  ShoppingCart,
-  LogIn,
-} from 'lucide-react';
-import { usePWAInstall } from '../hooks/usePWAInstall';
+import { Menu, LogIn } from 'lucide-react';
 import { NavTab } from '../types';
 import { STUDY_CLOUD_LOGO } from './Sidebar';
 import { useAuth } from '../contexts/AuthContext';
@@ -36,30 +22,17 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   currentTab,
   onTabChange,
-  onOpenThemes,
-  onOpenAbout,
-  onRefresh,
   onOpenMobileSidebar,
-  isDesktopSidebarCollapsed,
-  onToggleDesktopSidebar,
-  isRefreshing = false,
-  downloadsCount = 0,
   unreadNotifications = 0,
-  onOpenShare,
 }) => {
-  const { isInstallable, isInstalled, install, isIOS } = usePWAInstall();
   const { user, profile, openAuthModal } = useAuth();
 
-  const quickNavLinks: Array<{ id: NavTab; label: string }> = [
-    { id: 'batches', label: 'All Batches' },
-    { id: 'next-toppers', label: 'Next Toppers' },
-    { id: 'selection-way-ai', label: 'Selection Way' },
-    { id: 'pw-mirror', label: 'PW Backup' },
-    { id: 'khazana', label: 'Khazana' },
+  const primaryNavLinks: Array<{ id: NavTab; label: string }> = [
+    { id: 'batches', label: 'Explore' },
+    { id: 'dashboard', label: 'Dashboard' },
     { id: 'pi', label: 'Pi OTT' },
-    { id: 'books', label: 'Free Books' },
+    { id: 'test', label: 'Tests' },
     { id: 'institutes', label: 'Institutes' },
-    { id: 'test', label: 'Test Series' },
   ];
 
   const initials = (profile?.displayName || user?.displayName || 'S')
@@ -68,61 +41,55 @@ export const Header: React.FC<HeaderProps> = ({
     .toUpperCase();
 
   return (
-    <header className="sticky top-0 z-30 w-full border-b border-[var(--card-border)] bg-[var(--bg-primary)]/95 backdrop-blur-xl transition-colors">
-      <div className="flex h-[62px] items-center justify-between gap-2 sm:gap-4 px-3 sm:px-6">
-        {/* Zone 1: Slidebar Toggle + Study Cloud Brand */}
-        <div className="flex items-center gap-2 shrink-0">
+    <header className="sticky top-0 z-30 w-full border-b border-[var(--card-border)] bg-[var(--bg-primary)]/92 backdrop-blur-xl transition-colors">
+      <div className="mx-auto flex h-14 sm:h-16 max-w-7xl items-center justify-between gap-8 px-4 sm:px-6 lg:px-8">
+        {/* Zone 1: Workspace Drawer Trigger + Single-Line Brand Mark */}
+        <div className="flex items-center gap-3 shrink-0">
           <button
             type="button"
             onClick={onOpenMobileSidebar}
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-primary)] hover:border-[var(--primary-color)] transition lg:hidden"
-            title="Open Slidebar"
-            aria-label="Open Slidebar"
+            className="relative flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--card-border)] bg-[var(--card-bg)] text-[var(--text-primary)] hover:border-[var(--primary-color)]/60 transition shrink-0"
+            title="Open All Workspace Tools & Portals"
+            aria-label="Open Workspace Menu"
           >
             <Menu className="h-4 w-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleDesktopSidebar}
-            className="hidden lg:flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:border-[var(--primary-color)] hover:text-[var(--text-primary)] transition"
-            title={isDesktopSidebarCollapsed ? 'Expand Slidebar' : 'Collapse Slidebar'}
-            aria-label="Toggle Slidebar"
-          >
-            {isDesktopSidebarCollapsed ? (
-              <PanelLeftOpen className="h-4 w-4" />
-            ) : (
-              <PanelLeftClose className="h-4 w-4" />
+            {unreadNotifications > 0 && (
+              <span
+                className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-[var(--primary-color)] ring-2 ring-[var(--bg-primary)]"
+                aria-hidden="true"
+              />
             )}
           </button>
 
           <button
             type="button"
-            onClick={() => onTabChange('dashboard')}
-            className="flex items-center gap-2 rounded-xl p-0.5 text-left transition hover:opacity-90 focus:outline-none whitespace-nowrap shrink-0 lg:hidden"
-            title="Study Cloud Dashboard"
+            onClick={() => onTabChange('batches')}
+            className="flex items-center gap-2.5 text-left transition hover:opacity-85 focus:outline-none whitespace-nowrap shrink-0"
+            title="Study Cloud Home"
           >
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl shadow-sm ring-1 ring-slate-200 dark:ring-white/15">
-              <img
-                src={STUDY_CLOUD_LOGO}
-                alt="Study Cloud Logo"
-                className="h-full w-full object-cover"
-              />
-            </div>
-            <span className="font-['Sora'] text-base font-extrabold tracking-[-0.02em] text-[var(--text-primary)] whitespace-nowrap">
+            <img
+              src={STUDY_CLOUD_LOGO}
+              alt="Study Cloud"
+              className="h-7 w-7 shrink-0 rounded-lg object-cover ring-1 ring-[var(--card-border)]"
+            />
+            <span className="font-display text-base sm:text-[17px] font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap">
               Study Cloud
             </span>
           </button>
         </div>
 
-        {/* Zone 2: Clean Typography Quick Links */}
-        <nav className="hidden xl:flex items-center gap-4 text-[13px] font-bold tracking-[-0.01em]">
-          {quickNavLinks.map((item) => {
+        {/* Zone 2: Clean 5-Link Primary Navigation */}
+        <nav className="hidden md:flex items-center gap-7 text-[13.5px] font-medium">
+          {primaryNavLinks.map((item) => {
             const isActive =
-              item.id === 'next-toppers'
-                ? currentTab === 'next-toppers' ||
+              item.id === 'institutes'
+                ? currentTab === 'institutes' ||
+                  currentTab === 'next-toppers' ||
                   currentTab === 'next-toppers-ai' ||
-                  currentTab === 'next-toppers-downloads'
+                  currentTab === 'next-toppers-downloads' ||
+                  currentTab === 'selection-way-ai' ||
+                  currentTab === 'pw-mirror' ||
+                  currentTab.startsWith('inst-')
                 : currentTab === item.id;
             return (
               <button
@@ -131,7 +98,7 @@ export const Header: React.FC<HeaderProps> = ({
                 onClick={() => onTabChange(item.id)}
                 className={`whitespace-nowrap shrink-0 py-1.5 transition-colors border-b-2 ${
                   isActive
-                    ? 'border-[var(--primary-color)] text-[var(--primary-color)] font-extrabold'
+                    ? 'border-[var(--primary-color)] text-[var(--primary-color)] font-semibold'
                     : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
@@ -141,131 +108,23 @@ export const Header: React.FC<HeaderProps> = ({
           })}
         </nav>
 
-        {/* Zone 3: Actions */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {!isInstalled && (isInstallable || isIOS) && (
-            <button
-              type="button"
-              onClick={install}
-              className="hidden sm:flex items-center gap-1.5 rounded-xl bg-[var(--primary-color)] px-2.5 py-1.5 text-xs font-bold text-white shadow-sm hover:opacity-90 transition whitespace-nowrap shrink-0"
-              title="Install Study Cloud App"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">Install</span>
-            </button>
-          )}
-
-          {/* Notifications */}
-          <button
-            type="button"
-            onClick={() => onTabChange('notifications')}
-            className={`relative flex h-9 w-9 items-center justify-center rounded-xl border transition shrink-0 ${
-              currentTab === 'notifications'
-                ? 'border-[var(--primary-color)] bg-[var(--primary-color)] text-white'
-                : 'border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:border-[var(--primary-color)] hover:text-[var(--text-primary)]'
-            }`}
-            title="Notifications"
-          >
-            <Bell className="h-4 w-4" />
-            {unreadNotifications > 0 && (
-              <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--primary-color)] px-1 font-mono text-[9px] font-extrabold text-white ring-2 ring-[var(--bg-primary)]">
-                {unreadNotifications}
-              </span>
-            )}
-          </button>
-
-          {/* Store / Cart */}
-          <button
-            type="button"
-            onClick={() => onTabChange('cart')}
-            className={`flex h-9 w-9 items-center justify-center rounded-xl border transition shrink-0 ${
-              currentTab === 'cart'
-                ? 'border-[var(--primary-color)] bg-[var(--primary-color)] text-white'
-                : 'border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:border-[var(--primary-color)] hover:text-[var(--text-primary)]'
-            }`}
-            title="Course Store & Cart"
-          >
-            <ShoppingCart className="h-4 w-4" />
-          </button>
-
-          {/* Downloads */}
-          <button
-            type="button"
-            onClick={() => onTabChange('downloads')}
-            className={`relative hidden sm:flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold transition whitespace-nowrap shrink-0 ${
-              currentTab === 'downloads'
-                ? 'border-[var(--primary-color)] bg-[var(--primary-color)] text-white'
-                : 'border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:border-[var(--primary-color)] hover:text-[var(--text-primary)]'
-            }`}
-            title="Download Junction & Offline Vault"
-          >
-            <FolderDown
-              className={`h-3.5 w-3.5 ${
-                currentTab === 'downloads' ? 'text-white' : 'text-[var(--primary-color)]'
-              }`}
-            />
-            {downloadsCount > 0 && (
-              <span className="font-mono text-[10px] font-extrabold">{downloadsCount}</span>
-            )}
-          </button>
-
-          {onOpenShare && (
-            <button
-              type="button"
-              onClick={onOpenShare}
-              className="hidden md:flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--primary-color)] transition hover:bg-[var(--primary-color)] hover:text-white shrink-0"
-              title="Share Study Cloud Website"
-            >
-              <Share2 className="h-3.5 w-3.5" />
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={onOpenThemes}
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] transition hover:border-[var(--primary-color)] hover:text-[var(--text-primary)] shrink-0"
-            title="Appearance & Theme"
-          >
-            <Palette className="h-3.5 w-3.5 text-[var(--primary-color)]" />
-          </button>
-
-          <button
-            type="button"
-            onClick={onRefresh}
-            disabled={isRefreshing}
-            className={`hidden sm:flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] transition hover:border-[var(--primary-color)] hover:text-[var(--text-primary)] ${
-              isRefreshing ? 'opacity-60' : ''
-            }`}
-            title="Refresh Batches"
-          >
-            <RotateCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin text-[var(--primary-color)]' : ''}`} />
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenAbout}
-            className="hidden sm:flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] transition hover:border-[var(--primary-color)] hover:text-[var(--text-primary)]"
-            title="About Study Cloud"
-          >
-            <Info className="h-3.5 w-3.5" />
-          </button>
-
-          {/* Student Profile / Sign In */}
+        {/* Zone 3: Single Primary Account Action */}
+        <div className="flex items-center shrink-0">
           {user || profile ? (
             <button
               type="button"
               onClick={() => onTabChange('profile')}
-              className={`flex h-9 items-center gap-2 rounded-xl border px-2 text-xs font-bold transition shrink-0 ${
+              className={`flex h-9 items-center gap-2 rounded-lg border px-2.5 text-xs font-semibold transition shrink-0 whitespace-nowrap ${
                 currentTab === 'profile'
-                  ? 'border-[var(--primary-color)] bg-[var(--primary-color)] text-white'
-                  : 'border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-primary)] hover:border-[var(--primary-color)]'
+                  ? 'border-[var(--primary-color)] bg-[var(--primary-color)]/10 text-[var(--primary-color)]'
+                  : 'border-[var(--card-border)] bg-[var(--card-bg)] text-[var(--text-primary)] hover:border-[var(--primary-color)]/60'
               }`}
               title="Student Profile"
             >
-              <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-[var(--primary-color)] font-['Sora'] text-[11px] font-extrabold text-white">
+              <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[var(--primary-color)] font-display text-[11px] font-bold text-white">
                 {initials}
               </span>
-              <span className="hidden sm:inline max-w-[90px] truncate">
+              <span className="hidden sm:inline max-w-[110px] truncate">
                 {profile?.displayName || user?.displayName || 'Profile'}
               </span>
             </button>
@@ -273,7 +132,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               onClick={openAuthModal}
-              className="flex h-9 items-center gap-1.5 rounded-lg bg-[var(--primary-color)] hover:opacity-95 px-3.5 text-xs font-bold text-white shadow-sm transition whitespace-nowrap shrink-0"
+              className="sc-card-cta flex h-9 items-center gap-1.5 rounded-lg px-4 text-xs font-semibold shadow-sm transition whitespace-nowrap shrink-0"
               title="Login / Register on Study Cloud"
             >
               <LogIn className="h-3.5 w-3.5" />

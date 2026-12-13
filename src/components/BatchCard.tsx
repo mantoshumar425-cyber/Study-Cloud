@@ -66,9 +66,9 @@ export const BatchCard: React.FC<BatchCardProps> = ({
       onMouseEnter={schedulePrefetch}
       onMouseLeave={cancelPrefetch}
       onTouchStart={schedulePrefetch}
-      className="group relative flex flex-col overflow-hidden rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] shadow-[var(--card-shadow)] transition-all duration-200 hover:-translate-y-0.5 hover:border-[var(--primary-color)]/50 hover:shadow-[0_12px_28px_-8px_rgba(var(--primary-color-rgb),0.18)] cursor-pointer"
+      className="group relative flex flex-col overflow-hidden rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] shadow-[var(--card-shadow)] transition-all duration-200 hover:-translate-y-0.5 hover:border-[var(--primary-color)]/45 cursor-pointer"
     >
-      {/* Thumbnail Area */}
+      {/* 16:9 Thumbnail Area */}
       <div className="relative aspect-[16/9] w-full overflow-hidden bg-[var(--bg-tertiary)] border-b border-[var(--card-border)]/70">
         {!imgError && batch.photo ? (
           <img
@@ -78,14 +78,14 @@ export const BatchCard: React.FC<BatchCardProps> = ({
             decoding="async"
             referrerPolicy="no-referrer"
             onError={() => setImgError(true)}
-            className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+            className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
           />
         ) : (
-          <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[#F4F3FF] via-[#EDE9FE] to-[#E0E7FF] p-3 text-center">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#5A4BDA]/25 bg-white shadow-sm mb-1.5">
-              <GraduationCap className="h-5 w-5 text-[#5A4BDA]" />
+          <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[var(--bg-secondary)] to-[var(--bg-tertiary)] p-4 text-center">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] shadow-sm mb-2">
+              <GraduationCap className="h-5 w-5 text-[var(--primary-color)]" />
             </div>
-            <span className="font-['Sora'] text-[11px] font-extrabold text-slate-900 line-clamp-2">
+            <span className="font-display text-xs font-bold text-[var(--text-primary)] line-clamp-2">
               {batch.name}
             </span>
           </div>
@@ -97,8 +97,8 @@ export const BatchCard: React.FC<BatchCardProps> = ({
           onClick={handleFavoriteClick}
           className={`absolute top-2.5 right-2.5 z-10 flex h-8 w-8 items-center justify-center rounded-full backdrop-blur-md transition-all active:scale-90 ${
             isFavorite
-              ? 'bg-pink-600 text-white shadow-md shadow-pink-600/30'
-              : 'bg-slate-900/55 text-white hover:bg-slate-900/80 hover:text-pink-300'
+              ? 'bg-pink-600 text-white shadow-sm'
+              : 'bg-slate-950/55 text-white hover:bg-slate-950/80 hover:text-pink-300'
           }`}
           title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
           aria-label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
@@ -106,8 +106,8 @@ export const BatchCard: React.FC<BatchCardProps> = ({
           <Heart className={`h-3.5 w-3.5 ${isFavorite ? 'fill-white' : ''}`} />
         </button>
 
-        {/* Hover Signature Quick Play Orb */}
-        <div className="absolute inset-0 flex items-center justify-center bg-slate-950/35 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+        {/* Subtle Hover Quick Play Orb */}
+        <div className="absolute inset-0 flex items-center justify-center bg-slate-950/30 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
           <button
             type="button"
             onClick={handlePlayClick}
@@ -115,46 +115,46 @@ export const BatchCard: React.FC<BatchCardProps> = ({
             title="Start Lectures"
             aria-label="Start Lectures"
           >
-            <Play className="h-5 w-5 fill-current ml-0.5" />
+            <Play className="h-4.5 w-4.5 fill-current ml-0.5" />
           </button>
         </div>
       </div>
 
       {/* Card Body */}
-      <div className="flex flex-1 flex-col p-3.5 sm:p-4">
+      <div className="flex flex-1 flex-col p-4">
         {kickerText && (
-          <p className="text-[11px] font-bold text-[var(--primary-color)] line-clamp-1 mb-1">
+          <p className="text-[11px] font-semibold text-[var(--primary-color)] line-clamp-1 mb-1">
             {kickerText}
           </p>
         )}
 
-        <h3 className="font-['Sora'] text-sm sm:text-[15.5px] font-extrabold tracking-[-0.015em] text-[var(--text-primary)] line-clamp-2 leading-[1.34] group-hover:text-[var(--primary-color)] transition-colors">
+        <h3 className="font-display text-[15px] font-bold tracking-[-0.015em] text-[var(--text-primary)] line-clamp-2 min-h-[2.6em] leading-[1.3] group-hover:text-[var(--primary-color)] transition-colors">
           {batch.name}
         </h3>
 
         {batch.byName && (
-          <p className="mt-1.5 text-[11.5px] font-medium text-[var(--text-secondary)] line-clamp-1 flex items-center gap-1.5">
+          <p className="mt-1.5 text-xs font-medium text-[var(--text-secondary)] line-clamp-1 flex items-center gap-1.5">
             <BookOpen className="h-3.5 w-3.5 shrink-0 text-[var(--text-tertiary)]" />
             <span className="truncate">{batch.byName}</span>
           </p>
         )}
 
-        <div className="mt-auto pt-3 border-t border-[var(--card-border)]/70 space-y-2.5">
+        <div className="mt-auto pt-3.5 border-t border-[var(--card-border)]/70 space-y-2.5">
           {!isEnrolled && (
             <div className="flex items-baseline justify-between gap-2">
               <div className="flex items-baseline gap-2">
-                <span className="font-['Sora'] text-base sm:text-lg font-extrabold text-[var(--primary-color)] tabular-nums">
+                <span className="font-display text-base font-bold text-[var(--primary-color)] tabular-nums">
                   FREE
                 </span>
                 {batch.amount !== undefined && batch.amount > 0 && (
-                  <span className="font-mono text-xs font-semibold text-[var(--text-tertiary)] line-through tabular-nums">
+                  <span className="font-mono text-xs font-medium text-[var(--text-tertiary)] line-through tabular-nums">
                     ₹{batch.amount}
                   </span>
                 )}
               </div>
               {batch.amount !== undefined && batch.amount > 0 && (
-                <span className="text-[11px] font-bold text-emerald-600 tabular-nums">
-                  100% OFF
+                <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                  100% off
                 </span>
               )}
             </div>
@@ -166,9 +166,9 @@ export const BatchCard: React.FC<BatchCardProps> = ({
               e.stopPropagation();
               onSelect(batch);
             }}
-            className={`w-full rounded-lg py-2.5 px-4 text-center text-xs sm:text-[13px] font-bold transition active:scale-[0.98] whitespace-nowrap ${
+            className={`w-full rounded-xl py-2.5 px-4 text-center text-xs sm:text-[13px] font-semibold transition active:scale-[0.98] whitespace-nowrap ${
               isEnrolled
-                ? 'border border-[var(--primary-color)] bg-[var(--primary-color)]/8 text-[var(--primary-color)] hover:bg-[var(--primary-color)] hover:text-white'
+                ? 'border border-[var(--primary-color)]/60 bg-[var(--primary-color)]/10 text-[var(--primary-color)] hover:bg-[var(--primary-color)] hover:text-white'
                 : 'sc-card-cta shadow-sm'
             }`}
           >

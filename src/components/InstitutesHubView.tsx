@@ -42,15 +42,15 @@ export const InstitutesHubView: React.FC<InstitutesHubViewProps> = ({
   };
 
   return (
-    <div className="mx-auto max-w-7xl space-y-5">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-5 shadow-[var(--card-shadow)]">
+    <div className="mx-auto max-w-7xl space-y-6">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-5 sm:p-6 shadow-[var(--card-shadow)]">
         <div className="space-y-1">
-          <div className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[var(--primary-color)]">
+          <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--primary-color)]">
             <GraduationCap className="h-4 w-4" />
             <span>Multi-Institute Learning Hub</span>
           </div>
-          <h1 className="text-xl sm:text-2xl font-extrabold text-[var(--text-primary)]">
-            More Coaching Portals &amp; Study Hubs
+          <h1 className="font-display text-xl sm:text-2xl font-bold text-[var(--text-primary)]">
+            Coaching Portals &amp; Study Hubs
           </h1>
           <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
             Browse batches, watch lectures &amp; read PDFs inside Study Cloud across RWA, Selection Bee, Mission Jeet, Science &amp; Fun, Master Sahab, Vibrant &amp; more.
@@ -65,14 +65,14 @@ export const InstitutesHubView: React.FC<InstitutesHubViewProps> = ({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search institute or exam..."
-              className="w-full rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] py-2.5 pl-10 pr-4 text-xs sm:text-sm font-medium text-[var(--text-primary)] placeholder-[var(--text-tertiary)] focus:border-[var(--primary-color)] focus:outline-none"
+              className="h-10 w-full rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] pl-10 pr-4 text-xs sm:text-sm font-medium text-[var(--text-primary)] placeholder-[var(--text-tertiary)] focus:border-[var(--primary-color)] focus:outline-none"
             />
           </div>
           <button
             type="button"
             onClick={() => lockInstitutes()}
             title="Lock all coaching institutes"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] hover:border-amber-500/60 hover:text-amber-500 px-3.5 py-2.5 text-xs font-extrabold text-[var(--text-primary)] transition whitespace-nowrap"
+            className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] hover:border-amber-500/60 hover:text-amber-500 px-3.5 text-xs font-semibold text-[var(--text-primary)] transition whitespace-nowrap"
           >
             <Lock className="h-3.5 w-3.5" />
             <span>Lock</span>
@@ -80,7 +80,7 @@ export const InstitutesHubView: React.FC<InstitutesHubViewProps> = ({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
         {filtered.map((portal) => {
           const logoFailed = brokenLogos[portal.id];
           const InternalIcon =
@@ -95,10 +95,10 @@ export const InstitutesHubView: React.FC<InstitutesHubViewProps> = ({
           return (
             <div
               key={portal.id}
-              className="flex flex-col justify-between gap-4 rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4 shadow-[var(--card-shadow)] hover:border-[var(--primary-color)]/60 transition"
+              className="flex flex-col justify-between gap-4 rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4 sm:p-5 shadow-[var(--card-shadow)] hover:border-[var(--primary-color)]/50 transition"
             >
               <div className="flex items-start gap-3.5">
-                <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-1">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-1">
                   {!logoFailed ? (
                     <img
                       src={portal.logoUrl}
@@ -111,16 +111,16 @@ export const InstitutesHubView: React.FC<InstitutesHubViewProps> = ({
                       className="h-full w-full object-contain rounded-lg"
                     />
                   ) : (
-                    <span className="text-sm font-extrabold text-[var(--primary-color)]">
+                    <span className="font-display text-sm font-bold text-[var(--primary-color)]">
                       {portal.name.slice(0, 2).toUpperCase()}
                     </span>
                   )}
                 </div>
                 <div className="min-w-0 flex-1 space-y-1">
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--primary-color)]">
+                  <div className="text-[11px] font-semibold text-[var(--primary-color)] truncate">
                     {portal.category}
                   </div>
-                  <h3 className="text-sm sm:text-base font-extrabold text-[var(--text-primary)] truncate">
+                  <h3 className="font-display text-sm sm:text-base font-bold text-[var(--text-primary)] truncate">
                     {portal.name}
                   </h3>
                   <p className="text-xs text-[var(--text-secondary)] line-clamp-2 leading-snug">
@@ -133,7 +133,7 @@ export const InstitutesHubView: React.FC<InstitutesHubViewProps> = ({
                 <button
                   type="button"
                   onClick={() => handleOpenInternal(portal.internalTab!)}
-                  className="sc-card-cta flex w-full items-center justify-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-extrabold shadow-sm transition whitespace-nowrap"
+                  className="sc-card-cta flex w-full items-center justify-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-semibold shadow-sm transition whitespace-nowrap"
                 >
                   <InternalIcon className="h-3.5 w-3.5" />
                   <span>{portal.actionLabel || `Open ${portal.shortName}`}</span>
@@ -146,13 +146,13 @@ export const InstitutesHubView: React.FC<InstitutesHubViewProps> = ({
                       href={unlockedUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] hover:border-[var(--primary-color)] hover:text-[var(--primary-color)] px-4 py-2.5 text-xs font-extrabold text-[var(--text-primary)] transition whitespace-nowrap"
+                      className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] hover:border-[var(--primary-color)] hover:text-[var(--primary-color)] px-4 py-2.5 text-xs font-semibold text-[var(--text-primary)] transition whitespace-nowrap"
                     >
                       <span>Open Portal</span>
                       <ExternalLink className="h-3.5 w-3.5" />
                     </a>
                   ) : (
-                    <div className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-4 py-2.5 text-xs font-bold text-[var(--text-secondary)]">
+                    <div className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-4 py-2.5 text-xs font-semibold text-[var(--text-secondary)]">
                       <Lock className="h-3.5 w-3.5 text-amber-500" />
                       <span>Server Protected</span>
                     </div>

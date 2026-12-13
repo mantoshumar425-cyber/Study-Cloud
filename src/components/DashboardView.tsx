@@ -98,17 +98,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const continueList = watchHistory.slice(0, 4);
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
+    <div className="mx-auto max-w-7xl space-y-6">
       {/* Welcome Banner */}
-      <div className="relative overflow-hidden rounded-3xl border border-[var(--card-border)] bg-gradient-to-br from-[var(--card-bg)] via-[var(--card-bg)] to-emerald-500/15 p-5 sm:p-7 shadow-sm">
-        <div className="pointer-events-none absolute -right-12 -top-12 h-48 w-48 rounded-full bg-[#16A34A]/15 blur-3xl" />
-        <div className="relative flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+      <div className="relative overflow-hidden rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-6 shadow-[var(--card-shadow)]">
+        <div
+          className="pointer-events-none absolute -right-14 -top-14 h-52 w-52 rounded-full blur-3xl opacity-20"
+          style={{ backgroundColor: 'var(--primary-color)' }}
+        />
+        <div className="relative flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-2">
-            <div className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--primary-color)]">
               <Sparkles className="h-3.5 w-3.5" />
               <span>Study Cloud · Student Workspace</span>
             </div>
-            <h1 className="font-['Sora'] text-2xl sm:text-3xl font-extrabold tracking-tight text-[var(--text-primary)]">
+            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[var(--text-primary)]">
               Welcome back, {studentName}
             </h1>
             <p className="text-xs sm:text-sm text-[var(--text-secondary)] max-w-2xl">
@@ -119,39 +122,39 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <button
                 type="button"
                 onClick={openAuthModal}
-                className="mt-1 inline-flex items-center gap-1.5 rounded-xl bg-[#16A34A] hover:bg-[#22C55E] px-4 py-2 text-xs font-bold text-white shadow-sm transition"
+                className="sc-card-cta mt-1 inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold shadow-sm transition"
               >
                 <LogIn className="h-3.5 w-3.5" />
-                <span>Sign In / Register to Sync Cloud Progress</span>
+                <span>Sign In / Register to Sync Progress</span>
               </button>
             )}
           </div>
 
-          {/* Live Metrics Grid */}
-          <div className="grid grid-cols-3 gap-3 rounded-2xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-3.5 text-center shrink-0">
-            <div>
-              <div className="flex items-center justify-center gap-1 font-mono text-lg font-extrabold text-amber-600 dark:text-amber-400">
+          {/* Live Metrics Strip */}
+          <div className="grid grid-cols-3 divide-x divide-[var(--card-border)] rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)]/60 py-3 px-2 text-center shrink-0">
+            <div className="px-4">
+              <div className="flex items-center justify-center gap-1 font-mono text-lg font-bold tabular-nums text-amber-600 dark:text-amber-400">
                 <Flame className="h-4 w-4" />
                 <span>{metrics.currentStreak}d</span>
               </div>
-              <div className="text-[11px] text-[var(--text-secondary)]">Streak</div>
+              <div className="text-[11px] font-medium text-[var(--text-secondary)]">Streak</div>
             </div>
             <button
               type="button"
               onClick={() => onNavigateTab('leaderboard')}
-              className="rounded-lg hover:bg-emerald-500/10 px-2 transition"
+              className="px-4 hover:opacity-80 transition"
             >
-              <div className="flex items-center justify-center gap-1 font-mono text-lg font-extrabold text-emerald-600 dark:text-emerald-400">
+              <div className="flex items-center justify-center gap-1 font-mono text-lg font-bold tabular-nums text-[var(--primary-color)]">
                 <Trophy className="h-4 w-4" />
                 <span>{metrics.xp}</span>
               </div>
-              <div className="text-[11px] text-[var(--text-secondary)]">Total XP</div>
+              <div className="text-[11px] font-medium text-[var(--text-secondary)]">Total XP</div>
             </button>
-            <div>
-              <div className="font-mono text-lg font-extrabold text-[var(--text-primary)]">
+            <div className="px-4">
+              <div className="font-mono text-lg font-bold tabular-nums text-[var(--text-primary)]">
                 {metrics.completedCount}
               </div>
-              <div className="text-[11px] text-[var(--text-secondary)]">Cleared</div>
+              <div className="text-[11px] font-medium text-[var(--text-secondary)]">Cleared</div>
             </div>
           </div>
         </div>
@@ -160,14 +163,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {/* Continue Learning Section */}
       <section className="space-y-3">
         <div className="flex items-center justify-between">
-          <h2 className="font-['Sora'] text-base sm:text-lg font-extrabold flex items-center gap-2">
-            <Play className="h-4 w-4 text-[#22C55E]" />
+          <h2 className="font-display text-base sm:text-lg font-bold flex items-center gap-2 text-[var(--text-primary)]">
+            <Play className="h-4 w-4 text-[var(--primary-color)]" />
             <span>Continue Learning</span>
           </h2>
           <button
             type="button"
             onClick={() => onNavigateTab('history')}
-            className="text-xs font-bold text-[#22C55E] hover:underline flex items-center gap-1"
+            className="text-xs font-semibold text-[var(--primary-color)] hover:underline flex items-center gap-1"
           >
             <span>Watch History</span>
             <ArrowRight className="h-3.5 w-3.5" />
@@ -179,26 +182,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             Start watching any batch lecture or recorded vault session — your exact resume timestamp will appear here automatically.
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {continueList.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => onResumeHistory(item)}
-                className="group text-left rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-3.5 hover:border-[#22C55E] transition space-y-2.5"
+                className="group text-left rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4 shadow-[var(--card-shadow)] hover:border-[var(--primary-color)]/60 transition space-y-2.5"
               >
                 <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
-                  <span className="truncate font-semibold text-emerald-600 dark:text-emerald-400">
+                  <span className="truncate font-semibold text-[var(--primary-color)]">
                     {item.batchName || 'Recorded Lecture'}
                   </span>
-                  <span className="font-mono">{item.progressPercent || 0}%</span>
+                  <span className="font-mono tabular-nums">{item.progressPercent || 0}%</span>
                 </div>
-                <div className="font-['Sora'] text-xs sm:text-sm font-bold line-clamp-2 text-[var(--text-primary)] group-hover:text-[#22C55E]">
+                <div className="font-display text-xs sm:text-sm font-bold line-clamp-2 text-[var(--text-primary)] group-hover:text-[var(--primary-color)] transition-colors">
                   {item.title}
                 </div>
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-tertiary)]">
                   <div
-                    className="h-full rounded-full bg-[#16A34A]"
+                    className="h-full rounded-full bg-[var(--primary-color)]"
                     style={{ width: `${Math.min(100, Math.max(4, item.progressPercent || 0))}%` }}
                   />
                 </div>
@@ -212,20 +215,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         <section className="lg:col-span-2 space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="font-['Sora'] text-base sm:text-lg font-extrabold flex items-center gap-2">
-              <Radio className="h-4 w-4 text-rose-400" />
+            <h2 className="font-display text-base sm:text-lg font-bold flex items-center gap-2 text-[var(--text-primary)]">
+              <Radio className="h-4 w-4 text-rose-500" />
               <span>Upcoming &amp; Live Classes</span>
             </h2>
             <button
               type="button"
               onClick={() => onNavigateTab('live')}
-              className="text-xs font-bold text-[#22C55E] hover:underline flex items-center gap-1"
+              className="text-xs font-semibold text-[var(--primary-color)] hover:underline flex items-center gap-1"
             >
               <span>Open Live Classroom</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {liveClasses.map((cls) => {
               const liveStatus =
                 cls.status === 'live'
@@ -254,23 +257,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <section className="space-y-4">
           <div className="space-y-2.5">
             <div className="flex items-center justify-between">
-              <h2 className="font-['Sora'] text-base font-extrabold flex items-center gap-2">
-                <Bell className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+              <h2 className="font-display text-base font-bold flex items-center gap-2 text-[var(--text-primary)]">
+                <Bell className="h-4 w-4 text-amber-500" />
                 <span>Announcements</span>
               </h2>
               <button
                 type="button"
                 onClick={() => onNavigateTab('notifications')}
-                className="text-xs font-bold text-[#16A34A] dark:text-[#22C55E] hover:underline"
+                className="text-xs font-semibold text-[var(--primary-color)] hover:underline"
               >
                 All Alerts
               </button>
             </div>
-            <div className="space-y-2 rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-3.5">
+            <div className="space-y-2.5 rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4 shadow-[var(--card-shadow)]">
               {notifications.map((n) => (
-                <div key={n.notificationId} className="border-b last:border-b-0 border-[var(--card-border)] pb-2 last:pb-0">
-                  <div className="text-xs font-bold text-[var(--text-primary)]">{n.title}</div>
-                  <div className="text-[11px] text-[var(--text-secondary)] line-clamp-2">{n.body}</div>
+                <div
+                  key={n.notificationId}
+                  className="border-b last:border-b-0 border-[var(--card-border)] pb-2.5 last:pb-0"
+                >
+                  <div className="text-xs font-semibold text-[var(--text-primary)]">{n.title}</div>
+                  <div className="text-[11px] text-[var(--text-secondary)] line-clamp-2 mt-0.5">{n.body}</div>
                 </div>
               ))}
             </div>
@@ -278,19 +284,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
           <div className="space-y-2.5">
             <div className="flex items-center justify-between">
-              <h2 className="font-['Sora'] text-base font-extrabold flex items-center gap-2">
+              <h2 className="font-display text-base font-bold flex items-center gap-2 text-[var(--text-primary)]">
                 <ClipboardCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                 <span>Recent Test Results</span>
               </h2>
               <button
                 type="button"
                 onClick={() => onNavigateTab('test')}
-                className="text-xs font-bold text-[#16A34A] dark:text-[#22C55E] hover:underline"
+                className="text-xs font-semibold text-[var(--primary-color)] hover:underline"
               >
                 Take Test
               </button>
             </div>
-            <div className="rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-3.5 space-y-2">
+            <div className="rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4 shadow-[var(--card-shadow)] space-y-2">
               {recentAttempts.length === 0 ? (
                 <p className="text-xs text-[var(--text-secondary)]">
                   Attempt any Weekly or Chapter test to view your live score &amp; accuracy here.
@@ -298,8 +304,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               ) : (
                 recentAttempts.map((att) => (
                   <div key={att.attemptId} className="flex items-center justify-between text-xs">
-                    <span className="truncate font-semibold pr-2">{att.testTitle}</span>
-                    <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
+                    <span className="truncate font-semibold pr-2 text-[var(--text-primary)]">{att.testTitle}</span>
+                    <span className="font-mono font-semibold tabular-nums text-emerald-600 dark:text-emerald-400 shrink-0">
                       {att.score}/{att.maxScore} ({att.accuracyPercent}%)
                     </span>
                   </div>
@@ -313,27 +319,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {/* Featured Courses & Batches */}
       <section className="space-y-3">
         <div className="flex items-center justify-between">
-          <h2 className="font-['Sora'] text-base sm:text-lg font-extrabold flex items-center gap-2">
+          <h2 className="font-display text-base sm:text-lg font-bold flex items-center gap-2 text-[var(--text-primary)]">
             <GraduationCap className="h-4 w-4 text-[var(--primary-color)]" />
             <span>Featured Courses (Class 9–12, JEE &amp; NEET)</span>
           </h2>
           <button
             type="button"
             onClick={() => onNavigateTab('cart')}
-            className="text-xs font-bold text-[#22C55E] hover:underline flex items-center gap-1"
+            className="text-xs font-semibold text-[var(--primary-color)] hover:underline flex items-center gap-1"
           >
             <span>Course Store &amp; Cart</span>
             <ArrowRight className="h-3.5 w-3.5" />
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {courses.map((course) => (
             <div
               key={course.courseId}
-              className="flex flex-col overflow-hidden rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] shadow-sm"
+              className="flex flex-col overflow-hidden rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] shadow-[var(--card-shadow)]"
             >
-              <div className="aspect-video w-full bg-[var(--bg-tertiary)] overflow-hidden">
+              <div className="aspect-video w-full bg-[var(--bg-tertiary)] overflow-hidden border-b border-[var(--card-border)]/70">
                 <img
                   src={course.thumbnail}
                   alt={course.title}
@@ -341,27 +347,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   className="h-full w-full object-cover"
                 />
               </div>
-              <div className="p-3.5 flex-1 flex flex-col justify-between space-y-2.5">
+              <div className="p-4 flex-1 flex flex-col justify-between space-y-3">
                 <div>
-                  <div className="flex items-center justify-between text-[11px] font-bold">
-                    <span className="text-emerald-600 dark:text-emerald-400">{course.classLevel}</span>
+                  <div className="flex items-center justify-between text-[11px] font-semibold">
+                    <span className="text-[var(--primary-color)]">{course.classLevel}</span>
                     <span className="text-[var(--text-secondary)]">{course.category}</span>
                   </div>
-                  <h3 className="font-['Sora'] text-sm font-bold text-[var(--text-primary)] line-clamp-2 mt-0.5">
+                  <h3 className="font-display text-sm font-bold text-[var(--text-primary)] line-clamp-2 mt-1">
                     {course.title}
                   </h3>
                   <p className="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">
                     {course.facultyName}
                   </p>
                 </div>
-                <div className="flex items-center justify-between pt-2 border-t border-[var(--card-border)]">
-                  <span className="font-mono text-sm font-extrabold text-[var(--text-primary)]">
+                <div className="flex items-center justify-between pt-2.5 border-t border-[var(--card-border)]">
+                  <span className="font-mono text-sm font-bold tabular-nums text-[var(--text-primary)]">
                     {course.isFree || course.price === 0 ? 'FREE' : `₹${course.price}`}
                   </span>
                   <button
                     type="button"
                     onClick={() => onNavigateTab('cart')}
-                    className="rounded-lg bg-[#16A34A] hover:bg-[#22C55E] px-3 py-1.5 text-xs font-bold text-white transition"
+                    className="sc-card-cta rounded-lg px-3 py-1.5 text-xs font-semibold transition"
                   >
                     <BookOpen className="inline h-3 w-3 mr-1" />
                     Enroll
