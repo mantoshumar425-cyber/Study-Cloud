@@ -301,19 +301,22 @@ async function fetchJsonSafe(
         headers,
         body: opts.body ? JSON.stringify(opts.body) : undefined,
         redirect: 'follow',
-        signal: AbortSignal.timeout(opts.timeoutMs || 10000),
+        signal: AbortSignal.timeout(opts.timeoutMs || 9500),
       });
       lastStatus = res.status;
       lastText = await res.text();
+      const trimmed = lastText.trim();
       let parsed: any = null;
-      try {
-        parsed = JSON.parse(lastText);
-      } catch {
-        parsed = null;
+      if (trimmed && !trimmed.startsWith('<')) {
+        try {
+          parsed = JSON.parse(trimmed);
+        } catch {
+          parsed = null;
+        }
       }
 
       if ((res.status === 429 || Number(parsed?.status) === 429) && attempt < retries) {
-        await new Promise((r) => setTimeout(r, 650 + attempt * 500));
+        await new Promise((r) => setTimeout(r, 250 + attempt * 250));
         continue;
       }
       return {
@@ -326,7 +329,7 @@ async function fetchJsonSafe(
       lastStatus = 502;
       lastText = err?.message || 'Upstream timeout';
       if (attempt < retries) {
-        await new Promise((r) => setTimeout(r, 350));
+        await new Promise((r) => setTimeout(r, 200));
       }
     }
   }
@@ -689,6 +692,57 @@ export function registerInstituteRoutes(app: express.Application): void {
     return flight;
   }
 
+  let warmupStarted = false;
+  async function warmupAllInstitutes(): Promise<Record<string, number>> {
+    const primaryIds = [
+      'rwa',
+      'mission-jeet',
+      'study-fun',
+      'yes-officer',
+      'vibrant',
+      'master-sahab',
+      'sachin-academy',
+      'futurekul',
+      'selection-way',
+      'unacademy',
+    ];
+    const counts: Record<string, number> = {};
+    await Promise.allSettled(
+      primaryIds.map(async (id, idx) => {
+        // Light 60ms stagger to keep upstream burst friendly
+        if (idx > 0) await new Promise((r) => setTimeout(r, idx * 60));
+        const cfg = INSTITUTE_PORTAL_CONFIGS[id];
+        if (!cfg) return;
+        try {
+          const data = await loadInstituteBatches(cfg, false);
+          counts[id] = Array.isArray(data.batches) ? data.batches.length : 0;
+        } catch {
+          counts[id] = 0;
+        }
+      })
+    );
+    return counts;
+  }
+
+  // Trigger fast non-blocking boot warmup so the first institute/batch click hits warm memory
+  if (!warmupStarted) {
+    warmupStarted = true;
+    setTimeout(() => {
+      void warmupAllInstitutes().catch(() => {});
+    }, 1200);
+  }
+
+  // 0. Fast warm-up endpoint for Coaching Hubs
+  app.get('/api/platform/institutes/warmup', requireInstituteUnlock, async (_req, res) => {
+    try {
+      const counts = await warmupAllInstitutes();
+      res.setHeader('Cache-Control', 'public, max-age=120, stale-while-revalidate=300');
+      return res.json({ success: true, warmed: counts });
+    } catch {
+      return res.json({ success: true, warmed: {} });
+    }
+  });
+
   // 1. Batches catalog for an institute
   app.get('/api/platform/institute/:instituteId/batches', requireInstituteUnlock, async (req, res) => {
     const cfg = getSafeInstitute(req.params.instituteId);
@@ -716,26 +770,35 @@ export function registerInstituteRoutes(app: express.Application): void {
     }
   });
 
-  // 2. Course overview for an institute course
-  app.get('/api/platform/institute/:instituteId/course/:courseId/overview', requireInstituteUnlock, async (req, res) => {
-    const cfg = getSafeInstitute(req.params.instituteId);
-    const courseId = validateCourseId(req.params.courseId);
-    if (!cfg || !courseId) {
-      return res.status(400).json({ success: false, message: 'Invalid institute or courseId.' });
-    }
-
+  async function loadInstituteOverview(cfg: InstitutePortalConfig, courseId: string): Promise<any> {
     const cacheKey = `inst:ov:${cfg.id}:${courseId}`;
     const mem = memCache.get(cacheKey);
-    if (mem && Date.now() - mem.savedAt < OVERVIEW_FRESH_MS) {
-      return res.json(mem.data);
+    if (mem) {
+      if (Date.now() - mem.savedAt >= OVERVIEW_FRESH_MS) {
+        void loadInstituteOverviewFresh(cfg, courseId, cacheKey).catch(() => {});
+      }
+      return mem.data;
     }
     const vaulted = readVaultJson<any>(cacheKey, OVERVIEW_STALE_MS);
     if (vaulted?.data?.success) {
       memCache.set(cacheKey, { data: vaulted.data, savedAt: vaulted.savedAt });
-      return res.json(vaulted.data);
+      if (Date.now() - vaulted.savedAt >= OVERVIEW_FRESH_MS) {
+        void loadInstituteOverviewFresh(cfg, courseId, cacheKey).catch(() => {});
+      }
+      return vaulted.data;
     }
+    return loadInstituteOverviewFresh(cfg, courseId, cacheKey);
+  }
 
-    try {
+  function loadInstituteOverviewFresh(
+    cfg: InstitutePortalConfig,
+    courseId: string,
+    cacheKey: string
+  ): Promise<any> {
+    const flightKey = `flight:${cacheKey}`;
+    if (inFlight.has(flightKey)) return inFlight.get(flightKey)!;
+
+    const flight = (async () => {
       if (cfg.kind === 'nt_clone') {
         const ov = await fetchJsonSafe(
           `${cfg.baseUrl}/api.php?action=overview&course_id=${encodeURIComponent(courseId)}`,
@@ -800,7 +863,7 @@ export function registerInstituteRoutes(app: express.Application): void {
         };
         memCache.set(cacheKey, { data: payload, savedAt: Date.now() });
         writeVaultJson(cacheKey, payload);
-        return res.json(payload);
+        return payload;
       }
 
       // All other institute kinds look up title/thumbnail from batches catalog + return instant overview
@@ -815,7 +878,80 @@ export function registerInstituteRoutes(app: express.Application): void {
         rootFolderId: cfg.kind === 'sf_classx' || cfg.kind === 'folder_v3' ? '-1' : '0',
       };
       memCache.set(cacheKey, { data: payload, savedAt: Date.now() });
-      return res.json(payload);
+      return payload;
+    })().finally(() => {
+      inFlight.delete(flightKey);
+    });
+
+    inFlight.set(flightKey, flight);
+    return flight;
+  }
+
+  // 2. Course overview for an institute course (supports ?includeRoot=1 for single-roundtrip instant open)
+  app.get('/api/platform/institute/:instituteId/course/:courseId/overview', requireInstituteUnlock, async (req, res) => {
+    const cfg = getSafeInstitute(req.params.instituteId);
+    const courseId = validateCourseId(req.params.courseId);
+    if (!cfg || !courseId) {
+      return res.status(400).json({ success: false, message: 'Invalid institute or courseId.' });
+    }
+
+    const includeRoot = String(req.query.includeRoot || '') === '1';
+    const rwaToken = String(req.headers['x-rwa-token'] || '').trim();
+    const defaultRootFolder = cfg.kind === 'sf_classx' || cfg.kind === 'folder_v3' ? '-1' : '0';
+
+    try {
+      let ovPayload: any;
+      let rootResult: { status: number; payload: any } | null = null;
+
+      if (includeRoot && cfg.kind !== 'nt_clone') {
+        const [ovSettled, rootSettled] = await Promise.allSettled([
+          loadInstituteOverview(cfg, courseId),
+          loadInstituteContent(cfg, courseId, cfg.id, defaultRootFolder, 1, false, rwaToken),
+        ]);
+        if (ovSettled.status !== 'fulfilled') {
+          throw ovSettled.reason || new Error(`Failed to load ${cfg.name} course overview.`);
+        }
+        ovPayload = ovSettled.value;
+        if (rootSettled.status === 'fulfilled' && rootSettled.value.payload?.success) {
+          rootResult = rootSettled.value;
+        }
+      } else {
+        ovPayload = await loadInstituteOverview(cfg, courseId);
+        if (includeRoot) {
+          try {
+            const r = await loadInstituteContent(
+              cfg,
+              courseId,
+              String(ovPayload.contentTabId || '0'),
+              String(ovPayload.rootFolderId || '0'),
+              1,
+              false,
+              rwaToken
+            );
+            if (r?.payload?.success) rootResult = r;
+          } catch {
+            // root content failure shouldn't block overview
+          }
+        } else if (ovPayload?.contentTabId) {
+          // Quietly pre-warm root folder in background for next click
+          void loadInstituteContent(
+            cfg,
+            courseId,
+            String(ovPayload.contentTabId),
+            String(ovPayload.rootFolderId || defaultRootFolder),
+            1,
+            false,
+            rwaToken
+          ).catch(() => {});
+        }
+      }
+
+      res.setHeader('Cache-Control', 'public, max-age=180, stale-while-revalidate=600');
+      return res.json(
+        rootResult
+          ? { ...ovPayload, rootContent: rootResult.payload }
+          : ovPayload
+      );
     } catch (err: any) {
       return res.status(502).json({
         success: false,
@@ -824,34 +960,72 @@ export function registerInstituteRoutes(app: express.Application): void {
     }
   });
 
-  // 3. Course content / folder drill-down
-  app.get('/api/platform/institute/:instituteId/course/:courseId/content', requireInstituteUnlock, async (req, res) => {
-    const cfg = getSafeInstitute(req.params.instituteId);
-    const courseId = validateCourseId(req.params.courseId);
-    const tabId = String(req.query.tabId || '0').trim() || '0';
-    const rawFolderId = validateNodeId(String(req.query.folderId || '0').trim() || '0');
-    const page = Math.min(50, Math.max(1, Number(req.query.page || 1)));
-    const force = String(req.query.refresh || '') === '1';
-    const rwaToken = String(req.headers['x-rwa-token'] || '').trim();
-
-    if (!cfg || !courseId || !rawFolderId || !/^[a-zA-Z0-9_-]{1,64}$/.test(tabId)) {
-      return res.status(400).json({ success: false, message: 'Invalid course or folder parameters.' });
-    }
-
+  async function loadInstituteContent(
+    cfg: InstitutePortalConfig,
+    courseId: string,
+    tabId: string,
+    rawFolderId: string,
+    page: number,
+    force: boolean,
+    rwaToken: string
+  ): Promise<{ status: number; payload: any }> {
     const cacheKey = `inst:cnt:${cfg.id}:${courseId}:${tabId}:${rawFolderId}:${page}`;
     if (!force && !rwaToken) {
       const mem = memCache.get(cacheKey);
-      if (mem && Date.now() - mem.savedAt < CONTENT_FRESH_MS) {
-        return res.json(mem.data);
+      if (mem) {
+        if (Date.now() - mem.savedAt >= CONTENT_FRESH_MS) {
+          void fetchInstituteContentFresh(cfg, courseId, tabId, rawFolderId, page, rwaToken, cacheKey).catch(() => {});
+        }
+        return { status: 200, payload: mem.data };
       }
       const vaulted = readVaultJson<any>(cacheKey, CONTENT_STALE_MS);
       if (vaulted?.data?.success && Array.isArray(vaulted.data.items) && vaulted.data.items.length > 0) {
         memCache.set(cacheKey, { data: vaulted.data, savedAt: vaulted.savedAt });
-        return res.json(vaulted.data);
+        if (Date.now() - vaulted.savedAt >= CONTENT_FRESH_MS) {
+          void fetchInstituteContentFresh(cfg, courseId, tabId, rawFolderId, page, rwaToken, cacheKey).catch(() => {});
+        }
+        return { status: 200, payload: vaulted.data };
       }
     }
 
-    try {
+    return fetchInstituteContentFresh(cfg, courseId, tabId, rawFolderId, page, rwaToken, cacheKey);
+  }
+
+  function prewarmChildFolders(
+    cfg: InstitutePortalConfig,
+    courseId: string,
+    tabId: string,
+    rawFolderId: string,
+    items: NormalizedContentItem[],
+    rwaToken: string
+  ) {
+    // Warm top 2 subfolders only on root open when not already cached
+    if (rawFolderId !== '0' && rawFolderId !== '-1') return;
+    const folders = items.filter((it) => it.kind === 'folder').slice(0, 2);
+    for (const f of folders) {
+      const childKey = `inst:cnt:${cfg.id}:${courseId}:${tabId}:${f.entityId}:1`;
+      if (!memCache.has(childKey)) {
+        void loadInstituteContent(cfg, courseId, tabId, f.entityId, 1, false, rwaToken).catch(() => {});
+      }
+    }
+  }
+
+  function fetchInstituteContentFresh(
+    cfg: InstitutePortalConfig,
+    courseId: string,
+    tabId: string,
+    rawFolderId: string,
+    page: number,
+    rwaToken: string,
+    cacheKey: string
+  ): Promise<{ status: number; payload: any }> {
+    const canCoalesce = !rwaToken;
+    const flightKey = `flight:${cacheKey}`;
+    if (canCoalesce && inFlight.has(flightKey)) {
+      return inFlight.get(flightKey)!;
+    }
+
+    const run = async (): Promise<{ status: number; payload: any }> => {
       // A. Next Toppers Clone (Mission Jeet)
       if (cfg.kind === 'nt_clone') {
         const limit = 100;
@@ -909,7 +1083,8 @@ export function registerInstituteRoutes(app: express.Application): void {
         };
         memCache.set(cacheKey, { data: payload, savedAt: Date.now() });
         writeVaultJson(cacheKey, payload);
-        return res.json(payload);
+        prewarmChildFolders(cfg, courseId, tabId, rawFolderId, items, rwaToken);
+        return { status: 200, payload };
       }
 
       // B. Science & Fun (ClassX JSON POST)
@@ -931,10 +1106,13 @@ export function registerInstituteRoutes(app: express.Application): void {
         let pid = rawFolderId === '0' ? '-1' : rawFolderId;
         let sfRes = await fetchSfFolder(pid);
         if (!sfRes.ok || Number(sfRes.json?.status) === 429) {
-          return res.status(502).json({
-            success: false,
-            message: 'Science & Fun server is temporarily busy. Please wait 2 seconds and retry.',
-          });
+          return {
+            status: 502,
+            payload: {
+              success: false,
+              message: 'Science & Fun server is temporarily busy. Please wait 2 seconds and retry.',
+            },
+          };
         }
         let rawItems = Array.isArray(sfRes.json?.data) ? sfRes.json.data : [];
 
@@ -1009,8 +1187,9 @@ export function registerInstituteRoutes(app: express.Application): void {
         if (items.length > 0) {
           memCache.set(cacheKey, { data: payload, savedAt: Date.now() });
           writeVaultJson(cacheKey, payload);
+          prewarmChildFolders(cfg, courseId, tabId, rawFolderId, items, rwaToken);
         }
-        return res.json(payload);
+        return { status: 200, payload };
       }
 
       // C. Vibrant Academy & Yes Officer (folder_contentsv3)
@@ -1100,8 +1279,9 @@ export function registerInstituteRoutes(app: express.Application): void {
         if (items.length > 0) {
           memCache.set(cacheKey, { data: payload, savedAt: Date.now() });
           writeVaultJson(cacheKey, payload);
+          prewarmChildFolders(cfg, courseId, tabId, rawFolderId, items, rwaToken);
         }
-        return res.json(payload);
+        return { status: 200, payload };
       }
 
       // D. Master Sahab (VideoCrypt MS Worker API)
@@ -1314,8 +1494,10 @@ export function registerInstituteRoutes(app: express.Application): void {
         };
         if (items.length > 0) {
           memCache.set(cacheKey, { data: payload, savedAt: Date.now() });
+          writeVaultJson(cacheKey, payload);
+          prewarmChildFolders(cfg, courseId, tabId, rawFolderId, items, rwaToken);
         }
-        return res.json(payload);
+        return { status: 200, payload };
       }
 
       // E. Sachin Academy (AppX Subjects/Topics/Classes)
@@ -1333,14 +1515,17 @@ export function registerInstituteRoutes(app: express.Application): void {
           );
           const list = Array.isArray(sRes.json?.data) ? sRes.json.data : [];
           if (!sRes.ok || list.length === 0) {
-            return res.status(502).json({
-              success: false,
-              upstreamStatus: sRes.status,
-              message:
-                String(sRes.json?.details || '').includes('401') || sRes.status === 500 || sRes.status === 401
-                  ? `${cfg.name} ka upstream server abhi token sync (HTTP 401) par hai. Aap Sachin Academy ke Mock Test, Syllabus, AI Mentor ya Offline Downloads use kar sakte hain.`
-                  : `${cfg.name} course content abhi upstream par uplabdh nahi hai.`,
-            });
+            return {
+              status: 502,
+              payload: {
+                success: false,
+                upstreamStatus: sRes.status,
+                message:
+                  String(sRes.json?.details || '').includes('401') || sRes.status === 500 || sRes.status === 401
+                    ? `${cfg.name} ka upstream server abhi token sync (HTTP 401) par hai. Aap Sachin Academy ke Mock Test, Syllabus, AI Mentor ya Offline Downloads use kar sakte hain.`
+                    : `${cfg.name} course content abhi upstream par uplabdh nahi hai.`,
+              },
+            };
           }
           const items: NormalizedContentItem[] = list.map((s: any, idx: number) => ({
             id: `${courseId}_subj_${s.subjectid || idx}`,
@@ -1349,7 +1534,10 @@ export function registerInstituteRoutes(app: express.Application): void {
             kind: 'folder',
             thumbnail: sanitizeHttpUrl(s.subject_logo),
           }));
-          return res.json({ success: true, courseId, folderId: rawFolderId, page: 1, hasMore: false, items });
+          const payload = { success: true, courseId, folderId: rawFolderId, page: 1, hasMore: false, items };
+          memCache.set(cacheKey, { data: payload, savedAt: Date.now() });
+          writeVaultJson(cacheKey, payload);
+          return { status: 200, payload };
         }
 
         if (rawFolderId.startsWith('subj:')) {
@@ -1361,10 +1549,13 @@ export function registerInstituteRoutes(app: express.Application): void {
             { headers: { Referer: referer }, timeoutMs: 9000 }
           );
           if (!tRes.ok || !Array.isArray(tRes.json?.data)) {
-            return res.status(502).json({
-              success: false,
-              message: `${cfg.name} topics upstream par abhi unavailable hain.`,
-            });
+            return {
+              status: 502,
+              payload: {
+                success: false,
+                message: `${cfg.name} topics upstream par abhi unavailable hain.`,
+              },
+            };
           }
           const list = tRes.json.data;
           const items: NormalizedContentItem[] = list.map((t: any, idx: number) => ({
@@ -1374,7 +1565,12 @@ export function registerInstituteRoutes(app: express.Application): void {
             kind: 'folder',
             thumbnail: '',
           }));
-          return res.json({ success: true, courseId, folderId: rawFolderId, page: 1, hasMore: false, items });
+          const payload = { success: true, courseId, folderId: rawFolderId, page: 1, hasMore: false, items };
+          if (items.length > 0) {
+            memCache.set(cacheKey, { data: payload, savedAt: Date.now() });
+            writeVaultJson(cacheKey, payload);
+          }
+          return { status: 200, payload };
         }
 
         if (rawFolderId.startsWith('top:')) {
@@ -1388,10 +1584,13 @@ export function registerInstituteRoutes(app: express.Application): void {
             { headers: { Referer: referer }, timeoutMs: 9000 }
           );
           if (!cRes.ok || !Array.isArray(cRes.json?.data)) {
-            return res.status(502).json({
-              success: false,
-              message: `${cfg.name} lectures upstream par abhi unavailable hain.`,
-            });
+            return {
+              status: 502,
+              payload: {
+                success: false,
+                message: `${cfg.name} lectures upstream par abhi unavailable hain.`,
+              },
+            };
           }
           const list = cRes.json.data;
           const items: NormalizedContentItem[] = list.map((v: any, idx: number) => {
@@ -1407,7 +1606,12 @@ export function registerInstituteRoutes(app: express.Application): void {
               directUrl: sanitizeHttpUrl(v?.pdf_link || v?.file_link) || undefined,
             };
           });
-          return res.json({ success: true, courseId, folderId: rawFolderId, page: 1, hasMore: false, items });
+          const payload = { success: true, courseId, folderId: rawFolderId, page: 1, hasMore: false, items };
+          if (items.length > 0) {
+            memCache.set(cacheKey, { data: payload, savedAt: Date.now() });
+            writeVaultJson(cacheKey, payload);
+          }
+          return { status: 200, payload };
         }
       }
 
@@ -1459,14 +1663,19 @@ export function registerInstituteRoutes(app: express.Application): void {
             });
           }
         }
-        return res.json({
+        const payload = {
           success: true,
           courseId,
           folderId: rawFolderId,
           page: 1,
           hasMore: false,
           items,
-        });
+        };
+        if (items.length > 0) {
+          memCache.set(cacheKey, { data: payload, savedAt: Date.now() });
+          writeVaultJson(cacheKey, payload);
+        }
+        return { status: 200, payload };
       }
 
       // F. Rojgar With Ankit (rwa.studybeepro.site — owned_content_api.php + api.php fallback)
@@ -1587,10 +1796,13 @@ export function registerInstituteRoutes(app: express.Application): void {
           }
 
           if (items.length === 0 && subjRes.error) {
-            return res.status(502).json({
-              success: false,
-              message: subjRes.error,
-            });
+            return {
+              status: 502,
+              payload: {
+                success: false,
+                message: subjRes.error,
+              },
+            };
           }
 
           if (subjRes.nextCursor) {
@@ -1607,8 +1819,9 @@ export function registerInstituteRoutes(app: express.Application): void {
           if (items.length > 0) {
             memCache.set(cacheKey, { data: payload, savedAt: Date.now() });
             writeVaultJson(cacheKey, payload);
+            prewarmChildFolders(cfg, courseId, tabId, rawFolderId, items, rwaToken);
           }
-          return res.json(payload);
+          return { status: 200, payload };
         }
 
         if (rawFolderId.startsWith('rwa_course:')) {
@@ -1648,7 +1861,7 @@ export function registerInstituteRoutes(app: express.Application): void {
             memCache.set(cacheKey, { data: payload, savedAt: Date.now() });
             writeVaultJson(cacheKey, payload);
           }
-          return res.json(payload);
+          return { status: 200, payload };
         }
 
         if (rawFolderId.startsWith('rws:')) {
@@ -1698,7 +1911,7 @@ export function registerInstituteRoutes(app: express.Application): void {
             memCache.set(cacheKey, { data: payload, savedAt: Date.now() });
             writeVaultJson(cacheKey, payload);
           }
-          return res.json(payload);
+          return { status: 200, payload };
         }
 
         if (rawFolderId.startsWith('rwc:')) {
@@ -1774,18 +1987,53 @@ export function registerInstituteRoutes(app: express.Application): void {
             memCache.set(cacheKey, { data: payload, savedAt: Date.now() });
             writeVaultJson(cacheKey, payload);
           }
-          return res.json(payload);
+          return { status: 200, payload };
         }
       }
 
-      return res.json({
-        success: true,
-        courseId,
-        folderId: rawFolderId,
-        page: 1,
-        hasMore: false,
-        items: [],
-      });
+      return {
+        status: 200,
+        payload: {
+          success: true,
+          courseId,
+          folderId: rawFolderId,
+          page: 1,
+          hasMore: false,
+          items: [],
+        },
+      };
+    };
+
+    if (!canCoalesce) {
+      return run();
+    }
+    const flight = run().finally(() => {
+      inFlight.delete(flightKey);
+    });
+    inFlight.set(flightKey, flight);
+    return flight;
+  }
+
+  // 3. Course content / folder drill-down
+  app.get('/api/platform/institute/:instituteId/course/:courseId/content', requireInstituteUnlock, async (req, res) => {
+    const cfg = getSafeInstitute(req.params.instituteId);
+    const courseId = validateCourseId(req.params.courseId);
+    const tabId = String(req.query.tabId || '0').trim() || '0';
+    const rawFolderId = validateNodeId(String(req.query.folderId || '0').trim() || '0');
+    const page = Math.min(50, Math.max(1, Number(req.query.page || 1)));
+    const force = String(req.query.refresh || '') === '1';
+    const rwaToken = String(req.headers['x-rwa-token'] || '').trim();
+
+    if (!cfg || !courseId || !rawFolderId || !/^[a-zA-Z0-9_-]{1,64}$/.test(tabId)) {
+      return res.status(400).json({ success: false, message: 'Invalid course or folder parameters.' });
+    }
+
+    try {
+      const outcome = await loadInstituteContent(cfg, courseId, tabId, rawFolderId, page, force, rwaToken);
+      if (outcome.status === 200) {
+        res.setHeader('Cache-Control', 'public, max-age=120, stale-while-revalidate=600');
+      }
+      return res.status(outcome.status).json(outcome.payload);
     } catch (err: any) {
       return res.status(502).json({
         success: false,
@@ -1794,7 +2042,7 @@ export function registerInstituteRoutes(app: express.Application): void {
     }
   });
 
-  // 4. Resolve media or PDF for an institute item
+  // 4. Resolve media or PDF for an institute item (with SWR + inFlight request coalescing)
   app.get('/api/platform/institute/:instituteId/resolve', requireInstituteUnlock, async (req, res) => {
     const cfg = getSafeInstitute(req.params.instituteId);
     const courseId = validateCourseId(String(req.query.courseId || ''));
@@ -1822,7 +2070,22 @@ export function registerInstituteRoutes(app: express.Application): void {
       }
     }
 
-    try {
+    const flightKey = forceRefresh ? `flight:${cacheKey}:refresh` : `flight:${cacheKey}`;
+    if (inFlight.has(flightKey)) {
+      try {
+        const outcome = await inFlight.get(flightKey)!;
+        return res
+          .status(outcome.status)
+          .json(outcome.status === 200 ? withFreshSignedInstituteMedia(cfg, outcome.payload) : outcome.payload);
+      } catch (err: any) {
+        return res.status(502).json({
+          success: false,
+          message: err?.message || `Failed to resolve ${cfg.name} media.`,
+        });
+      }
+    }
+
+    const flight = (async (): Promise<{ status: number; payload: any }> => {
       // A. Mission Jeet (mj.php)
       if (cfg.kind === 'nt_clone') {
         const mj = await fetchJsonSafe(
@@ -1859,14 +2122,17 @@ export function registerInstituteRoutes(app: express.Application): void {
           d?.file_type === 1
         );
         if (!mj.json?.success || !payload) {
-          return res.status(404).json({
-            success: false,
-            message: `Media or PDF link not available for this ${cfg.name} item.`,
-          });
+          return {
+            status: 404,
+            payload: {
+              success: false,
+              message: `Media or PDF link not available for this ${cfg.name} item.`,
+            },
+          };
         }
         memCache.set(cacheKey, { data: payload, savedAt: Date.now() });
         if (!payload.isSigned) writeVaultJson(cacheKey, payload);
-        return res.json(payload);
+        return { status: 200, payload };
       }
 
       // B. Science & Fun (POST /api/video-details -> proxied_stream_url + attachments)
@@ -1919,12 +2185,17 @@ export function registerInstituteRoutes(app: express.Application): void {
             true
           );
           if (!payload) {
-            return res.status(404).json({
-              success: false,
-              message: 'This Science & Fun PDF is currently encrypted upstream and cannot be opened outside.',
-            });
+            return {
+              status: 404,
+              payload: {
+                success: false,
+                message: 'This Science & Fun PDF is currently encrypted upstream and cannot be opened outside.',
+              },
+            };
           }
-          return res.json(payload);
+          memCache.set(cacheKey, { data: payload, savedAt: Date.now() });
+          if (!payload.isSigned) writeVaultJson(cacheKey, payload);
+          return { status: 200, payload };
         }
 
         const proxiedRelative = String(data?.proxied_stream_url || '').trim();
@@ -1950,13 +2221,16 @@ export function registerInstituteRoutes(app: express.Application): void {
           true
         );
         if (!payload) {
-          return res.status(404).json({
-            success: false,
-            message: 'Media link not available for this Science & Fun lecture.',
-          });
+          return {
+            status: 404,
+            payload: {
+              success: false,
+              message: 'Media link not available for this Science & Fun lecture.',
+            },
+          };
         }
         memCache.set(cacheKey, { data: payload, savedAt: Date.now() });
-        return res.json(payload);
+        return { status: 200, payload };
       }
 
       // C. Vibrant Academy & Yes Officer (fx.php / fetchVideoDetailsById)
@@ -1987,13 +2261,16 @@ export function registerInstituteRoutes(app: express.Application): void {
 
         const d = fxRes.json?.data || fxRes.json || cachedItem || {};
         if (fxRes.json?.success === false && !cachedItem?.file_link && !cachedItem?.pdf_link) {
-          return res.status(502).json({
-            success: false,
-            message:
-              fxRes.json?.failed_at ||
-              fxRes.json?.details ||
-              `${cfg.name} video stream token upstream par refresh nahi ho saka (HTTP 401).`,
-          });
+          return {
+            status: 502,
+            payload: {
+              success: false,
+              message:
+                fxRes.json?.failed_at ||
+                fxRes.json?.details ||
+                `${cfg.name} video stream token upstream par refresh nahi ho saka (HTTP 401).`,
+            },
+          };
         }
 
         const attachments: Array<{ name: string; url: string }> = [];
@@ -2016,12 +2293,17 @@ export function registerInstituteRoutes(app: express.Application): void {
             true
           );
           if (!payload) {
-            return res.status(404).json({
-              success: false,
-              message: `PDF link is not available for this ${cfg.name} item.`,
-            });
+            return {
+              status: 404,
+              payload: {
+                success: false,
+                message: `PDF link is not available for this ${cfg.name} item.`,
+              },
+            };
           }
-          return res.json(payload);
+          memCache.set(cacheKey, { data: payload, savedAt: Date.now() });
+          if (!payload.isSigned) writeVaultJson(cacheKey, payload);
+          return { status: 200, payload };
         }
 
         // Choose best stream link (file_link, livestream_links, embed_url, download_link)
@@ -2040,13 +2322,17 @@ export function registerInstituteRoutes(app: express.Application): void {
           false
         );
         if (!payload) {
-          return res.status(404).json({
-            success: false,
-            message: `Media link not available for this ${cfg.name} lecture.`,
-          });
+          return {
+            status: 404,
+            payload: {
+              success: false,
+              message: `Media link not available for this ${cfg.name} lecture.`,
+            },
+          };
         }
         memCache.set(cacheKey, { data: payload, savedAt: Date.now() });
-        return res.json(payload);
+        if (!payload.isSigned) writeVaultJson(cacheKey, payload);
+        return { status: 200, payload };
       }
 
       // D. Master Sahab (cached from get_master_data)
@@ -2062,13 +2348,17 @@ export function registerInstituteRoutes(app: express.Application): void {
           Boolean(cached?.isPdf)
         );
         if (!payload) {
-          return res.status(404).json({
-            success: false,
-            message: 'Media or PDF link not available for this Master Sahab item.',
-          });
+          return {
+            status: 404,
+            payload: {
+              success: false,
+              message: 'Media or PDF link not available for this Master Sahab item.',
+            },
+          };
         }
         memCache.set(cacheKey, { data: payload, savedAt: Date.now() });
-        return res.json(payload);
+        if (!payload.isSigned) writeVaultJson(cacheKey, payload);
+        return { status: 200, payload };
       }
 
       // E. Rojgar With Ankit (rwa.studybeepro.site/play.php)
@@ -2129,13 +2419,17 @@ export function registerInstituteRoutes(app: express.Application): void {
             true
           );
           if (!payload) {
-            return res.status(404).json({
-              success: false,
-              message: 'Notes PDF link is not available for this RWA lecture.',
-            });
+            return {
+              status: 404,
+              payload: {
+                success: false,
+                message: 'Notes PDF link is not available for this RWA lecture.',
+              },
+            };
           }
           memCache.set(cacheKey, { data: payload, savedAt: Date.now() });
-          return res.json(payload);
+          if (!payload.isSigned) writeVaultJson(cacheKey, payload);
+          return { status: 200, payload };
         }
 
         const payload = normalizeResolvedPayload(
@@ -2147,14 +2441,17 @@ export function registerInstituteRoutes(app: express.Application): void {
           false
         );
         if (!payload) {
-          return res.status(404).json({
-            success: false,
-            message: d?.message || d?.error || 'Stream or PDF link is unavailable upstream for Rojgar With Ankit.',
-          });
+          return {
+            status: 404,
+            payload: {
+              success: false,
+              message: d?.message || d?.error || 'Stream or PDF link is unavailable upstream for Rojgar With Ankit.',
+            },
+          };
         }
         memCache.set(cacheKey, { data: payload, savedAt: Date.now() });
         if (!payload.isSigned) writeVaultJson(cacheKey, payload);
-        return res.json(payload);
+        return { status: 200, payload };
       }
 
       // F. Sachin Academy
@@ -2190,12 +2487,17 @@ export function registerInstituteRoutes(app: express.Application): void {
           wantPdfOnly
         );
         if (!payload) {
-          return res.status(404).json({
-            success: false,
-            message: `Stream or PDF link is unavailable upstream for ${cfg.name}.`,
-          });
+          return {
+            status: 404,
+            payload: {
+              success: false,
+              message: `Stream or PDF link is unavailable upstream for ${cfg.name}.`,
+            },
+          };
         }
-        return res.json(payload);
+        memCache.set(cacheKey, { data: payload, savedAt: Date.now() });
+        if (!payload.isSigned) writeVaultJson(cacheKey, payload);
+        return { status: 200, payload };
       }
 
       // G. Unacademy
@@ -2215,18 +2517,36 @@ export function registerInstituteRoutes(app: express.Application): void {
           wantPdfOnly || contentId.endsWith('_pdf')
         );
         if (!payload) {
-          return res.status(404).json({
-            success: false,
-            message: 'Unacademy stream link unavailable for this lecture.',
-          });
+          return {
+            status: 404,
+            payload: {
+              success: false,
+              message: 'Unacademy stream link unavailable for this lecture.',
+            },
+          };
         }
-        return res.json(payload);
+        memCache.set(cacheKey, { data: payload, savedAt: Date.now() });
+        if (!payload.isSigned) writeVaultJson(cacheKey, payload);
+        return { status: 200, payload };
       }
 
-      return res.status(404).json({
-        success: false,
-        message: `Media link not available for ${cfg.name}.`,
-      });
+      return {
+        status: 404,
+        payload: {
+          success: false,
+          message: `Media link not available for ${cfg.name}.`,
+        },
+      };
+    })().finally(() => {
+      inFlight.delete(flightKey);
+    });
+
+    inFlight.set(flightKey, flight);
+    try {
+      const outcome = await flight;
+      return res
+        .status(outcome.status)
+        .json(outcome.status === 200 ? withFreshSignedInstituteMedia(cfg, outcome.payload) : outcome.payload);
     } catch (err: any) {
       return res.status(502).json({
         success: false,
@@ -2269,41 +2589,189 @@ export function registerInstituteRoutes(app: express.Application): void {
     });
   });
 
-  // 6. Dedicated Unacademy Portal APIs (teachers, courses, lectures)
+  // 6. Dedicated Unacademy Portal APIs (teachers, courses, lectures — SWR + Vault + inFlight)
+  async function loadUncTeachers(goalUid: string, offset: number): Promise<any> {
+    const cacheKey = `unc:teachers:${goalUid}:${offset}`;
+    const fetchFresh = async () => {
+      const fk = `flight:${cacheKey}`;
+      if (inFlight.has(fk)) return inFlight.get(fk)!;
+      const fl = (async () => {
+        const r = await fetchJsonSafe(
+          `https://unc-worker.mikey-nt.workers.dev/?action=teachers&goal_uid=${encodeURIComponent(
+            goalUid
+          )}&offset=${offset}`,
+          { timeoutMs: 10000 }
+        );
+        if (!r.ok || !r.json) {
+          throw new Error('Could not load Unacademy educators right now.');
+        }
+        const results = (Array.isArray(r.json.results) ? r.json.results : []).map((t: any) => ({
+          uid: String(t?.uid || ''),
+          username: String(t?.username || ''),
+          name: `${t?.first_name || ''} ${t?.last_name || ''}`.trim() || String(t?.username || 'Educator'),
+          avatar: sanitizeHttpUrl(t?.avatar_v2 || t?.avatar_v1 || t?.avatar || t?.intro_photo),
+          topicsDisplay: String(t?.topics_display || '').trim(),
+          followers: Number(t?.followers_count || 0) || undefined,
+        }));
+        const payload = {
+          success: true,
+          goalUid,
+          count: Number(r.json.count || results.length),
+          hasMore: Boolean(r.json.next),
+          teachers: results,
+        };
+        memCache.set(cacheKey, { data: payload, savedAt: Date.now() });
+        writeVaultJson(cacheKey, payload);
+        return payload;
+      })().finally(() => inFlight.delete(fk));
+      inFlight.set(fk, fl);
+      return fl;
+    };
+
+    const mem = memCache.get(cacheKey);
+    if (mem) {
+      if (Date.now() - mem.savedAt >= BATCHES_FRESH_MS) void fetchFresh().catch(() => {});
+      return mem.data;
+    }
+    const vaulted = readVaultJson<any>(cacheKey, BATCHES_STALE_MS);
+    if (vaulted?.data?.success && Array.isArray(vaulted.data.teachers) && vaulted.data.teachers.length > 0) {
+      memCache.set(cacheKey, { data: vaulted.data, savedAt: vaulted.savedAt });
+      if (Date.now() - vaulted.savedAt >= BATCHES_FRESH_MS) void fetchFresh().catch(() => {});
+      return vaulted.data;
+    }
+    return fetchFresh();
+  }
+
+  async function loadUncCourses(username: string, type: string, offset: number): Promise<any> {
+    const cacheKey = `unc:courses:${username}:${type}:${offset}`;
+    const fetchFresh = async () => {
+      const fk = `flight:${cacheKey}`;
+      if (inFlight.has(fk)) return inFlight.get(fk)!;
+      const fl = (async () => {
+        const r = await fetchJsonSafe(
+          `https://unc-worker.mikey-nt.workers.dev/?action=courses&username=${encodeURIComponent(
+            username
+          )}&offset=${offset}&type=${encodeURIComponent(type)}`,
+          { timeoutMs: 10000 }
+        );
+        if (!r.ok || !r.json) {
+          throw new Error('Could not load Unacademy courses.');
+        }
+        const results = (Array.isArray(r.json.results) ? r.json.results : []).map((c: any) => ({
+          uid: String(c?.uid || ''),
+          name: String(c?.name || 'Course').trim(),
+          thumbnail: sanitizeHttpUrl(c?.thumbnail || c?.thumbnail_v1),
+          language: String(c?.language || 'Hinglish').trim(),
+          startsAt: c?.starts_at || null,
+          authorName: `${c?.author?.first_name || ''} ${c?.author?.last_name || ''}`.trim() || username,
+          authorAvatar: sanitizeHttpUrl(c?.author?.avatar),
+        }));
+        const payload = {
+          success: true,
+          username,
+          type,
+          count: Number(r.json.count || results.length),
+          hasMore: Boolean(r.json.next),
+          courses: results,
+        };
+        memCache.set(cacheKey, { data: payload, savedAt: Date.now() });
+        writeVaultJson(cacheKey, payload);
+        return payload;
+      })().finally(() => inFlight.delete(fk));
+      inFlight.set(fk, fl);
+      return fl;
+    };
+
+    const mem = memCache.get(cacheKey);
+    if (mem) {
+      if (Date.now() - mem.savedAt >= BATCHES_FRESH_MS) void fetchFresh().catch(() => {});
+      return mem.data;
+    }
+    const vaulted = readVaultJson<any>(cacheKey, BATCHES_STALE_MS);
+    if (vaulted?.data?.success && Array.isArray(vaulted.data.courses)) {
+      memCache.set(cacheKey, { data: vaulted.data, savedAt: vaulted.savedAt });
+      if (Date.now() - vaulted.savedAt >= BATCHES_FRESH_MS) void fetchFresh().catch(() => {});
+      return vaulted.data;
+    }
+    return fetchFresh();
+  }
+
+  async function loadUncLectures(uid: string): Promise<any> {
+    const cacheKey = `unc:lectures:${uid}`;
+    const fetchFresh = async () => {
+      const fk = `flight:${cacheKey}`;
+      if (inFlight.has(fk)) return inFlight.get(fk)!;
+      const fl = (async () => {
+        const r = await fetchJsonSafe(
+          `https://unc-worker.mikey-nt.workers.dev/?action=lectures&uid=${encodeURIComponent(uid)}`,
+          { timeoutMs: 10000 }
+        );
+        if (!r.ok || !r.json) {
+          throw new Error('Could not load Unacademy lectures.');
+        }
+        const lectures = (Array.isArray(r.json.results) ? r.json.results : []).map((row: any, idx: number) => {
+          const val = row?.value || {};
+          const lc = val?.live_class || {};
+          const lecUid = String(val?.uid || `${uid}_${idx}`);
+          const title = String(val?.title || 'Untitled Lecture').trim();
+          const rawVideoUrl = String(lc?.video_url || '');
+          const uidMatch = rawVideoUrl.match(/[?&]uid=([^&]+)/);
+          const streamUrl = uidMatch?.[1]
+            ? `https://uamedia.uacdn.net/lesson-raw/${encodeURIComponent(uidMatch[1])}/output.webm`
+            : sanitizeHttpUrl(rawVideoUrl);
+          const pdfUrl = sanitizeHttpUrl(lc?.slides_pdf?.with_annotation || lc?.slides_pdf?.no_annotation);
+          const author = `${lc?.author?.first_name || ''} ${lc?.author?.last_name || ''}`.trim() || 'Educator';
+          const avatar = sanitizeHttpUrl(lc?.author?.avatar);
+          saveNodePayload(`uncitem_${uid}_${lecUid}`, {
+            title,
+            thumbnail: avatar,
+            videoUrl: streamUrl,
+            pdfUrl,
+          });
+          return {
+            uid: lecUid,
+            title,
+            author,
+            avatar,
+            startedAt: lc?.started_at || lc?.created_at || null,
+            videoUrl: streamUrl,
+            pdfUrl,
+            pdfNoAnnotation: sanitizeHttpUrl(lc?.slides_pdf?.no_annotation),
+          };
+        });
+        const payload = { success: true, courseUid: uid, lectures };
+        memCache.set(cacheKey, { data: payload, savedAt: Date.now() });
+        writeVaultJson(cacheKey, payload);
+        return payload;
+      })().finally(() => inFlight.delete(fk));
+      inFlight.set(fk, fl);
+      return fl;
+    };
+
+    const mem = memCache.get(cacheKey);
+    if (mem) {
+      if (Date.now() - mem.savedAt >= CONTENT_FRESH_MS) void fetchFresh().catch(() => {});
+      return mem.data;
+    }
+    const vaulted = readVaultJson<any>(cacheKey, CONTENT_STALE_MS);
+    if (vaulted?.data?.success && Array.isArray(vaulted.data.lectures)) {
+      memCache.set(cacheKey, { data: vaulted.data, savedAt: vaulted.savedAt });
+      if (Date.now() - vaulted.savedAt >= CONTENT_FRESH_MS) void fetchFresh().catch(() => {});
+      return vaulted.data;
+    }
+    return fetchFresh();
+  }
+
   app.get('/api/platform/institute/unacademy/teachers', requireInstituteUnlock, async (req, res) => {
     const goalUid = String(req.query.goalUid || 'TMUVD').replace(/[^a-zA-Z0-9_-]/g, '') || 'TMUVD';
     const offset = Math.max(0, Math.min(200, Number(req.query.offset || 0) || 0));
-    const cacheKey = `unc:teachers:${goalUid}:${offset}`;
-    const mem = memCache.get(cacheKey);
-    if (mem && Date.now() - mem.savedAt < BATCHES_FRESH_MS) {
-      return res.json(mem.data);
-    }
-    const r = await fetchJsonSafe(
-      `https://unc-worker.mikey-nt.workers.dev/?action=teachers&goal_uid=${encodeURIComponent(
-        goalUid
-      )}&offset=${offset}`,
-      { timeoutMs: 10000 }
-    );
-    if (!r.ok || !r.json) {
+    try {
+      const payload = await loadUncTeachers(goalUid, offset);
+      res.setHeader('Cache-Control', 'public, max-age=180, stale-while-revalidate=600');
+      return res.json(payload);
+    } catch {
       return res.status(502).json({ success: false, message: 'Could not load Unacademy educators right now.' });
     }
-    const results = (Array.isArray(r.json.results) ? r.json.results : []).map((t: any) => ({
-      uid: String(t?.uid || ''),
-      username: String(t?.username || ''),
-      name: `${t?.first_name || ''} ${t?.last_name || ''}`.trim() || String(t?.username || 'Educator'),
-      avatar: sanitizeHttpUrl(t?.avatar_v2 || t?.avatar_v1 || t?.avatar || t?.intro_photo),
-      topicsDisplay: String(t?.topics_display || '').trim(),
-      followers: Number(t?.followers_count || 0) || undefined,
-    }));
-    const payload = {
-      success: true,
-      goalUid,
-      count: Number(r.json.count || results.length),
-      hasMore: Boolean(r.json.next),
-      teachers: results,
-    };
-    memCache.set(cacheKey, { data: payload, savedAt: Date.now() });
-    return res.json(payload);
   });
 
   app.get('/api/platform/institute/unacademy/courses', requireInstituteUnlock, async (req, res) => {
@@ -2315,39 +2783,13 @@ export function registerInstituteRoutes(app: express.Application): void {
     if (!username) {
       return res.status(400).json({ success: false, message: 'Educator username required.' });
     }
-    const cacheKey = `unc:courses:${username}:${type}:${offset}`;
-    const mem = memCache.get(cacheKey);
-    if (mem && Date.now() - mem.savedAt < BATCHES_FRESH_MS) {
-      return res.json(mem.data);
-    }
-    const r = await fetchJsonSafe(
-      `https://unc-worker.mikey-nt.workers.dev/?action=courses&username=${encodeURIComponent(
-        username
-      )}&offset=${offset}&type=${encodeURIComponent(type)}`,
-      { timeoutMs: 10000 }
-    );
-    if (!r.ok || !r.json) {
+    try {
+      const payload = await loadUncCourses(username, type, offset);
+      res.setHeader('Cache-Control', 'public, max-age=180, stale-while-revalidate=600');
+      return res.json(payload);
+    } catch {
       return res.status(502).json({ success: false, message: 'Could not load Unacademy courses.' });
     }
-    const results = (Array.isArray(r.json.results) ? r.json.results : []).map((c: any) => ({
-      uid: String(c?.uid || ''),
-      name: String(c?.name || 'Course').trim(),
-      thumbnail: sanitizeHttpUrl(c?.thumbnail || c?.thumbnail_v1),
-      language: String(c?.language || 'Hinglish').trim(),
-      startsAt: c?.starts_at || null,
-      authorName: `${c?.author?.first_name || ''} ${c?.author?.last_name || ''}`.trim() || username,
-      authorAvatar: sanitizeHttpUrl(c?.author?.avatar),
-    }));
-    const payload = {
-      success: true,
-      username,
-      type,
-      count: Number(r.json.count || results.length),
-      hasMore: Boolean(r.json.next),
-      courses: results,
-    };
-    memCache.set(cacheKey, { data: payload, savedAt: Date.now() });
-    return res.json(payload);
   });
 
   app.get('/api/platform/institute/unacademy/lectures', requireInstituteUnlock, async (req, res) => {
@@ -2355,50 +2797,12 @@ export function registerInstituteRoutes(app: express.Application): void {
     if (!uid) {
       return res.status(400).json({ success: false, message: 'Valid course uid required.' });
     }
-    const cacheKey = `unc:lectures:${uid}`;
-    const mem = memCache.get(cacheKey);
-    if (mem && Date.now() - mem.savedAt < CONTENT_FRESH_MS) {
-      return res.json(mem.data);
-    }
-    const r = await fetchJsonSafe(
-      `https://unc-worker.mikey-nt.workers.dev/?action=lectures&uid=${encodeURIComponent(uid)}`,
-      { timeoutMs: 10000 }
-    );
-    if (!r.ok || !r.json) {
+    try {
+      const payload = await loadUncLectures(uid);
+      res.setHeader('Cache-Control', 'public, max-age=120, stale-while-revalidate=600');
+      return res.json(payload);
+    } catch {
       return res.status(502).json({ success: false, message: 'Could not load Unacademy lectures.' });
     }
-    const lectures = (Array.isArray(r.json.results) ? r.json.results : []).map((row: any, idx: number) => {
-      const val = row?.value || {};
-      const lc = val?.live_class || {};
-      const lecUid = String(val?.uid || `${uid}_${idx}`);
-      const title = String(val?.title || 'Untitled Lecture').trim();
-      const rawVideoUrl = String(lc?.video_url || '');
-      const uidMatch = rawVideoUrl.match(/[?&]uid=([^&]+)/);
-      const streamUrl = uidMatch?.[1]
-        ? `https://uamedia.uacdn.net/lesson-raw/${encodeURIComponent(uidMatch[1])}/output.webm`
-        : sanitizeHttpUrl(rawVideoUrl);
-      const pdfUrl = sanitizeHttpUrl(lc?.slides_pdf?.with_annotation || lc?.slides_pdf?.no_annotation);
-      const author = `${lc?.author?.first_name || ''} ${lc?.author?.last_name || ''}`.trim() || 'Educator';
-      const avatar = sanitizeHttpUrl(lc?.author?.avatar);
-      saveNodePayload(`uncitem_${uid}_${lecUid}`, {
-        title,
-        thumbnail: avatar,
-        videoUrl: streamUrl,
-        pdfUrl,
-      });
-      return {
-        uid: lecUid,
-        title,
-        author,
-        avatar,
-        startedAt: lc?.started_at || lc?.created_at || null,
-        videoUrl: streamUrl,
-        pdfUrl,
-        pdfNoAnnotation: sanitizeHttpUrl(lc?.slides_pdf?.no_annotation),
-      };
-    });
-    const payload = { success: true, courseUid: uid, lectures };
-    memCache.set(cacheKey, { data: payload, savedAt: Date.now() });
-    return res.json(payload);
   });
 }

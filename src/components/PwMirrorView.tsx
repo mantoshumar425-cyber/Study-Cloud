@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { BatchNoteItem, BatchSubject, BatchTopic, BatchVideoItem } from '../types';
 import { getPwAccessToken, openPdfViewer } from '../services/batchService';
+import { fastInstituteFetchJson } from '../services/instituteFastCache';
 import { instituteFetch } from '../services/instituteLockService';
 import { PwLoginModal } from './PwLoginModal';
 import { ActiveLectureInput } from './VideoPlayerView';
@@ -158,13 +159,16 @@ export const PwMirrorView: React.FC<PwMirrorViewProps> = ({ onPlayLecture }) => 
         search: debouncedSearch,
         category: selectedCategory,
       });
-      const res = await instituteFetch(`/api/platform/pw-mirror/batches?${qs.toString()}`, {
-        headers: activeTok ? { 'x-pwm-token': activeTok } : undefined,
-      });
-      const data = await res.json();
-      if (!res.ok || !data?.success) {
-        throw new Error(data?.message || 'Could not load PW Backup batches.');
-      }
+      const data = await fastInstituteFetchJson<any>(
+        `/api/platform/pw-mirror/batches?${qs.toString()}`,
+        {
+          cacheKey: `pwm:batches:${selectedCategory}:${debouncedSearch}:p${targetPage}`,
+          headers: activeTok ? { 'x-pwm-token': activeTok } : undefined,
+          force: Boolean(activeTok),
+          persist: targetPage === 1 && !debouncedSearch && !activeTok,
+          label: 'PW Backup',
+        }
+      );
       const nextList: PwMirrorBatch[] = Array.isArray(data.batches) ? data.batches : [];
       setBatches((prev) => (append ? [...prev, ...nextList] : nextList));
       setPage(targetPage);
@@ -261,23 +265,24 @@ export const PwMirrorView: React.FC<PwMirrorViewProps> = ({ onPlayLecture }) => 
 
     try {
       const subjParam = subj._id || subj.slug;
-      const res = await instituteFetch(
+      const hdrs = buildMirrorHeaders();
+      const data = await fastInstituteFetchJson<any>(
         `/api/platform/pw-mirror/batch/${encodeURIComponent(batchId)}/topics?subjectId=${encodeURIComponent(
           subjParam
         )}&page=1`,
         {
-          headers: buildMirrorHeaders(),
+          cacheKey: `pwm:topics:${batchId}:${subjParam}:p1`,
+          headers: hdrs,
+          force: Boolean(hdrs),
+          persist: !hdrs,
+          label: 'PW Backup',
         }
       );
-      const data = await res.json();
-      if (!res.ok || !data?.success) {
-        if (data?.needsPwLogin || res.status === 401) {
-          setTopicsNeedsPwLogin(true);
-        }
-        throw new Error(data?.message || 'Could not load chapters for this subject.');
-      }
       setTopics(Array.isArray(data.topics) ? data.topics : []);
     } catch (err: any) {
+      if (err?.needsPwLogin || err?.status === 401) {
+        setTopicsNeedsPwLogin(true);
+      }
       setTopicsError(err?.message || 'Failed to load chapters.');
     } finally {
       setLoadingTopics(false);
@@ -296,13 +301,17 @@ export const PwMirrorView: React.FC<PwMirrorViewProps> = ({ onPlayLecture }) => 
     setLoadingSubjects(true);
 
     try {
-      const res = await instituteFetch(`/api/platform/pw-mirror/batch/${encodeURIComponent(batch.id)}/info`, {
-        headers: buildMirrorHeaders(),
-      });
-      const data = await res.json();
-      if (!res.ok || !data?.success) {
-        throw new Error(data?.message || 'Could not load PW Backup batch details.');
-      }
+      const hdrs = buildMirrorHeaders();
+      const data = await fastInstituteFetchJson<any>(
+        `/api/platform/pw-mirror/batch/${encodeURIComponent(batch.id)}/info`,
+        {
+          cacheKey: `pwm:info:${batch.id}`,
+          headers: hdrs,
+          force: Boolean(hdrs),
+          persist: !hdrs,
+          label: 'PW Backup',
+        }
+      );
       const list: BatchSubject[] = Array.isArray(data.subjects) ? data.subjects : [];
       const subBatches: any[] = Array.isArray(data.mahapackBatches) ? data.mahapackBatches : [];
       setSubjects(list);
@@ -333,25 +342,26 @@ export const PwMirrorView: React.FC<PwMirrorViewProps> = ({ onPlayLecture }) => 
 
     try {
       const subjParam = subj._id || subj.slug;
-      const res = await instituteFetch(
+      const hdrs = buildMirrorHeaders();
+      const data = await fastInstituteFetchJson<any>(
         `/api/platform/pw-mirror/batch/${encodeURIComponent(
           batchId
         )}/contents?subjectId=${encodeURIComponent(subjParam)}&topicId=${encodeURIComponent(
           topic._id
         )}&contentType=${encodeURIComponent(type)}&page=1`,
         {
-          headers: buildMirrorHeaders(),
+          cacheKey: `pwm:cnt:${batchId}:${subjParam}:${topic._id}:${type}:p1`,
+          headers: hdrs,
+          force: Boolean(hdrs),
+          persist: !hdrs,
+          label: 'PW Backup',
         }
       );
-      const data = await res.json();
-      if (!res.ok || !data?.success) {
-        if (data?.needsPwLogin || res.status === 401) {
-          setContentsNeedsPwLogin(true);
-        }
-        throw new Error(data?.message || 'Could not load chapter materials.');
-      }
       setContents(Array.isArray(data.items) ? data.items : []);
     } catch (err: any) {
+      if (err?.needsPwLogin || err?.status === 401) {
+        setContentsNeedsPwLogin(true);
+      }
       setContentsError(err?.message || 'Failed to load contents.');
     } finally {
       setLoadingContents(false);

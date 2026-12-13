@@ -31,6 +31,11 @@ import {
 } from 'lucide-react';
 import { NextToppersBatchItem, NextToppersContentItem } from '../types';
 import { openPdfViewer } from '../services/batchService';
+import {
+  fastInstituteFetchJson,
+  prefetchInstituteUrl,
+  setFastCached,
+} from '../services/instituteFastCache';
 import { instituteFetch } from '../services/instituteLockService';
 import { ActiveLectureInput } from './VideoPlayerView';
 import { StudyAiPanel } from './StudyAiPanel';
@@ -102,20 +107,8 @@ async function safeReadNtJson<T = any>(res: Response): Promise<T> {
 function prefetchNtOverview(courseId: string) {
   if (!courseId || ntClientOverviewCache.has(courseId) || ntClientPrefetchStarted.has(courseId)) return;
   ntClientPrefetchStarted.add(courseId);
-  instituteFetch(`/api/platform/next-toppers/course/${encodeURIComponent(courseId)}/overview`)
-    .then((r) => safeReadNtJson(r))
-    .then((ov) => {
-      if (ov?.success && ov?.contentTabId) {
-        ntClientOverviewCache.set(courseId, {
-          contentTabId: String(ov.contentTabId),
-          description: ov.description ? String(ov.description) : undefined,
-          validity: ov.validity ? String(ov.validity) : undefined,
-          price: typeof ov.price === 'number' ? ov.price : undefined,
-          mrp: typeof ov.mrp === 'number' ? ov.mrp : undefined,
-        });
-      }
-    })
-    .catch(() => {});
+  const url = `/api/platform/next-toppers/course/${encodeURIComponent(courseId)}/overview?includeRoot=1`;
+  prefetchInstituteUrl(url, { cacheKey: `nt:ov:${courseId}` });
 }
 
 function formatNtDuration(sec?: number): string {
@@ -337,19 +330,27 @@ export const NextToppersView: React.FC<NextToppersViewProps> = ({
   const loadBatches = async () => {
     if (!ntClientBatchesCache) setLoadingBatches(true);
     setBatchesError(null);
-    try {
-      const res = await instituteFetch('/api/platform/next-toppers/batches');
-      const data = await safeReadNtJson(res);
-      if (!res.ok || !data?.success) {
-        throw new Error(data?.message || 'Could not load Next Toppers batches.');
-      }
-      const rawNext: NextToppersBatchItem[] = Array.isArray(data.batches) ? data.batches : [];
+    const dedupeList = (rawNext: NextToppersBatchItem[]) => {
       const seenBatchIds = new Set<string>();
-      const next = rawNext.filter((b) => {
+      return rawNext.filter((b) => {
         if (!b?.id || seenBatchIds.has(b.id)) return false;
         seenBatchIds.add(b.id);
         return true;
       });
+    };
+    try {
+      const data = await fastInstituteFetchJson<any>('/api/platform/next-toppers/batches', {
+        cacheKey: 'nt:batches:v1',
+        label: 'Next Toppers',
+        onBackgroundUpdate: (fresh) => {
+          if (Array.isArray(fresh?.batches)) {
+            const clean = dedupeList(fresh.batches);
+            ntClientBatchesCache = clean;
+            setBatches(clean);
+          }
+        },
+      });
+      const next = dedupeList(Array.isArray(data.batches) ? data.batches : []);
       ntClientBatchesCache = next;
       setBatches(next);
     } catch (err: any) {
@@ -429,17 +430,18 @@ export const NextToppersView: React.FC<NextToppersViewProps> = ({
     setActionMsg(null);
 
     try {
-      const res = await instituteFetch(
+      const data = await fastInstituteFetchJson<any>(
         `/api/platform/next-toppers/course/${encodeURIComponent(
           courseId
         )}/content?tabId=${encodeURIComponent(tabId)}&folderId=${encodeURIComponent(
           folderId
-        )}&page=${targetPage}`
+        )}&page=${targetPage}`,
+        {
+          cacheKey: `nt:cnt:${cacheKey}:p${targetPage}`,
+          persist: targetPage === 1 && !append,
+          label: 'Next Toppers',
+        }
       );
-      const data = await safeReadNtJson(res);
-      if (!res.ok || !data?.success) {
-        throw new Error(data?.message || 'Failed to load batch content.');
-      }
       const nextItems: NextToppersContentItem[] = Array.isArray(data.items) ? data.items : [];
       const dedupeItems = (list: NextToppersContentItem[]) => {
         const seen = new Set<string>();
@@ -493,11 +495,14 @@ export const NextToppersView: React.FC<NextToppersViewProps> = ({
     setLoadingContent(true);
 
     try {
-      const ovRes = await instituteFetch(
-        `/api/platform/next-toppers/course/${encodeURIComponent(batch.id)}/overview`
+      const ovData = await fastInstituteFetchJson<any>(
+        `/api/platform/next-toppers/course/${encodeURIComponent(batch.id)}/overview?includeRoot=1`,
+        {
+          cacheKey: `nt:ov:${batch.id}`,
+          label: 'Next Toppers',
+        }
       );
-      const ovData = await safeReadNtJson(ovRes);
-      if (!ovRes.ok || !ovData?.success || !ovData?.contentTabId) {
+      if (!ovData?.contentTabId) {
         throw new Error(ovData?.message || 'Course content is not available yet.');
       }
       const meta: NtOverviewMeta = {
@@ -510,6 +515,28 @@ export const NextToppersView: React.FC<NextToppersViewProps> = ({
       ntClientOverviewCache.set(batch.id, meta);
       setActiveOverview(meta);
       setContentTabId(meta.contentTabId);
+
+      if (ovData.rootContent?.success && Array.isArray(ovData.rootContent.items)) {
+        const seen = new Set<string>();
+        const cleanPage1 = (ovData.rootContent.items as NextToppersContentItem[]).filter((it) => {
+          const k = String(it?.id || '');
+          if (!k || seen.has(k)) return false;
+          seen.add(k);
+          return true;
+        });
+        const rootCacheKey = `${batch.id}:${meta.contentTabId}:0`;
+        ntClientFolderCache.set(rootCacheKey, {
+          items: cleanPage1,
+          hasMore: Boolean(ovData.rootContent.hasMore),
+        });
+        setFastCached(`nt:cnt:${rootCacheKey}:p1`, ovData.rootContent, true);
+        setItems(cleanPage1);
+        setPage(1);
+        setHasMore(Boolean(ovData.rootContent.hasMore));
+        setLoadingContent(false);
+        return;
+      }
+
       await loadFolderItems(batch.id, meta.contentTabId, '0', 1, false);
     } catch (err: any) {
       setContentError(err?.message || 'Could not open this batch.');

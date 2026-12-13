@@ -477,19 +477,61 @@ export function prefetchBatch(batchId: string): void {
   });
 }
 
+const topicsCache = new Map<string, { data: { topics: BatchTopic[]; paginate: any }; savedAt: number }>();
+const topicsInFlight = new Map<string, Promise<{ topics: BatchTopic[]; paginate: any }>>();
+const contentsCache = new Map<string, { data: { items: Array<BatchVideoItem | BatchNoteItem | any>; paginate: any }; savedAt: number }>();
+const contentsInFlight = new Map<string, Promise<{ items: Array<BatchVideoItem | BatchNoteItem | any>; paginate: any }>>();
+const TOPICS_CONTENTS_FRESH_MS = 2 * 60 * 1000;
+const TOPICS_CONTENTS_STALE_MS = 30 * 60 * 1000;
+
 export async function fetchSubjectTopics(
   batchId: string,
   subjectSlug: string,
   page = 1
 ): Promise<{ topics: BatchTopic[]; paginate: any }> {
-  const res = await fetchWithRetry(
-    `/api/topics/${encodeURIComponent(batchId)}/${encodeURIComponent(subjectSlug)}?page=${page}`,
-    { headers: getPwRequestHeaders() }
-  );
-  if (!res.ok) {
-    throw await buildApiError(res, 'Failed to load chapters');
+  const tokenKey = getPwAccessToken() ? 'u' : 'g';
+  const cacheKey = `${batchId}:${subjectSlug}:${page}:${tokenKey}`;
+  const cached = topicsCache.get(cacheKey);
+  if (cached && Date.now() - cached.savedAt < TOPICS_CONTENTS_STALE_MS) {
+    if (Date.now() - cached.savedAt >= TOPICS_CONTENTS_FRESH_MS && !topicsInFlight.has(cacheKey)) {
+      void fetchSubjectTopicsFresh(batchId, subjectSlug, page, cacheKey).catch(() => {});
+    }
+    return cached.data;
   }
-  return res.json();
+  return fetchSubjectTopicsFresh(batchId, subjectSlug, page, cacheKey);
+}
+
+async function fetchSubjectTopicsFresh(
+  batchId: string,
+  subjectSlug: string,
+  page: number,
+  cacheKey: string
+): Promise<{ topics: BatchTopic[]; paginate: any }> {
+  const existing = topicsInFlight.get(cacheKey);
+  if (existing) return existing;
+
+  const flight = (async () => {
+    const res = await fetchWithRetry(
+      `/api/topics/${encodeURIComponent(batchId)}/${encodeURIComponent(subjectSlug)}?page=${page}`,
+      { headers: getPwRequestHeaders() }
+    );
+    if (!res.ok) {
+      throw await buildApiError(res, 'Failed to load chapters');
+    }
+    const data = await res.json();
+    topicsCache.set(cacheKey, { data, savedAt: Date.now() });
+    return data;
+  })().finally(() => {
+    topicsInFlight.delete(cacheKey);
+  });
+
+  topicsInFlight.set(cacheKey, flight);
+  return flight;
+}
+
+export function prefetchSubjectTopics(batchId: string, subjectSlug: string): void {
+  if (!batchId || !subjectSlug) return;
+  fetchSubjectTopics(batchId, subjectSlug, 1).catch(() => {});
 }
 
 export async function fetchTopicContents(
@@ -499,19 +541,51 @@ export async function fetchTopicContents(
   contentType: 'videos' | 'notes' | 'DppNotes' | 'DppVideos' | 'DppQuiz' = 'videos',
   page = 1
 ): Promise<{ items: Array<BatchVideoItem | BatchNoteItem | any>; paginate: any }> {
-  const params = new URLSearchParams({
-    topicId,
-    contentType,
-    page: String(page),
-  });
-  const res = await fetchWithRetry(
-    `/api/contents/${encodeURIComponent(batchId)}/${encodeURIComponent(subjectSlug)}?${params.toString()}`,
-    { headers: getPwRequestHeaders() }
-  );
-  if (!res.ok) {
-    throw await buildApiError(res, 'Failed to load contents');
+  const tokenKey = getPwAccessToken() ? 'u' : 'g';
+  const cacheKey = `${batchId}:${subjectSlug}:${topicId}:${contentType}:${page}:${tokenKey}`;
+  const cached = contentsCache.get(cacheKey);
+  if (cached && Date.now() - cached.savedAt < TOPICS_CONTENTS_STALE_MS) {
+    if (Date.now() - cached.savedAt >= TOPICS_CONTENTS_FRESH_MS && !contentsInFlight.has(cacheKey)) {
+      void fetchTopicContentsFresh(batchId, subjectSlug, topicId, contentType, page, cacheKey).catch(() => {});
+    }
+    return cached.data;
   }
-  return res.json();
+  return fetchTopicContentsFresh(batchId, subjectSlug, topicId, contentType, page, cacheKey);
+}
+
+async function fetchTopicContentsFresh(
+  batchId: string,
+  subjectSlug: string,
+  topicId: string,
+  contentType: 'videos' | 'notes' | 'DppNotes' | 'DppVideos' | 'DppQuiz',
+  page: number,
+  cacheKey: string
+): Promise<{ items: Array<BatchVideoItem | BatchNoteItem | any>; paginate: any }> {
+  const existing = contentsInFlight.get(cacheKey);
+  if (existing) return existing;
+
+  const flight = (async () => {
+    const params = new URLSearchParams({
+      topicId,
+      contentType,
+      page: String(page),
+    });
+    const res = await fetchWithRetry(
+      `/api/contents/${encodeURIComponent(batchId)}/${encodeURIComponent(subjectSlug)}?${params.toString()}`,
+      { headers: getPwRequestHeaders() }
+    );
+    if (!res.ok) {
+      throw await buildApiError(res, 'Failed to load contents');
+    }
+    const data = await res.json();
+    contentsCache.set(cacheKey, { data, savedAt: Date.now() });
+    return data;
+  })().finally(() => {
+    contentsInFlight.delete(cacheKey);
+  });
+
+  contentsInFlight.set(cacheKey, flight);
+  return flight;
 }
 
 export async function fetchTodaySchedule(batchId: string): Promise<TodayScheduleResponse> {

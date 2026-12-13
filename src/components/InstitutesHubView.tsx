@@ -1,7 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { BookOpen, Bot, ExternalLink, GraduationCap, Layers, Lock, Search } from 'lucide-react';
 import { INSTITUTE_PORTALS } from '../data/institutePortals';
-import { getUnlockedPortalUrl, lockInstitutes } from '../services/instituteLockService';
+import {
+  prefetchInstituteUrl,
+  warmupAllInstitutesClient,
+} from '../services/instituteFastCache';
+import { getUnlockedPortalUrl, isInstituteUnlocked, lockInstitutes } from '../services/instituteLockService';
 import { NavTab } from '../types';
 
 interface InstitutesHubViewProps {
@@ -10,6 +14,18 @@ interface InstitutesHubViewProps {
   onOpenPwMirror?: () => void;
   onOpenSelectionWay?: () => void;
   onSelectTab?: (tab: NavTab) => void;
+}
+
+function getPrefetchUrlForPortal(internalTab?: NavTab): string {
+  if (!internalTab || !isInstituteUnlocked()) return '';
+  if (internalTab === 'next-toppers') return '/api/platform/next-toppers/batches';
+  if (internalTab === 'pw-mirror') return '/api/platform/pw-mirror/batches?page=1&limit=24&search=&category=All';
+  if (internalTab === 'books') return '/api/platform/books';
+  if (internalTab.startsWith('inst-')) {
+    const instId = internalTab.slice(5);
+    return `/api/platform/institute/${encodeURIComponent(instId)}/batches`;
+  }
+  return '';
 }
 
 export const InstitutesHubView: React.FC<InstitutesHubViewProps> = ({
@@ -21,6 +37,10 @@ export const InstitutesHubView: React.FC<InstitutesHubViewProps> = ({
 }) => {
   const [query, setQuery] = useState('');
   const [brokenLogos, setBrokenLogos] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    warmupAllInstitutesClient();
+  }, []);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -91,10 +111,17 @@ export const InstitutesHubView: React.FC<InstitutesHubViewProps> = ({
               : portal.internalTab === 'selection-way-ai' || portal.internalTab === 'inst-selection-way'
               ? Bot
               : GraduationCap;
+          const prefetchUrl = getPrefetchUrlForPortal(portal.internalTab);
 
           return (
             <div
               key={portal.id}
+              onMouseEnter={() => {
+                if (prefetchUrl) prefetchInstituteUrl(prefetchUrl);
+              }}
+              onTouchStart={() => {
+                if (prefetchUrl) prefetchInstituteUrl(prefetchUrl);
+              }}
               className="flex flex-col justify-between gap-4 rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4 sm:p-5 shadow-[var(--card-shadow)] hover:border-[var(--primary-color)]/50 transition"
             >
               <div className="flex items-start gap-3.5">

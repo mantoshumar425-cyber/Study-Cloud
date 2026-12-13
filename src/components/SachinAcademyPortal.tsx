@@ -24,6 +24,7 @@ import {
   Video,
 } from 'lucide-react';
 import { openPdfViewer } from '../services/batchService';
+import { fastInstituteFetchJson, setFastCached } from '../services/instituteFastCache';
 import { instituteFetch } from '../services/instituteLockService';
 import { openLectureDownloadModal } from '../services/lectureDownloadManager';
 import {
@@ -232,13 +233,17 @@ export const SachinAcademyPortal: React.FC<SachinAcademyPortalProps> = ({ onPlay
     setLoadingBatches(true);
     setBatchesError(null);
     try {
-      const res = await instituteFetch(
-        `/api/platform/institute/sachin-academy/batches${force ? '?refresh=1' : ''}`
+      const data = await fastInstituteFetchJson<any>(
+        `/api/platform/institute/sachin-academy/batches${force ? '?refresh=1' : ''}`,
+        {
+          cacheKey: 'sa:batches:v1',
+          force,
+          label: 'Sachin Academy',
+          onBackgroundUpdate: (fresh) => {
+            if (Array.isArray(fresh?.batches)) setBatches(fresh.batches);
+          },
+        }
       );
-      const data = await safeJson(res);
-      if (!res.ok || !data?.success) {
-        throw new Error(data?.message || 'Could not load Sachin Academy batches.');
-      }
       setBatches(Array.isArray(data.batches) ? data.batches : []);
     } catch (err: any) {
       setBatchesError(err?.message || 'Could not sync Sachin Academy batches.');
@@ -259,20 +264,17 @@ export const SachinAcademyPortal: React.FC<SachinAcademyPortalProps> = ({ onPlay
     setLoadingContent(true);
     setContentError(null);
     try {
-      const res = await instituteFetch(
+      const data = await fastInstituteFetchJson<any>(
         `/api/platform/institute/sachin-academy/course/${encodeURIComponent(
           courseId
         )}/content?tabId=${encodeURIComponent(tabId)}&folderId=${encodeURIComponent(
           folderId
-        )}&page=1`
+        )}&page=1`,
+        {
+          cacheKey: `sa:cnt:${courseId}:${tabId}:${folderId}`,
+          label: 'Sachin Academy',
+        }
       );
-      const data = await safeJson(res);
-      if (!res.ok || !data?.success) {
-        throw new Error(
-          data?.message ||
-            'Sachin Academy ka upstream lecture token abhi expired hai. Niche Sachin Academy AI ya Mock Test use karein.'
-        );
-      }
       setItems(Array.isArray(data.items) ? data.items : []);
     } catch (err: any) {
       setContentError(
@@ -290,17 +292,25 @@ export const SachinAcademyPortal: React.FC<SachinAcademyPortalProps> = ({ onPlay
     setLoadingContent(true);
     setContentError(null);
     try {
-      const ovRes = await instituteFetch(
-        `/api/platform/institute/sachin-academy/course/${encodeURIComponent(batch.id)}/overview`
+      const ovData = await fastInstituteFetchJson<any>(
+        `/api/platform/institute/sachin-academy/course/${encodeURIComponent(batch.id)}/overview?includeRoot=1`,
+        {
+          cacheKey: `sa:ov:${batch.id}`,
+          label: 'Sachin Academy',
+        }
       );
-      const ovData = await safeJson(ovRes);
-      if (!ovRes.ok || !ovData?.success) {
-        throw new Error(ovData?.message || 'Batch content unavailable right now.');
-      }
       const tabId = String(ovData.contentTabId || 'sachin-academy');
       const rootId = String(ovData.rootFolderId || '0');
       setContentTabId(tabId);
       setFolderStack([{ id: rootId, title: batch.title }]);
+      if (ovData.rootContent?.success && Array.isArray(ovData.rootContent.items)) {
+        if (ovData.rootContent.items.length > 0) {
+          setFastCached(`sa:cnt:${batch.id}:${tabId}:${rootId}`, ovData.rootContent, true);
+        }
+        setItems(ovData.rootContent.items);
+        setLoadingContent(false);
+        return;
+      }
       await loadFolderItems(batch.id, tabId, rootId);
     } catch (err: any) {
       setContentError(err?.message || 'Could not open this Sachin Academy batch.');

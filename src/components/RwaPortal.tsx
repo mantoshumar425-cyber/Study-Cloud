@@ -27,6 +27,7 @@ import {
   Video,
 } from 'lucide-react';
 import { openPdfViewer } from '../services/batchService';
+import { fastInstituteFetchJson, setFastCached } from '../services/instituteFastCache';
 import { instituteFetch } from '../services/instituteLockService';
 import { openLectureDownloadModal } from '../services/lectureDownloadManager';
 import {
@@ -239,13 +240,17 @@ export const RwaPortal: React.FC<RwaPortalProps> = ({ onPlayLecture }) => {
     setLoadingBatches(true);
     setBatchesError(null);
     try {
-      const res = await instituteFetch(
-        `/api/platform/institute/rwa/batches${force ? '?refresh=1' : ''}`
+      const data = await fastInstituteFetchJson<any>(
+        `/api/platform/institute/rwa/batches${force ? '?refresh=1' : ''}`,
+        {
+          cacheKey: 'rwa:batches:v1',
+          force,
+          label: 'RWA',
+          onBackgroundUpdate: (fresh) => {
+            if (Array.isArray(fresh?.batches)) setBatches(fresh.batches);
+          },
+        }
       );
-      const data = await safeJson(res);
-      if (!res.ok || !data?.success) {
-        throw new Error(data?.message || 'Could not load RWA batches.');
-      }
       setBatches(Array.isArray(data.batches) ? data.batches : []);
     } catch (err: any) {
       setBatchesError(err?.message || 'RWA batches sync failed.');
@@ -275,21 +280,23 @@ export const RwaPortal: React.FC<RwaPortalProps> = ({ onPlayLecture }) => {
     try {
       const headers: Record<string, string> = {};
       if (rwaToken) headers['x-rwa-token'] = rwaToken;
-      const res = await instituteFetch(
+      const data = await fastInstituteFetchJson<any>(
         `/api/platform/institute/rwa/course/${encodeURIComponent(
           courseId
         )}/content?tabId=${encodeURIComponent(tabId)}&folderId=${encodeURIComponent(
           folderId
         )}&page=1`,
-        { headers }
+        {
+          cacheKey: `rwa:cnt:${courseId}:${tabId}:${folderId}`,
+          headers: Object.keys(headers).length > 0 ? headers : undefined,
+          force: Boolean(rwaToken),
+          persist: !rwaToken,
+          label: 'RWA',
+        }
       );
-      const data = await safeJson(res);
-      if (!res.ok || !data?.success) {
-        if (data?.requiresAuth) setShowOtpBox(true);
-        throw new Error(data?.message || 'Could not load RWA folder items.');
-      }
       setItems(Array.isArray(data.items) ? data.items : []);
     } catch (err: any) {
+      if (err?.requiresAuth) setShowOtpBox(true);
       setContentError(err?.message || 'Failed to load batch content.');
     } finally {
       setLoadingContent(false);
@@ -302,14 +309,30 @@ export const RwaPortal: React.FC<RwaPortalProps> = ({ onPlayLecture }) => {
     setLoadingContent(true);
     setContentError(null);
     try {
-      const ovRes = await instituteFetch(
-        `/api/platform/institute/rwa/course/${encodeURIComponent(batch.id)}/overview`
+      const headers: Record<string, string> = {};
+      if (rwaToken) headers['x-rwa-token'] = rwaToken;
+      const ovData = await fastInstituteFetchJson<any>(
+        `/api/platform/institute/rwa/course/${encodeURIComponent(batch.id)}/overview?includeRoot=1`,
+        {
+          cacheKey: `rwa:ov:${batch.id}`,
+          headers: Object.keys(headers).length > 0 ? headers : undefined,
+          force: Boolean(rwaToken),
+          persist: !rwaToken,
+          label: 'RWA',
+        }
       );
-      const ovData = await safeJson(ovRes);
       const tabId = String(ovData?.contentTabId || 'rwa');
       const rootId = String(ovData?.rootFolderId || '0');
       setContentTabId(tabId);
       setFolderStack([{ id: rootId, title: batch.title }]);
+      if (ovData?.rootContent?.success && Array.isArray(ovData.rootContent.items)) {
+        if (!rwaToken && ovData.rootContent.items.length > 0) {
+          setFastCached(`rwa:cnt:${batch.id}:${tabId}:${rootId}`, ovData.rootContent, true);
+        }
+        setItems(ovData.rootContent.items);
+        setLoadingContent(false);
+        return;
+      }
       await loadFolderItems(batch.id, tabId, rootId);
     } catch (err: any) {
       setContentError(err?.message || 'Could not open this RWA course.');

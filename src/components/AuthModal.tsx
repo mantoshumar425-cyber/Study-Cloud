@@ -121,9 +121,9 @@ export const AuthModal: React.FC = () => {
     if (code.includes('popup-closed-by-user')) {
       return 'Google sign-in popup was closed before completing login.';
     }
-    if (code.includes('unauthorized-domain')) {
+    if (code.includes('unauthorized-domain') || code.includes('invalid-app-credential')) {
       const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
-      return `Domain "${host}" is not yet authorized in Firebase Console (${FIREBASE_PROJECT_ID} -> Authentication -> Settings -> Authorized domains).`;
+      return `Domain "${host}" ko Firebase Console (${FIREBASE_PROJECT_ID} -> Authentication -> Settings -> Authorized domains) me add karein aur Phone Sign-In ON karein taaki SMS OTP deliver ho sake.`;
     }
     return raw;
   };

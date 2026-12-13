@@ -1173,7 +1173,25 @@ export function attachPlatformWebSocketServer(httpServer: http.Server): Platform
   };
 }
 
-export function registerPlatformRoutes(app: express.Application, wsHub: PlatformWsHub) {
+export interface PwDirectHelpers {
+  getBatchesRaw: () => Promise<any>;
+  getBatchInfo: (batchId: string, userToken: string) => Promise<{ status: number; payload: any }>;
+  getTopics: (batchId: string, subjectId: string, page: string, userToken: string) => Promise<{ status: number; payload: any }>;
+  getContents: (
+    batchId: string,
+    subjectId: string,
+    topicId: string,
+    contentType: string,
+    page: string,
+    userToken: string
+  ) => Promise<{ status: number; payload: any }>;
+}
+
+export function registerPlatformRoutes(
+  app: express.Application,
+  wsHub: PlatformWsHub,
+  pwDirect?: PwDirectHelpers
+) {
   const requireFirebaseUser = async (
     req: express.Request,
     res: express.Response,
@@ -2260,9 +2278,10 @@ export function registerPlatformRoutes(app: express.Application, wsHub: Platform
     return flight;
   };
 
-  // Warm Next Toppers batches catalog right after startup so first open is instant
+  // Warm Next Toppers batches & Study Books catalogs right after startup so first open is instant
   setTimeout(() => {
     void fetchNtBatchesCatalog();
+    void fetchStudyBooksCatalog();
   }, 1200);
 
   app.get('/api/platform/next-toppers/batches', requireInstituteUnlock, async (_req, res) => {
@@ -2277,20 +2296,31 @@ export function registerPlatformRoutes(app: express.Application, wsHub: Platform
 
   app.get('/api/platform/next-toppers/course/:courseId/overview', requireInstituteUnlock, async (req, res) => {
     const courseId = String(req.params.courseId || '').trim();
+    const includeRoot = String(req.query.includeRoot || '') === '1';
     if (!/^\d{1,10}$/.test(courseId)) {
       return res.status(400).json({ success: false, message: 'Invalid courseId.' });
     }
     const cacheKey = `nt:ov:${courseId}`;
+
+    const attachRootIfRequested = async (overviewPayload: any) => {
+      const tabId = String(overviewPayload?.contentTabId || '').trim();
+      if (!tabId) return overviewPayload;
+      if (includeRoot) {
+        const rootContent = await getOrFetchNtContent(courseId, tabId, '0', 1).catch(() => null);
+        return rootContent ? { ...overviewPayload, rootContent } : overviewPayload;
+      }
+      void getOrFetchNtContent(courseId, tabId, '0', 1).catch(() => {});
+      return overviewPayload;
+    };
+
     const mem = ntGenericCache.get(cacheKey);
     if (mem) {
       if (Date.now() - mem.savedAt >= NT_OVERVIEW_FRESH_MS) {
         void fetchNtOverviewFromUpstream(courseId).catch(() => {});
       }
-      if (mem.data?.contentTabId) {
-        void getOrFetchNtContent(courseId, mem.data.contentTabId, '0', 1).catch(() => {});
-      }
+      const responsePayload = await attachRootIfRequested(mem.data);
       res.setHeader('Cache-Control', 'public, max-age=180, stale-while-revalidate=600');
-      return res.json(mem.data);
+      return res.json(responsePayload);
     }
 
     const vaulted = readVaultJson<any>(cacheKey, NT_OVERVIEW_STALE_MS);
@@ -2299,17 +2329,16 @@ export function registerPlatformRoutes(app: express.Application, wsHub: Platform
       if (Date.now() - vaulted.savedAt >= NT_OVERVIEW_FRESH_MS) {
         void fetchNtOverviewFromUpstream(courseId).catch(() => {});
       }
-      if (vaulted.data?.contentTabId) {
-        void getOrFetchNtContent(courseId, vaulted.data.contentTabId, '0', 1).catch(() => {});
-      }
+      const responsePayload = await attachRootIfRequested(vaulted.data);
       res.setHeader('Cache-Control', 'public, max-age=180, stale-while-revalidate=600');
-      return res.json(vaulted.data);
+      return res.json(responsePayload);
     }
 
     try {
       const payload = await fetchNtOverviewFromUpstream(courseId);
+      const responsePayload = await attachRootIfRequested(payload);
       res.setHeader('Cache-Control', 'public, max-age=180, stale-while-revalidate=600');
-      return res.json(payload);
+      return res.json(responsePayload);
     } catch {
       return res.status(502).json({ success: false, message: 'Failed to reach Next Toppers course overview.' });
     }
@@ -2460,11 +2489,12 @@ export function registerPlatformRoutes(app: express.Application, wsHub: Platform
   // 13. PW Backup / PW Mirror Portal In-App Integration Routes
   const PW_MIRROR_BASE = 'https://physicswallah.studybeepro.in';
   const pwMirrorCache = new Map<string, { data: any; savedAt: number }>();
+  const pwMirrorInFlight = new Map<string, Promise<any>>();
   const pwMirrorSubBatchesMap = new Map<string, any[]>();
-
-  function getLocalServerPort(): number {
-    return Number(process.env.PORT) || 3000;
-  }
+  const PWM_CATALOG_FRESH_MS = 10 * 60 * 1000;
+  const PWM_CATALOG_STALE_MS = 24 * 60 * 60 * 1000;
+  const PWM_DATA_FRESH_MS = 3 * 60 * 1000;
+  const PWM_DATA_STALE_MS = 6 * 60 * 60 * 1000;
 
   function extractUpstreamCookies(res: Response): string {
     const rawCookies: string[] =
@@ -2558,11 +2588,120 @@ export function registerPlatformRoutes(app: express.Application, wsHub: Platform
     const res = await fetch(`${PW_MIRROR_BASE}${upstreamPath}`, {
       ...init,
       headers,
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(9500),
     });
-    const json = (await res.json().catch(() => null)) as any;
+    const text = await res.text().catch(() => '');
+    const trimmed = text.trim();
+    let json: any = null;
+    if (trimmed && !trimmed.startsWith('<')) {
+      try {
+        json = JSON.parse(trimmed);
+      } catch {
+        json = null;
+      }
+    }
     return { ok: res.ok && json !== null, status: res.status, json };
   }
+
+  async function refreshPwMirrorCatalogFresh(): Promise<any[]> {
+    const existing = pwMirrorInFlight.get('catalog_all');
+    if (existing) return existing;
+
+    const flight = (async () => {
+      const [spAllResult, localResult] = await Promise.allSettled([
+        fetch('https://pw.studyparcham.in/data/allbatches.json', {
+          headers: {
+            'User-Agent': 'Mozilla/5.0 StudyCloud/2.0',
+            Referer: 'https://pw.studyparcham.in/',
+          },
+          signal: AbortSignal.timeout(10000),
+        }).then(async (r) => {
+          if (!r.ok) return null;
+          const t = await r.text().catch(() => '');
+          return t.trim().startsWith('<') ? null : JSON.parse(t);
+        }),
+        pwDirect?.getBatchesRaw ? pwDirect.getBatchesRaw() : Promise.resolve(null),
+      ]);
+
+      const spAllJson = spAllResult.status === 'fulfilled' ? (spAllResult.value as any) : null;
+      const localJson = localResult.status === 'fulfilled' ? (localResult.value as any) : null;
+
+      const seen = new Set<string>();
+      const verifiedPrimary: any[] = [];
+      const secondaryRest: any[] = [];
+
+      const isPassOrTestPlaceholder = (b: any) =>
+        /\b(pass|test series|prelims test)\b/i.test(String(b?.title || '')) &&
+        String(b?.batchType || '') !== 'E_BATCH';
+
+      const spAllBatches = Array.isArray(spAllJson?.batches)
+        ? spAllJson.batches
+        : Array.isArray(spAllJson)
+        ? spAllJson
+        : [];
+      for (const item of spAllBatches) {
+        const norm = normalizePwMirrorBatch(item, 'backup', true);
+        if (!norm || seen.has(norm.id)) continue;
+        seen.add(norm.id);
+        if (isPassOrTestPlaceholder(norm)) {
+          secondaryRest.push(norm);
+        } else {
+          verifiedPrimary.push(norm);
+        }
+      }
+
+      const localCombined = [
+        ...(Array.isArray(localJson?.data)
+          ? localJson.data.map((b: any) => ({ ...b, isVidyapeeth: false }))
+          : []),
+        ...(Array.isArray(localJson?.vidyapeeth_batches)
+          ? localJson.vidyapeeth_batches.map((b: any) => ({ ...b, isVidyapeeth: true }))
+          : []),
+      ];
+      for (const item of localCombined) {
+        const norm = normalizePwMirrorBatch(item, 'backup', false);
+        if (!norm || seen.has(norm.id)) continue;
+        seen.add(norm.id);
+        secondaryRest.push(norm);
+      }
+
+      const combined = [...verifiedPrimary, ...secondaryRest];
+      if (combined.length > 0) {
+        pwMirrorCache.set('catalog_all', { data: combined, savedAt: Date.now() });
+        writeVaultJson('pwm:catalog_all', combined);
+      }
+      return combined;
+    })().finally(() => {
+      pwMirrorInFlight.delete('catalog_all');
+    });
+
+    pwMirrorInFlight.set('catalog_all', flight);
+    return flight;
+  }
+
+  async function getPwMirrorCatalogSwr(): Promise<any[]> {
+    const mem = pwMirrorCache.get('catalog_all');
+    if (mem && Array.isArray(mem.data) && mem.data.length > 0) {
+      if (Date.now() - mem.savedAt >= PWM_CATALOG_FRESH_MS) {
+        void refreshPwMirrorCatalogFresh().catch(() => {});
+      }
+      return mem.data;
+    }
+    const vaulted = readVaultJson<any[]>('pwm:catalog_all', PWM_CATALOG_STALE_MS);
+    if (vaulted?.data && Array.isArray(vaulted.data) && vaulted.data.length > 0) {
+      pwMirrorCache.set('catalog_all', { data: vaulted.data, savedAt: vaulted.savedAt });
+      if (Date.now() - vaulted.savedAt >= PWM_CATALOG_FRESH_MS) {
+        void refreshPwMirrorCatalogFresh().catch(() => {});
+      }
+      return vaulted.data;
+    }
+    return refreshPwMirrorCatalogFresh();
+  }
+
+  // Warm PW Backup catalog shortly after boot so first open works instantly without cold wait
+  setTimeout(() => {
+    void getPwMirrorCatalogSwr().catch(() => {});
+  }, 1500);
 
   app.post('/api/platform/pw-mirror/auth/send-otp', requireInstituteUnlock, async (req, res) => {
     const rawPhone = String(req.body?.phoneNumber || req.body?.phone || '').replace(/\D/g, '');
@@ -2687,73 +2826,9 @@ export function registerPlatformRoutes(app: express.Application, wsHub: Platform
       }
     }
 
-    // 2. Built-in PW Backup catalog: prioritize verified active StudyParcham batches first,
-    //    then merge the full 19k+ /api/batches catalog so all batches remain searchable.
+    // 2. Built-in PW Backup catalog with SWR + direct in-process batches helper (zero localhost loopback)
     try {
-      let allList = pwMirrorCache.get('catalog_all')?.data as any[] | undefined;
-      const cachedAt = pwMirrorCache.get('catalog_all')?.savedAt || 0;
-      if (!allList || Date.now() - cachedAt > 10 * 60 * 1000) {
-        const [spAllResult, localResult] = await Promise.allSettled([
-          fetch('https://pw.studyparcham.in/data/allbatches.json', {
-            headers: {
-              'User-Agent': 'Mozilla/5.0 StudyCloud/2.0',
-              Referer: 'https://pw.studyparcham.in/',
-            },
-            signal: AbortSignal.timeout(12000),
-          }).then((r) => (r.ok ? r.json() : null)),
-          fetch(`http://127.0.0.1:${getLocalServerPort()}/api/batches`, {
-            signal: AbortSignal.timeout(10000),
-          }).then((r) => (r.ok ? r.json() : null)),
-        ]);
-
-        const spAllJson = spAllResult.status === 'fulfilled' ? (spAllResult.value as any) : null;
-        const localJson = localResult.status === 'fulfilled' ? (localResult.value as any) : null;
-
-        const seen = new Set<string>();
-        const verifiedPrimary: any[] = [];
-        const secondaryRest: any[] = [];
-
-        const isPassOrTestPlaceholder = (b: any) =>
-          /\b(pass|test series|prelims test)\b/i.test(String(b?.title || '')) &&
-          String(b?.batchType || '') !== 'E_BATCH';
-
-        const spAllBatches = Array.isArray(spAllJson?.batches)
-          ? spAllJson.batches
-          : Array.isArray(spAllJson)
-          ? spAllJson
-          : [];
-        for (const item of spAllBatches) {
-          const norm = normalizePwMirrorBatch(item, 'backup', true);
-          if (!norm || seen.has(norm.id)) continue;
-          seen.add(norm.id);
-          if (isPassOrTestPlaceholder(norm)) {
-            secondaryRest.push(norm);
-          } else {
-            verifiedPrimary.push(norm);
-          }
-        }
-
-        const localCombined = [
-          ...(Array.isArray(localJson?.data)
-            ? localJson.data.map((b: any) => ({ ...b, isVidyapeeth: false }))
-            : []),
-          ...(Array.isArray(localJson?.vidyapeeth_batches)
-            ? localJson.vidyapeeth_batches.map((b: any) => ({ ...b, isVidyapeeth: true }))
-            : []),
-        ];
-        for (const item of localCombined) {
-          const norm = normalizePwMirrorBatch(item, 'backup', false);
-          if (!norm || seen.has(norm.id)) continue;
-          seen.add(norm.id);
-          secondaryRest.push(norm);
-        }
-
-        allList = [...verifiedPrimary, ...secondaryRest];
-        if (allList.length > 0) {
-          pwMirrorCache.set('catalog_all', { data: allList, savedAt: Date.now() });
-        }
-      }
-
+      const allList = await getPwMirrorCatalogSwr();
       const q = search.toLowerCase();
       const filtered = (allList || []).filter((b) => {
         if (!matchesPwMirrorCategory(b, category)) return false;
@@ -2768,6 +2843,7 @@ export function registerPlatformRoutes(app: express.Application, wsHub: Platform
 
       const start = (page - 1) * limit;
       const paged = filtered.slice(start, start + limit);
+      res.setHeader('Cache-Control', 'public, max-age=120, stale-while-revalidate=600');
       return res.json({
         success: true,
         source: 'backup',
@@ -2815,43 +2891,90 @@ export function registerPlatformRoutes(app: express.Application, wsHub: Platform
       }
     }
 
-    try {
-      const localRes = await fetch(
-        `http://127.0.0.1:${getLocalServerPort()}/api/batch/${encodeURIComponent(batchId)}`,
-        {
-          headers: pwToken ? { 'x-pw-token': pwToken } : undefined,
-          signal: AbortSignal.timeout(12000),
+    if (!pwDirect) {
+      return res.status(502).json({ success: false, message: 'PW Backup service unavailable.' });
+    }
+
+    const fetchInfoFresh = async () => {
+      const flightKey = `pwm:info:${batchId}:${pwToken ? 'auth' : 'pub'}`;
+      const existing = pwMirrorInFlight.get(flightKey);
+      if (existing) return existing;
+
+      const flight = (async () => {
+        const result = await pwDirect.getBatchInfo(batchId, pwToken);
+        const json = result.payload || {};
+        if (result.status !== 200 || !json?.success) {
+          return {
+            status: result.status || 502,
+            payload: {
+              success: false,
+              needsPwLogin: Boolean(json?.needsPwLogin),
+              message: json?.message || 'Could not load PW Backup batch details.',
+            },
+          };
         }
-      );
-      const json = (await localRes.json().catch(() => ({}))) as any;
-      if (!localRes.ok || !json?.success) {
-        return res.status(localRes.status || 502).json({
-          success: false,
-          needsPwLogin: Boolean(json?.needsPwLogin),
-          message: json?.message || 'Could not load PW Backup batch details.',
-        });
-      }
-      const fallbackSubBatches = (pwMirrorSubBatchesMap.get(batchId) || []).map((sb: any) => ({
-        _id: String(sb?.batchId || sb?._id || sb?.id || ''),
-        batchId: String(sb?.batchId || sb?._id || sb?.id || ''),
-        name: String(sb?.name || sb?.title || 'Included Batch'),
-        byName: String(sb?.byName || ''),
-        previewImage: sb?.previewImage || null,
-      })).filter((sb: any) => sb._id);
-      const mahapackBatches =
-        Array.isArray(json.mahapackBatches) && json.mahapackBatches.length > 0
-          ? json.mahapackBatches
-          : fallbackSubBatches;
-      return res.json({
-        success: true,
-        source: 'backup',
-        batch: json.batch,
-        subjects: Array.isArray(json.subjects) ? json.subjects : [],
-        mahapackBatches,
-        announcements: Array.isArray(json.announcements) ? json.announcements : [],
-        announcementsNeedsLogin: Boolean(json.announcementsNeedsLogin),
-        faqs: Array.isArray(json.faqs) ? json.faqs : [],
+        const fallbackSubBatches = (pwMirrorSubBatchesMap.get(batchId) || [])
+          .map((sb: any) => ({
+            _id: String(sb?.batchId || sb?._id || sb?.id || ''),
+            batchId: String(sb?.batchId || sb?._id || sb?.id || ''),
+            name: String(sb?.name || sb?.title || 'Included Batch'),
+            byName: String(sb?.byName || ''),
+            previewImage: sb?.previewImage || null,
+          }))
+          .filter((sb: any) => sb._id);
+        const mahapackBatches =
+          Array.isArray(json.mahapackBatches) && json.mahapackBatches.length > 0
+            ? json.mahapackBatches
+            : fallbackSubBatches;
+        const payload = {
+          success: true,
+          source: 'backup',
+          batch: json.batch,
+          subjects: Array.isArray(json.subjects) ? json.subjects : [],
+          mahapackBatches,
+          announcements: Array.isArray(json.announcements) ? json.announcements : [],
+          announcementsNeedsLogin: Boolean(json.announcementsNeedsLogin),
+          faqs: Array.isArray(json.faqs) ? json.faqs : [],
+        };
+        if (!pwToken) {
+          pwMirrorCache.set(`pwm:info:${batchId}`, { data: payload, savedAt: Date.now() });
+          writeVaultJson(`pwm:info:${batchId}`, payload);
+        }
+        return { status: 200, payload };
+      })().finally(() => {
+        pwMirrorInFlight.delete(flightKey);
       });
+
+      pwMirrorInFlight.set(flightKey, flight);
+      return flight;
+    };
+
+    try {
+      if (!pwToken) {
+        const mem = pwMirrorCache.get(`pwm:info:${batchId}`);
+        if (mem?.data?.success) {
+          if (Date.now() - mem.savedAt >= PWM_DATA_FRESH_MS) {
+            void fetchInfoFresh().catch(() => {});
+          }
+          res.setHeader('Cache-Control', 'public, max-age=120, stale-while-revalidate=600');
+          return res.json(mem.data);
+        }
+        const vaulted = readVaultJson<any>(`pwm:info:${batchId}`, PWM_DATA_STALE_MS);
+        if (vaulted?.data?.success) {
+          pwMirrorCache.set(`pwm:info:${batchId}`, { data: vaulted.data, savedAt: vaulted.savedAt });
+          if (Date.now() - vaulted.savedAt >= PWM_DATA_FRESH_MS) {
+            void fetchInfoFresh().catch(() => {});
+          }
+          res.setHeader('Cache-Control', 'public, max-age=120, stale-while-revalidate=600');
+          return res.json(vaulted.data);
+        }
+      }
+
+      const outcome = await fetchInfoFresh();
+      if (outcome.status === 200 && !pwToken) {
+        res.setHeader('Cache-Control', 'public, max-age=120, stale-while-revalidate=600');
+      }
+      return res.status(outcome.status).json(outcome.payload);
     } catch {
       return res.status(502).json({
         success: false,
@@ -2892,30 +3015,74 @@ export function registerPlatformRoutes(app: express.Application, wsHub: Platform
       }
     }
 
-    try {
-      const localRes = await fetch(
-        `http://127.0.0.1:${getLocalServerPort()}/api/topics/${encodeURIComponent(
-          batchId
-        )}/${encodeURIComponent(subjectId)}?page=${page}`,
-        {
-          headers: pwToken ? { 'x-pw-token': pwToken } : undefined,
-          signal: AbortSignal.timeout(12000),
+    if (!pwDirect) {
+      return res.status(502).json({ success: false, message: 'PW Backup chapters service unavailable.' });
+    }
+
+    const cacheKey = `pwm:topics:${batchId}:${subjectId}:${page}`;
+    const fetchTopicsFresh = async () => {
+      const flightKey = `${cacheKey}:${pwToken ? 'auth' : 'pub'}`;
+      const existing = pwMirrorInFlight.get(flightKey);
+      if (existing) return existing;
+
+      const flight = (async () => {
+        const result = await pwDirect.getTopics(batchId, subjectId, String(page), pwToken);
+        const json = result.payload || {};
+        if (result.status !== 200 || !json?.success) {
+          return {
+            status: result.status || 502,
+            payload: {
+              success: false,
+              needsPwLogin: Boolean(json?.needsPwLogin),
+              message: json?.message || 'Could not load PW Backup chapters.',
+            },
+          };
         }
-      );
-      const json = (await localRes.json().catch(() => ({}))) as any;
-      if (!localRes.ok || !json?.success) {
-        return res.status(localRes.status || 502).json({
-          success: false,
-          needsPwLogin: Boolean(json?.needsPwLogin),
-          message: json?.message || 'Could not load PW Backup chapters.',
-        });
-      }
-      return res.json({
-        success: true,
-        source: 'backup',
-        topics: Array.isArray(json.topics) ? json.topics : [],
-        paginate: json.paginate || null,
+        const payload = {
+          success: true,
+          source: 'backup',
+          topics: Array.isArray(json.topics) ? json.topics : [],
+          paginate: json.paginate || null,
+        };
+        if (!pwToken) {
+          pwMirrorCache.set(cacheKey, { data: payload, savedAt: Date.now() });
+          writeVaultJson(cacheKey, payload);
+        }
+        return { status: 200, payload };
+      })().finally(() => {
+        pwMirrorInFlight.delete(flightKey);
       });
+
+      pwMirrorInFlight.set(flightKey, flight);
+      return flight;
+    };
+
+    try {
+      if (!pwToken) {
+        const mem = pwMirrorCache.get(cacheKey);
+        if (mem?.data?.success) {
+          if (Date.now() - mem.savedAt >= PWM_DATA_FRESH_MS) {
+            void fetchTopicsFresh().catch(() => {});
+          }
+          res.setHeader('Cache-Control', 'public, max-age=120, stale-while-revalidate=600');
+          return res.json(mem.data);
+        }
+        const vaulted = readVaultJson<any>(cacheKey, PWM_DATA_STALE_MS);
+        if (vaulted?.data?.success) {
+          pwMirrorCache.set(cacheKey, { data: vaulted.data, savedAt: vaulted.savedAt });
+          if (Date.now() - vaulted.savedAt >= PWM_DATA_FRESH_MS) {
+            void fetchTopicsFresh().catch(() => {});
+          }
+          res.setHeader('Cache-Control', 'public, max-age=120, stale-while-revalidate=600');
+          return res.json(vaulted.data);
+        }
+      }
+
+      const outcome = await fetchTopicsFresh();
+      if (outcome.status === 200 && !pwToken) {
+        res.setHeader('Cache-Control', 'public, max-age=120, stale-while-revalidate=600');
+      }
+      return res.status(outcome.status).json(outcome.payload);
     } catch {
       return res.status(502).json({
         success: false,
@@ -2969,32 +3136,81 @@ export function registerPlatformRoutes(app: express.Application, wsHub: Platform
       }
     }
 
-    try {
-      const localRes = await fetch(
-        `http://127.0.0.1:${getLocalServerPort()}/api/contents/${encodeURIComponent(
-          batchId
-        )}/${encodeURIComponent(subjectId)}?topicId=${encodeURIComponent(
-          topicId
-        )}&contentType=${encodeURIComponent(contentType)}&page=${page}`,
-        {
-          headers: pwToken ? { 'x-pw-token': pwToken } : undefined,
-          signal: AbortSignal.timeout(14000),
+    if (!pwDirect) {
+      return res.status(502).json({ success: false, message: 'PW Backup contents service unavailable.' });
+    }
+
+    const cacheKey = `pwm:cnt:${batchId}:${subjectId}:${topicId}:${contentType}:${page}`;
+    const fetchContentsFresh = async () => {
+      const flightKey = `${cacheKey}:${pwToken ? 'auth' : 'pub'}`;
+      const existing = pwMirrorInFlight.get(flightKey);
+      if (existing) return existing;
+
+      const flight = (async () => {
+        const result = await pwDirect.getContents(
+          batchId,
+          subjectId,
+          topicId,
+          contentType,
+          String(page),
+          pwToken
+        );
+        const json = result.payload || {};
+        if (result.status !== 200 || !json?.success) {
+          return {
+            status: result.status || 502,
+            payload: {
+              success: false,
+              needsPwLogin: Boolean(json?.needsPwLogin),
+              message: json?.message || 'Could not load PW Backup lectures or notes.',
+            },
+          };
         }
-      );
-      const json = (await localRes.json().catch(() => ({}))) as any;
-      if (!localRes.ok || !json?.success) {
-        return res.status(localRes.status || 502).json({
-          success: false,
-          needsPwLogin: Boolean(json?.needsPwLogin),
-          message: json?.message || 'Could not load PW Backup lectures or notes.',
-        });
-      }
-      return res.json({
-        success: true,
-        source: 'backup',
-        items: Array.isArray(json.items) ? json.items : [],
-        paginate: json.paginate || null,
+        const payload = {
+          success: true,
+          source: 'backup',
+          items: Array.isArray(json.items) ? json.items : [],
+          paginate: json.paginate || null,
+        };
+        if (!pwToken) {
+          pwMirrorCache.set(cacheKey, { data: payload, savedAt: Date.now() });
+          writeVaultJson(cacheKey, payload);
+        }
+        return { status: 200, payload };
+      })().finally(() => {
+        pwMirrorInFlight.delete(flightKey);
       });
+
+      pwMirrorInFlight.set(flightKey, flight);
+      return flight;
+    };
+
+    try {
+      if (!pwToken) {
+        const mem = pwMirrorCache.get(cacheKey);
+        if (mem?.data?.success) {
+          if (Date.now() - mem.savedAt >= PWM_DATA_FRESH_MS) {
+            void fetchContentsFresh().catch(() => {});
+          }
+          res.setHeader('Cache-Control', 'public, max-age=120, stale-while-revalidate=600');
+          return res.json(mem.data);
+        }
+        const vaulted = readVaultJson<any>(cacheKey, PWM_DATA_STALE_MS);
+        if (vaulted?.data?.success) {
+          pwMirrorCache.set(cacheKey, { data: vaulted.data, savedAt: vaulted.savedAt });
+          if (Date.now() - vaulted.savedAt >= PWM_DATA_FRESH_MS) {
+            void fetchContentsFresh().catch(() => {});
+          }
+          res.setHeader('Cache-Control', 'public, max-age=120, stale-while-revalidate=600');
+          return res.json(vaulted.data);
+        }
+      }
+
+      const outcome = await fetchContentsFresh();
+      if (outcome.status === 200 && !pwToken) {
+        res.setHeader('Cache-Control', 'public, max-age=120, stale-while-revalidate=600');
+      }
+      return res.status(outcome.status).json(outcome.payload);
     } catch {
       return res.status(502).json({
         success: false,

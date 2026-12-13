@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { INSTITUTE_PORTALS } from '../data/institutePortals';
 import { openPdfViewer } from '../services/batchService';
+import { fastInstituteFetchJson, setFastCached } from '../services/instituteFastCache';
 import { instituteFetch } from '../services/instituteLockService';
 import { openLectureDownloadModal } from '../services/lectureDownloadManager';
 import { ActiveLectureInput } from './VideoPlayerView';
@@ -180,15 +181,26 @@ const GenericInstitutePortalView: React.FC<InstitutePortalViewProps> = ({
     setBatchesError(null);
     setMaintenanceMsg(null);
     try {
-      const res = await instituteFetch(
+      const data = await fastInstituteFetchJson<any>(
         `/api/platform/institute/${encodeURIComponent(instituteId)}/batches${
           force ? '?refresh=1' : ''
-        }`
+        }`,
+        {
+          cacheKey: `inst:batches:${instituteId}`,
+          force,
+          label: portalMeta.name,
+          onBackgroundUpdate: (fresh) => {
+            if (Array.isArray(fresh?.batches)) {
+              clientBatchesCache.set(instituteId, {
+                batches: fresh.batches,
+                upstreamMaintenance: Boolean(fresh.upstreamMaintenance),
+                statusMessage: fresh.statusMessage || undefined,
+              });
+              setBatches(fresh.batches);
+            }
+          },
+        }
       );
-      const data = await safeReadInstituteJson(res);
-      if (!res.ok || !data?.success) {
-        throw new Error(data?.message || `Could not load ${portalMeta.name} batches.`);
-      }
       const next: InstituteBatchItem[] = Array.isArray(data.batches) ? data.batches : [];
       const payload = {
         batches: next,
@@ -274,19 +286,18 @@ const GenericInstitutePortalView: React.FC<InstitutePortalViewProps> = ({
       if (instituteId === 'rwa' && rwaToken) {
         headers['x-rwa-token'] = rwaToken;
       }
-      const res = await instituteFetch(
-        `/api/platform/institute/${encodeURIComponent(instituteId)}/course/${encodeURIComponent(
-          courseId
-        )}/content?tabId=${encodeURIComponent(tabId)}&folderId=${encodeURIComponent(
-          folderId
-        )}&page=${targetPage}${force ? '&refresh=1' : ''}`,
-        { headers }
-      );
-      const data = await safeReadInstituteJson(res);
-      if (!res.ok || !data?.success) {
-        if (data?.requiresAuth) setRequiresRwaAuth(true);
-        throw new Error(data?.message || 'Failed to load batch content.');
-      }
+      const url = `/api/platform/institute/${encodeURIComponent(instituteId)}/course/${encodeURIComponent(
+        courseId
+      )}/content?tabId=${encodeURIComponent(tabId)}&folderId=${encodeURIComponent(
+        folderId
+      )}&page=${targetPage}${force ? '&refresh=1' : ''}`;
+      const data = await fastInstituteFetchJson<any>(url, {
+        cacheKey: `inst:cnt:${cacheKey}:p${targetPage}`,
+        headers: Object.keys(headers).length > 0 ? headers : undefined,
+        force: force || Boolean(rwaToken),
+        persist: targetPage === 1 && !append && !rwaToken,
+        label: portalMeta.shortName,
+      });
 
       const nextItems: InstituteContentItem[] = Array.isArray(data.items) ? data.items : [];
       if (targetPage === 1 && !append && nextItems.length > 0) {
@@ -300,6 +311,7 @@ const GenericInstitutePortalView: React.FC<InstitutePortalViewProps> = ({
       setPage(targetPage);
       setHasMore(Boolean(data.hasMore));
     } catch (err: any) {
+      if (err?.requiresAuth) setRequiresRwaAuth(true);
       setContentError(err?.message || 'Could not load folder items.');
     } finally {
       setLoadingContent(false);
@@ -319,19 +331,45 @@ const GenericInstitutePortalView: React.FC<InstitutePortalViewProps> = ({
     setLoadingContent(true);
 
     try {
-      const ovRes = await instituteFetch(
+      const ovHeaders: Record<string, string> = {};
+      if (instituteId === 'rwa' && rwaToken) {
+        ovHeaders['x-rwa-token'] = rwaToken;
+      }
+      const ovData = await fastInstituteFetchJson<any>(
         `/api/platform/institute/${encodeURIComponent(instituteId)}/course/${encodeURIComponent(
           batch.id
-        )}/overview`
+        )}/overview?includeRoot=1`,
+        {
+          cacheKey: `inst:ov:${instituteId}:${batch.id}`,
+          headers: Object.keys(ovHeaders).length > 0 ? ovHeaders : undefined,
+          force: Boolean(rwaToken),
+          persist: !rwaToken,
+          label: portalMeta.shortName,
+        }
       );
-      const ovData = await safeReadInstituteJson(ovRes);
-      if (!ovRes.ok || !ovData?.success) {
-        throw new Error(ovData?.message || 'Course content is not available yet.');
-      }
       const tabId = String(ovData.contentTabId || instituteId);
       const rootFolderId = String(ovData.rootFolderId || '0');
       setContentTabId(tabId);
       setFolderStack([{ id: rootFolderId, title: batch.title }]);
+
+      if (ovData.rootContent?.success && Array.isArray(ovData.rootContent.items)) {
+        const rootItems: InstituteContentItem[] = ovData.rootContent.items;
+        const rootCacheKey = `${instituteId}:${batch.id}:${tabId}:${rootFolderId}`;
+        if (rootItems.length > 0) {
+          clientFolderCache.set(rootCacheKey, {
+            items: rootItems,
+            hasMore: Boolean(ovData.rootContent.hasMore),
+            resolvedFolderId: ovData.rootContent.folderId,
+          });
+          setFastCached(`inst:cnt:${rootCacheKey}:p1`, ovData.rootContent, true);
+        }
+        setItems(rootItems);
+        setPage(1);
+        setHasMore(Boolean(ovData.rootContent.hasMore));
+        setLoadingContent(false);
+        return;
+      }
+
       await loadFolderItems(batch.id, tabId, rootFolderId, 1, false);
     } catch (err: any) {
       setContentError(err?.message || 'Could not open this batch.');

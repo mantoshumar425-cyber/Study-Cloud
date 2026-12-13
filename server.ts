@@ -780,8 +780,11 @@ function isAllowedProxyHost(targetUrl: string): boolean {
 
 export function createApiApp(): express.Express {
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '10mb' }));
   registerInstituteAuthRoutes(app);
+
+  let batchesInFlight: Promise<{ batches: any[]; vidyapeeth: any[]; rawPayload: any }> | null = null;
 
   function inferExamFromTitle(name: string): string {
     const n = name.toLowerCase();
@@ -870,98 +873,113 @@ export function createApiApp(): express.Express {
       };
     }
 
-    const spHeaders = {
-      'User-Agent': USER_AGENT,
-      Referer: 'https://pw.studyparcham.in/',
-    };
-
-    const [ssRes, spApiRes, spBatchaRes, spAllRes] = await Promise.allSettled([
-      fetchJsonSafe(`https://studystark.github.io/batches/batches.json?_t=${Date.now()}`, { 'User-Agent': USER_AGENT }, 18000),
-      fetchJsonSafe('https://pw.studyparcham.in/api/batches', spHeaders, 10000),
-      fetchJsonSafe('https://pw.studyparcham.in/data/batcha.json', spHeaders, 18000),
-      fetchJsonSafe('https://pw.studyparcham.in/data/allbatches.json', spHeaders, 18000),
-    ]);
-
-    const ssJson = ssRes.status === 'fulfilled' ? ssRes.value : null;
-    const spApiJson = spApiRes.status === 'fulfilled' ? spApiRes.value : null;
-    const spBatchaJson = spBatchaRes.status === 'fulfilled' ? spBatchaRes.value : null;
-    const spAllJson = spAllRes.status === 'fulfilled' ? spAllRes.value : null;
-
-    if (!ssJson && !spBatchaJson && !spAllJson && !spApiJson) {
-      if (cachedBatchesPayload) {
-        return {
-          batches: cachedBatchesPayload.data || [],
-          vidyapeeth: cachedBatchesPayload.vidyapeeth_batches || [],
-          rawPayload: cachedBatchesPayload,
-        };
-      }
-      throw new Error('Failed to load batches catalog from upstreams');
+    if (batchesInFlight) {
+      return batchesInFlight;
     }
 
-    const batchMap = new Map<string, any>();
-    const vidyapeethMap = new Map<string, any>();
+    batchesInFlight = (async () => {
+      const spHeaders = {
+        'User-Agent': USER_AGENT,
+        Referer: 'https://pw.studyparcham.in/',
+      };
 
-    const upsertBatch = (targetMap: Map<string, any>, rawItem: any, isVp = false, defaultDateIso = '') => {
-      const item = normalizeExternalBatch(rawItem, isVp, defaultDateIso);
-      if (!item) return;
-      const existing = targetMap.get(item.batch_id);
-      if (!existing) {
-        targetMap.set(item.batch_id, item);
-      } else {
-        targetMap.set(item.batch_id, {
-          ...item,
-          ...existing,
-          photo: existing.photo || item.photo,
-          exam: existing.exam || item.exam,
-          class: existing.class || item.class,
-          byName: existing.byName || item.byName,
-          start_date: existing.start_date || item.start_date,
-          end_date: existing.end_date || item.end_date,
-          amount: existing.amount || item.amount,
-        });
+      const [ssRes, spApiRes, spBatchaRes, spAllRes] = await Promise.allSettled([
+        fetchJsonSafe(`https://studystark.github.io/batches/batches.json?_t=${Date.now()}`, { 'User-Agent': USER_AGENT }, 14000),
+        fetchJsonSafe('https://pw.studyparcham.in/api/batches', spHeaders, 9000),
+        fetchJsonSafe('https://pw.studyparcham.in/data/batcha.json', spHeaders, 14000),
+        fetchJsonSafe('https://pw.studyparcham.in/data/allbatches.json', spHeaders, 14000),
+      ]);
+
+      const ssJson = ssRes.status === 'fulfilled' ? ssRes.value : null;
+      const spApiJson = spApiRes.status === 'fulfilled' ? spApiRes.value : null;
+      const spBatchaJson = spBatchaRes.status === 'fulfilled' ? spBatchaRes.value : null;
+      const spAllJson = spAllRes.status === 'fulfilled' ? spAllRes.value : null;
+
+      if (!ssJson && !spBatchaJson && !spAllJson && !spApiJson) {
+        if (cachedBatchesPayload) {
+          return {
+            batches: cachedBatchesPayload.data || [],
+            vidyapeeth: cachedBatchesPayload.vidyapeeth_batches || [],
+            rawPayload: cachedBatchesPayload,
+          };
+        }
+        throw new Error('Failed to load batches catalog from upstreams');
       }
-    };
 
-    // 1. Base catalog from StudyStark
-    for (const b of ssJson?.data || []) upsertBatch(batchMap, b, false);
-    for (const b of ssJson?.vidyapeeth_batches || []) upsertBatch(vidyapeethMap, b, true);
+      const batchMap = new Map<string, any>();
+      const vidyapeethMap = new Map<string, any>();
 
-    // 2. StudyParcham batcha.json (includes newer PW + Vidyapeeth batches missing in StudyStark)
-    const spBatchaMain = Array.isArray(spBatchaJson)
-      ? spBatchaJson
-      : spBatchaJson?.data || spBatchaJson?.batches || [];
-    for (const b of spBatchaMain) upsertBatch(batchMap, b, false);
-    for (const b of spBatchaJson?.vidyapeeth_batches || []) upsertBatch(vidyapeethMap, b, true);
+      const upsertBatch = (targetMap: Map<string, any>, rawItem: any, isVp = false, defaultDateIso = '') => {
+        const item = normalizeExternalBatch(rawItem, isVp, defaultDateIso);
+        if (!item) return;
+        const existing = targetMap.get(item.batch_id);
+        if (!existing) {
+          targetMap.set(item.batch_id, item);
+        } else {
+          targetMap.set(item.batch_id, {
+            ...item,
+            ...existing,
+            photo: existing.photo || item.photo,
+            exam: existing.exam || item.exam,
+            class: existing.class || item.class,
+            byName: existing.byName || item.byName,
+            start_date: existing.start_date || item.start_date,
+            end_date: existing.end_date || item.end_date,
+            amount: existing.amount || item.amount,
+          });
+        }
+      };
 
-    // 3. StudyParcham allbatches.json
-    const spAllMain = Array.isArray(spAllJson)
-      ? spAllJson
-      : spAllJson?.batches || spAllJson?.data || [];
-    for (const b of spAllMain) upsertBatch(batchMap, b, false);
+      // 1. Base catalog from StudyStark
+      for (const b of ssJson?.data || []) upsertBatch(batchMap, b, false);
+      for (const b of ssJson?.vidyapeeth_batches || []) upsertBatch(vidyapeethMap, b, true);
 
-    // 4. StudyParcham /api/batches (use stable fallback date so entries without start_date don't crowd out active batches)
-    const spApiMain = Array.isArray(spApiJson)
-      ? spApiJson
-      : spApiJson?.data || spApiJson?.batches || [];
-    const fallbackBaseMs = Date.parse('2026-04-01T00:00:00.000Z');
-    spApiMain.forEach((b: any, i: number) => {
-      const fallbackIso = new Date(fallbackBaseMs - i * 60000).toISOString();
-      upsertBatch(batchMap, b, false, fallbackIso);
+      // 2. StudyParcham batcha.json (includes newer PW + Vidyapeeth batches missing in StudyStark)
+      const spBatchaMain = Array.isArray(spBatchaJson)
+        ? spBatchaJson
+        : spBatchaJson?.data || spBatchaJson?.batches || [];
+      for (const b of spBatchaMain) upsertBatch(batchMap, b, false);
+      for (const b of spBatchaJson?.vidyapeeth_batches || []) upsertBatch(vidyapeethMap, b, true);
+
+      // 3. StudyParcham allbatches.json
+      const spAllMain = Array.isArray(spAllJson)
+        ? spAllJson
+        : spAllJson?.batches || spAllJson?.data || [];
+      for (const b of spAllMain) upsertBatch(batchMap, b, false);
+
+      // 4. StudyParcham /api/batches (use stable fallback date so entries without start_date don't crowd out active batches)
+      const spApiMain = Array.isArray(spApiJson)
+        ? spApiJson
+        : spApiJson?.data || spApiJson?.batches || [];
+      const fallbackBaseMs = Date.parse('2026-04-01T00:00:00.000Z');
+      spApiMain.forEach((b: any, i: number) => {
+        const fallbackIso = new Date(fallbackBaseMs - i * 60000).toISOString();
+        upsertBatch(batchMap, b, false, fallbackIso);
+      });
+
+      const normalized = {
+        success: true,
+        data: sortBatchesNewestFirst(Array.from(batchMap.values())),
+        vidyapeeth_batches: sortBatchesNewestFirst(Array.from(vidyapeethMap.values())),
+      };
+      cachedBatchesPayload = normalized;
+      batchesFetchedAt = Date.now();
+      return {
+        batches: normalized.data,
+        vidyapeeth: normalized.vidyapeeth_batches,
+        rawPayload: normalized,
+      };
+    })().finally(() => {
+      batchesInFlight = null;
     });
 
-    const normalized = {
-      success: true,
-      data: sortBatchesNewestFirst(Array.from(batchMap.values())),
-      vidyapeeth_batches: sortBatchesNewestFirst(Array.from(vidyapeethMap.values())),
-    };
-    cachedBatchesPayload = normalized;
-    batchesFetchedAt = Date.now();
-    return {
-      batches: normalized.data,
-      vidyapeeth: normalized.vidyapeeth_batches,
-      rawPayload: normalized,
-    };
+    return batchesInFlight;
   }
+
+  // Warm main batches catalog right after boot so first open is instant
+  setTimeout(() => {
+    void ensureBatchesCatalog().catch(() => {});
+  }, 800);
 
   // 1. Batches catalog proxy & cache (full catalog, newest batches sorted first)
   app.get('/api/batches', async (_req, res) => {
@@ -1127,10 +1145,11 @@ export function createApiApp(): express.Express {
     return res.json({ success: true });
   });
 
-  // 2. Batch details + subjects + announcements + mahapack mapping
-  app.get('/api/batch/:batchId', async (req, res) => {
-    const { batchId } = req.params;
-    const userToken = getRequestUserToken(req);
+  // 2. Batch details + subjects + announcements + mahapack mapping (internal helper + HTTP route)
+  async function getBatchInfoInternal(
+    batchId: string,
+    userToken: string
+  ): Promise<{ status: number; payload: any }> {
     try {
       const detailsPath = `/v3/batches/${encodeURIComponent(batchId)}/details?type=EXPLORE_LEAD`;
       const [detailsRes, announcementsRes, spNotifsRes] = await Promise.all([
@@ -1169,11 +1188,14 @@ export function createApiApp(): express.Express {
       }
 
       if (!details) {
-        return res.status(detailsRes.status >= 400 && detailsRes.status < 600 ? detailsRes.status : 502).json({
-          success: false,
-          needsPwLogin: Boolean(detailsRes.needsPwLogin),
-          message: extractPenPencilErrorMessage(detailsRes.errorText, 'Failed to fetch batch details'),
-        });
+        return {
+          status: detailsRes.status >= 400 && detailsRes.status < 600 ? detailsRes.status : 502,
+          payload: {
+            success: false,
+            needsPwLogin: Boolean(detailsRes.needsPwLogin),
+            message: extractPenPencilErrorMessage(detailsRes.errorText, 'Failed to fetch batch details'),
+          },
+        };
       }
 
       const normalizedAnnouncements = dedupeById(
@@ -1201,31 +1223,46 @@ export function createApiApp(): express.Express {
       const announcementsNeedsLogin =
         normalizedAnnouncements.length === 0 && !announcementsRes.ok && !spNotifsRes.ok;
 
-      if (!hasClientAuthToken(req)) {
-        res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=60, stale-while-revalidate=180');
-      }
-      return res.json({
-        success: true,
-        batch: details,
-        subjects: dedupeById(details?.subjects || [], (s: any) => (s?._id ? String(s._id) : null)),
-        mahapackBatches: dedupeById(mahapackBatches, (mb: any) =>
-          mb?._id || mb?.batchId ? String(mb._id || mb.batchId) : null
-        ),
-        announcements: normalizedAnnouncements,
-        announcementsNeedsLogin,
-        faqs,
-      });
+      return {
+        status: 200,
+        payload: {
+          success: true,
+          batch: details,
+          subjects: dedupeById(details?.subjects || [], (s: any) => (s?._id ? String(s._id) : null)),
+          mahapackBatches: dedupeById(mahapackBatches, (mb: any) =>
+            mb?._id || mb?.batchId ? String(mb._id || mb.batchId) : null
+          ),
+          announcements: normalizedAnnouncements,
+          announcementsNeedsLogin,
+          faqs,
+        },
+      };
     } catch (err: any) {
-      return res.status(500).json({ success: false, message: err?.message || 'Failed to fetch batch details' });
+      return {
+        status: 500,
+        payload: { success: false, message: err?.message || 'Failed to fetch batch details' },
+      };
     }
+  }
+
+  app.get('/api/batch/:batchId', async (req, res) => {
+    const { batchId } = req.params;
+    const userToken = getRequestUserToken(req);
+    const outcome = await getBatchInfoInternal(batchId, userToken);
+    if (outcome.status === 200 && !hasClientAuthToken(req)) {
+      res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=60, stale-while-revalidate=180');
+    }
+    return res.status(outcome.status).json(outcome.payload);
   });
 
-  // 3. Subject chapters / topics
-  app.get('/api/topics/:batchId/:subjectId', async (req, res) => {
-    const { batchId, subjectId } = req.params;
-    const page = String(req.query.page || '1');
+  // 3. Subject chapters / topics (internal helper + HTTP route)
+  async function getTopicsInternal(
+    batchId: string,
+    subjectId: string,
+    page: string,
+    userToken: string
+  ): Promise<{ status: number; payload: any }> {
     const pageNum = Math.max(1, Number(page) || 1);
-    const userToken = getRequestUserToken(req);
 
     const fetchViaStudyParcham = async () => {
       const resolvedSubjId = await resolveStudyParchamSubjectId(batchId, subjectId);
@@ -1247,16 +1284,17 @@ export function createApiApp(): express.Express {
     };
 
     try {
-      // Without userToken, StudyParcham is fast & never CF-blocked
       if (!userToken) {
         const sp = await fetchViaStudyParcham();
         if (sp) {
-          res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=120, stale-while-revalidate=300');
-          return res.json({
-            success: true,
-            topics: dedupeById(sp.topics, (t: any) => (t?._id ? String(t._id) : null)),
-            paginate: sp.paginate,
-          });
+          return {
+            status: 200,
+            payload: {
+              success: true,
+              topics: dedupeById(sp.topics, (t: any) => (t?._id ? String(t._id) : null)),
+              paginate: sp.paginate,
+            },
+          };
         }
       }
 
@@ -1268,15 +1306,17 @@ export function createApiApp(): express.Express {
       if (!result.ok && userToken) {
         const sp = await fetchViaStudyParcham();
         if (sp) {
-          return res.json({
-            success: true,
-            topics: dedupeById(sp.topics, (t: any) => (t?._id ? String(t._id) : null)),
-            paginate: sp.paginate,
-          });
+          return {
+            status: 200,
+            payload: {
+              success: true,
+              topics: dedupeById(sp.topics, (t: any) => (t?._id ? String(t._id) : null)),
+              paginate: sp.paginate,
+            },
+          };
         }
       }
 
-      // If batchId returns 403 Scope Access, try unlocked batch fallback for shared subject slugs
       if (!result.ok && result.status === 403 && !result.needsPwLogin) {
         const fallback = await fetchVidcloudApiRaw(
           `/v2/batches/${UNLOCK_CONTENTS_BATCH_ID}/subject/${encodeURIComponent(subjectId)}/topics?page=${encodeURIComponent(page)}`,
@@ -1287,15 +1327,18 @@ export function createApiApp(): express.Express {
 
       if (!result.ok) {
         if (result.status === 404) {
-          return res.json({ success: true, topics: [], paginate: null });
+          return { status: 200, payload: { success: true, topics: [], paginate: null } };
         }
         const spFallback = await fetchViaStudyParcham();
         if (spFallback) {
-          return res.json({
-            success: true,
-            topics: dedupeById(spFallback.topics, (t: any) => (t?._id ? String(t._id) : null)),
-            paginate: spFallback.paginate,
-          });
+          return {
+            status: 200,
+            payload: {
+              success: true,
+              topics: dedupeById(spFallback.topics, (t: any) => (t?._id ? String(t._id) : null)),
+              paginate: spFallback.paginate,
+            },
+          };
         }
         const statusCode = result.needsPwLogin
           ? 401
@@ -1303,39 +1346,58 @@ export function createApiApp(): express.Express {
           ? result.status
           : 502;
         const needsLogin = Boolean(result.needsPwLogin || statusCode === 401);
-        return res.status(statusCode).json({
-          success: false,
-          needsPwLogin: needsLogin,
-          message: needsLogin
-            ? 'Physics Wallah OTP login required to load chapters, notices & lectures for this batch right now.'
-            : extractPenPencilErrorMessage(result.errorText, `Failed to load chapters (${statusCode})`),
-        });
+        return {
+          status: statusCode,
+          payload: {
+            success: false,
+            needsPwLogin: needsLogin,
+            message: needsLogin
+              ? 'Physics Wallah OTP login required to load chapters, notices & lectures for this batch right now.'
+              : extractPenPencilErrorMessage(result.errorText, `Failed to load chapters (${statusCode})`),
+          },
+        };
       }
 
       const rawTopicList = Array.isArray(result.data?.data) ? result.data.data : [];
-      if (!hasClientAuthToken(req)) {
-        res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=120, stale-while-revalidate=300');
-      }
-      return res.json({
-        success: true,
-        topics: dedupeById(rawTopicList, (t: any) => (t?._id ? String(t._id) : null)),
-        paginate: result.data?.paginate || null,
-      });
+      return {
+        status: 200,
+        payload: {
+          success: true,
+          topics: dedupeById(rawTopicList, (t: any) => (t?._id ? String(t._id) : null)),
+          paginate: result.data?.paginate || null,
+        },
+      };
     } catch (err: any) {
-      return res.status(500).json({ success: false, message: err?.message || 'Failed to fetch topics' });
+      return {
+        status: 500,
+        payload: { success: false, message: err?.message || 'Failed to fetch topics' },
+      };
     }
+  }
+
+  app.get('/api/topics/:batchId/:subjectId', async (req, res) => {
+    const { batchId, subjectId } = req.params;
+    const page = String(req.query.page || '1');
+    const userToken = getRequestUserToken(req);
+    const outcome = await getTopicsInternal(batchId, subjectId, page, userToken);
+    if (outcome.status === 200 && !hasClientAuthToken(req)) {
+      res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=120, stale-while-revalidate=300');
+    }
+    return res.status(outcome.status).json(outcome.payload);
   });
 
-  // 4. Chapter contents (videos, notes, DppNotes, DppVideos, DppQuiz)
-  app.get('/api/contents/:batchId/:subjectId', async (req, res) => {
-    const { batchId, subjectId } = req.params;
-    const topicId = String(req.query.topicId || '');
-    const contentType = String(req.query.contentType || 'videos');
-    const page = String(req.query.page || '1');
+  // 4. Chapter contents (internal helper + HTTP route)
+  async function getContentsInternal(
+    batchId: string,
+    subjectId: string,
+    topicId: string,
+    contentType: string,
+    page: string,
+    userToken: string
+  ): Promise<{ status: number; payload: any }> {
     const pageNum = Math.max(1, Number(page) || 1);
     const isNotesType = contentType === 'notes' || contentType === 'DppNotes';
     const isDppQuizType = contentType === 'DppQuiz';
-    const userToken = getRequestUserToken(req);
 
     const normalizeDppQuizItems = (rawList: any[]) => {
       const out: any[] = [];
@@ -1466,13 +1528,11 @@ export function createApiApp(): express.Express {
         }
       };
 
-      // Without a user token, StudyParcham fetches real batch contents without CF blocks or 403/500
       if (!userToken) {
         const sp = await fetchContentsViaStudyParcham();
         if (sp) {
           warmTopVideo(sp.items, sp.resolvedSubjectId);
-          res.setHeader('Cache-Control', 'public, max-age=45, s-maxage=90, stale-while-revalidate=240');
-          return res.json({ success: true, items: sp.items, paginate: sp.paginate });
+          return { status: 200, payload: { success: true, items: sp.items, paginate: sp.paginate } };
         }
       }
 
@@ -1500,7 +1560,7 @@ export function createApiApp(): express.Express {
             if (!hasKeys) {
               const spNotes = await fetchContentsViaStudyParcham();
               if (spNotes && spNotes.items.length > 0) {
-                return res.json({ success: true, items: spNotes.items, paginate: spNotes.paginate });
+                return { status: 200, payload: { success: true, items: spNotes.items, paginate: spNotes.paginate } };
               }
             }
           }
@@ -1508,14 +1568,17 @@ export function createApiApp(): express.Express {
           const spFallback = await fetchContentsViaStudyParcham();
           if (spFallback) {
             warmTopVideo(spFallback.items, spFallback.resolvedSubjectId);
-            return res.json({ success: true, items: spFallback.items, paginate: spFallback.paginate });
+            return { status: 200, payload: { success: true, items: spFallback.items, paginate: spFallback.paginate } };
           }
           if (primaryRes.needsPwLogin) {
-            return res.status(401).json({
-              success: false,
-              needsPwLogin: true,
-              message: primaryRes.errorText,
-            });
+            return {
+              status: 401,
+              payload: {
+                success: false,
+                needsPwLogin: true,
+                message: primaryRes.errorText,
+              },
+            };
           }
           finalRes = primaryRes;
         }
@@ -1523,7 +1586,7 @@ export function createApiApp(): express.Express {
 
       if (!finalRes || !finalRes.ok) {
         if (finalRes?.status === 404) {
-          return res.json({ success: true, items: [], paginate: null });
+          return { status: 200, payload: { success: true, items: [], paginate: null } };
         }
         const statusCode = finalRes?.needsPwLogin
           ? 401
@@ -1541,11 +1604,14 @@ export function createApiApp(): express.Express {
             : needsLogin
             ? 'Physics Wallah OTP login required to load lectures & notes for this chapter right now.'
             : extractPenPencilErrorMessage(finalRes?.errorText || '', `Failed to load contents (${statusCode})`);
-        return res.status(statusCode).json({
-          success: false,
-          needsPwLogin: needsLogin,
-          message: msg,
-        });
+        return {
+          status: statusCode,
+          payload: {
+            success: false,
+            needsPwLogin: needsLogin,
+            message: msg,
+          },
+        };
       }
 
       const rawItems = dedupeById(
@@ -1558,17 +1624,33 @@ export function createApiApp(): express.Express {
         ? normalizeDppQuizItems(rawItems)
         : rawItems;
       warmTopVideo(items);
-      if (!hasClientAuthToken(req)) {
-        res.setHeader('Cache-Control', 'public, max-age=45, s-maxage=90, stale-while-revalidate=240');
-      }
-      return res.json({
-        success: true,
-        items,
-        paginate: finalRes.data?.paginate || null,
-      });
+      return {
+        status: 200,
+        payload: {
+          success: true,
+          items,
+          paginate: finalRes.data?.paginate || null,
+        },
+      };
     } catch (err: any) {
-      return res.status(500).json({ success: false, message: err?.message || 'Failed to fetch contents' });
+      return {
+        status: 500,
+        payload: { success: false, message: err?.message || 'Failed to fetch contents' },
+      };
     }
+  }
+
+  app.get('/api/contents/:batchId/:subjectId', async (req, res) => {
+    const { batchId, subjectId } = req.params;
+    const topicId = String(req.query.topicId || '');
+    const contentType = String(req.query.contentType || 'videos');
+    const page = String(req.query.page || '1');
+    const userToken = getRequestUserToken(req);
+    const outcome = await getContentsInternal(batchId, subjectId, topicId, contentType, page, userToken);
+    if (outcome.status === 200 && !hasClientAuthToken(req)) {
+      res.setHeader('Cache-Control', 'public, max-age=45, s-maxage=90, stale-while-revalidate=240');
+    }
+    return res.status(outcome.status).json(outcome.payload);
   });
 
   // 4b. Today's Schedule (live PW todays-schedule + StudyParcham fallback + teacher/subject enrichment)
@@ -3701,11 +3783,22 @@ export function createApiApp(): express.Express {
   });
 
   let activeWsHub: PlatformWsHub | null = null;
-  registerPlatformRoutes(app, {
-    broadcastNotification: (notif: any) => {
-      activeWsHub?.broadcastNotification(notif);
+  registerPlatformRoutes(
+    app,
+    {
+      broadcastNotification: (notif: any) => {
+        activeWsHub?.broadcastNotification(notif);
+      },
     },
-  });
+    {
+      getBatchesRaw: () => ensureBatchesCatalog().then((c) => c.rawPayload),
+      getBatchInfo: (batchId, userToken) => getBatchInfoInternal(batchId, userToken),
+      getTopics: (batchId, subjectId, page, userToken) =>
+        getTopicsInternal(batchId, subjectId, page, userToken),
+      getContents: (batchId, subjectId, topicId, contentType, page, userToken) =>
+        getContentsInternal(batchId, subjectId, topicId, contentType, page, userToken),
+    }
+  );
 
   (app as any).__setWsHub = (hub: PlatformWsHub) => {
     activeWsHub = hub;

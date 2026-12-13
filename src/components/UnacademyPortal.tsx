@@ -28,6 +28,7 @@ import {
   Users,
 } from 'lucide-react';
 import { openPdfViewer } from '../services/batchService';
+import { fastInstituteFetchJson } from '../services/instituteFastCache';
 import { instituteFetch } from '../services/instituteLockService';
 import { openLectureDownloadModal } from '../services/lectureDownloadManager';
 import { ActiveLectureInput } from './VideoPlayerView';
@@ -224,26 +225,31 @@ export const UnacademyPortal: React.FC<UnacademyPortalProps> = ({ onPlayLecture 
     setLoadingTeachers(true);
     setTeachersError(null);
     try {
-      const res = await instituteFetch(
-        `/api/platform/institute/unacademy/teachers?goalUid=${encodeURIComponent(goalUid)}&offset=0`
+      const data = await fastInstituteFetchJson<any>(
+        `/api/platform/institute/unacademy/teachers?goalUid=${encodeURIComponent(goalUid)}&offset=0`,
+        {
+          cacheKey: `unc:teachers:${goalUid}`,
+          label: 'Unacademy',
+          onBackgroundUpdate: (fresh) => {
+            if (Array.isArray(fresh?.teachers)) setTeachers(fresh.teachers);
+          },
+        }
       );
-      const data = await parseSafeJson(res);
-      if (!res.ok || !data?.success) {
-        throw new Error(data?.message || 'Could not load Unacademy educators.');
-      }
       const list: UncTeacher[] = Array.isArray(data.teachers) ? data.teachers : [];
       setTeachers(list);
       if (list.length > 0) {
         const first = list[0];
         setSelectedTeacher(first);
-        // Preload popular courses for first two educators so Home "Popular batches" is populated with real courses
-        const cRes = await instituteFetch(
+        const cData = await fastInstituteFetchJson<any>(
           `/api/platform/institute/unacademy/courses?username=${encodeURIComponent(
             first.username
-          )}&type=popular&offset=0`
+          )}&type=popular&offset=0`,
+          {
+            cacheKey: `unc:courses:${first.username}:popular`,
+            label: 'Unacademy',
+          }
         );
-        const cData = await parseSafeJson(cRes);
-        if (cRes.ok && cData?.success && Array.isArray(cData.courses)) {
+        if (Array.isArray(cData?.courses)) {
           setCourses(cData.courses);
           setFeaturedBatches(cData.courses);
         }
@@ -267,15 +273,15 @@ export const UnacademyPortal: React.FC<UnacademyPortalProps> = ({ onPlayLecture 
     setCourseTypeFilter(type);
     setLoadingCourses(true);
     try {
-      const res = await instituteFetch(
+      const data = await fastInstituteFetchJson<any>(
         `/api/platform/institute/unacademy/courses?username=${encodeURIComponent(
           teacher.username
-        )}&type=${encodeURIComponent(type)}&offset=0`
+        )}&type=${encodeURIComponent(type)}&offset=0`,
+        {
+          cacheKey: `unc:courses:${teacher.username}:${type}`,
+          label: 'Unacademy',
+        }
       );
-      const data = await parseSafeJson(res);
-      if (!res.ok || !data?.success) {
-        throw new Error(data?.message || 'Could not load courses.');
-      }
       setCourses(Array.isArray(data.courses) ? data.courses : []);
     } catch (err: any) {
       setActionMsg(err?.message || 'Could not load educator courses.');
@@ -291,13 +297,13 @@ export const UnacademyPortal: React.FC<UnacademyPortalProps> = ({ onPlayLecture 
     setLecturesError(null);
     setLoadingLectures(true);
     try {
-      const res = await instituteFetch(
-        `/api/platform/institute/unacademy/lectures?uid=${encodeURIComponent(course.uid)}`
+      const data = await fastInstituteFetchJson<any>(
+        `/api/platform/institute/unacademy/lectures?uid=${encodeURIComponent(course.uid)}`,
+        {
+          cacheKey: `unc:lecs:${course.uid}`,
+          label: 'Unacademy',
+        }
       );
-      const data = await parseSafeJson(res);
-      if (!res.ok || !data?.success) {
-        throw new Error(data?.message || 'Could not load course lectures.');
-      }
       setLectures(Array.isArray(data.lectures) ? data.lectures : []);
     } catch (err: any) {
       setLecturesError(err?.message || 'Failed to load Unacademy lectures.');

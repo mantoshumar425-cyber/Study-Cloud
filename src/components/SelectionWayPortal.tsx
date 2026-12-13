@@ -384,34 +384,37 @@ export const SelectionWayPortal: React.FC<SelectionWayPortalProps> = ({ onPlayLe
   const syncLiveBatches = async (force = false) => {
     setSyncingLive(true);
     try {
-      const res = await instituteFetch(
-        `/api/platform/institute/selection-way/batches${force ? '?refresh=1' : ''}`
+      const { fastInstituteFetchJson } = await import('../services/instituteFastCache');
+      const data = await fastInstituteFetchJson<any>(
+        `/api/platform/institute/selection-way/batches${force ? '?refresh=1' : ''}`,
+        {
+          cacheKey: 'sw:batches:v1',
+          force,
+          label: 'Selection Way',
+        }
       );
-      const data = await safeJson(res);
-      if (res.ok && data?.success) {
-        const mapped: SwBatchItem[] = (Array.isArray(data.batches) ? data.batches : []).map(
-          (b: any) => ({
-            id: String(b.id),
-            title: String(b.title),
-            subtitle: String(b.category || 'Selection Way Live Batch'),
-            exam: /railway|rrb/i.test(String(b.title))
-              ? 'Railways'
-              : /up/i.test(String(b.title))
-              ? 'UPPBPP'
-              : /mp/i.test(String(b.title))
-              ? 'MP Police'
-              : 'SSC',
-            mode: 'live',
-            teacher: 'Selection Way Team',
-            priceLabel: 'Free Access',
-            thumbnail: b.thumbnail || undefined,
-            isLiveApi: true,
-            topics: ['Live Classes', 'Recorded Archive', 'Class PDFs'],
-          })
-        );
-        setLiveBatches(mapped);
-        setUpstreamNote(data.upstreamMaintenance ? data.statusMessage || null : null);
-      }
+      const mapped: SwBatchItem[] = (Array.isArray(data.batches) ? data.batches : []).map(
+        (b: any) => ({
+          id: String(b.id),
+          title: String(b.title),
+          subtitle: String(b.category || 'Selection Way Live Batch'),
+          exam: /railway|rrb/i.test(String(b.title))
+            ? 'Railways'
+            : /up/i.test(String(b.title))
+            ? 'UPPBPP'
+            : /mp/i.test(String(b.title))
+            ? 'MP Police'
+            : 'SSC',
+          mode: 'live',
+          teacher: 'Selection Way Team',
+          priceLabel: 'Free Access',
+          thumbnail: b.thumbnail || undefined,
+          isLiveApi: true,
+          topics: ['Live Classes', 'Recorded Archive', 'Class PDFs'],
+        })
+      );
+      setLiveBatches(mapped);
+      setUpstreamNote(data.upstreamMaintenance ? data.statusMessage || null : null);
     } catch {
       // Fall back quietly to built-in VOD catalog + interactive TestRanking
     } finally {
@@ -443,19 +446,31 @@ export const SelectionWayPortal: React.FC<SelectionWayPortalProps> = ({ onPlayLe
     if (!batch.isLiveApi) return;
     setLoadingCourse(true);
     try {
-      const ovRes = await instituteFetch(
-        `/api/platform/institute/selection-way/course/${encodeURIComponent(batch.id)}/overview`
+      const { fastInstituteFetchJson } = await import('../services/instituteFastCache');
+      const ovData = await fastInstituteFetchJson<any>(
+        `/api/platform/institute/selection-way/course/${encodeURIComponent(batch.id)}/overview?includeRoot=1`,
+        {
+          cacheKey: `sw:ov:${batch.id}`,
+          label: 'Selection Way',
+        }
       );
-      const ovData = await safeJson(ovRes);
+      if (ovData?.rootContent?.success && Array.isArray(ovData.rootContent.items)) {
+        setLiveItems(ovData.rootContent.items);
+        setLoadingCourse(false);
+        return;
+      }
       const tabId = String(ovData?.contentTabId || 'selection-way');
       const rootFolder = String(ovData?.rootFolderId || '0');
-      const cRes = await instituteFetch(
+      const cData = await fastInstituteFetchJson<any>(
         `/api/platform/institute/selection-way/course/${encodeURIComponent(
           batch.id
-        )}/content?tabId=${encodeURIComponent(tabId)}&folderId=${encodeURIComponent(rootFolder)}&page=1`
+        )}/content?tabId=${encodeURIComponent(tabId)}&folderId=${encodeURIComponent(rootFolder)}&page=1`,
+        {
+          cacheKey: `sw:cnt:${batch.id}:${tabId}:${rootFolder}`,
+          label: 'Selection Way',
+        }
       );
-      const cData = await safeJson(cRes);
-      if (cRes.ok && cData?.success && Array.isArray(cData.items)) {
+      if (Array.isArray(cData?.items)) {
         setLiveItems(cData.items);
       }
     } catch {

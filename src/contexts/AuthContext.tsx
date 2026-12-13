@@ -124,6 +124,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     name?: string;
     targetClass?: string;
     targetExam?: string;
+    challengeToken?: string;
     transport: 'server-sms' | 'firebase-phone';
   } | null>(null);
 
@@ -445,6 +446,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         name: params.name,
         targetClass: params.targetClass,
         targetExam: params.targetExam,
+        challengeToken: data.challengeToken ? String(data.challengeToken) : undefined,
         transport: 'server-sms',
       };
       return {
@@ -489,7 +491,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       confirmation = await signInWithPhoneNumber(auth, cleanPhone, verifier);
     } catch (err: any) {
       const code = String(err?.code || '');
-      if (code.includes('captcha-check-failed') || code.includes('invalid-app-credential')) {
+      if (
+        code.includes('captcha-check-failed') ||
+        code.includes('invalid-app-credential') ||
+        code.includes('missing-client-identifier')
+      ) {
         clearRecaptcha();
         const fallbackVerifier = new RecaptchaVerifier(auth, containerEl, { size: 'normal' });
         recaptchaVerifierRef.current = fallbackVerifier;
@@ -532,6 +538,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         body: JSON.stringify({
           phone: pending.phoneE164,
           otp: cleanOtp,
+          challengeToken: pending.challengeToken,
           name: params.name || pending.name,
           targetClass: params.targetClass || pending.targetClass,
           targetExam: params.targetExam || pending.targetExam,

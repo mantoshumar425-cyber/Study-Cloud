@@ -21,6 +21,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { openPdfViewer } from '../services/batchService';
+import { fastInstituteFetchJson, setFastCached } from '../services/instituteFastCache';
 import { instituteFetch } from '../services/instituteLockService';
 import { openLectureDownloadModal } from '../services/lectureDownloadManager';
 import { ActiveLectureInput } from './VideoPlayerView';
@@ -180,13 +181,20 @@ export const MissionJeetPortal: React.FC<MissionJeetPortalProps> = ({ onPlayLect
     setLoadingBatches(true);
     setBatchesError(null);
     try {
-      const res = await instituteFetch(
-        `/api/platform/institute/mission-jeet/batches${force ? '?refresh=1' : ''}`
+      const data = await fastInstituteFetchJson<any>(
+        `/api/platform/institute/mission-jeet/batches${force ? '?refresh=1' : ''}`,
+        {
+          cacheKey: 'mj:batches:v1',
+          force,
+          label: 'Mission JEET',
+          onBackgroundUpdate: (fresh) => {
+            if (Array.isArray(fresh?.batches)) {
+              mjBatchesCache = fresh.batches;
+              setBatches(fresh.batches);
+            }
+          },
+        }
       );
-      const data = await res.json();
-      if (!res.ok || !data?.success) {
-        throw new Error(data?.message || 'Could not load Mission JEET batches.');
-      }
       const next: MissionJeetBatchItem[] = Array.isArray(data.batches) ? data.batches : [];
       mjBatchesCache = next;
       setBatches(next);
@@ -256,17 +264,19 @@ export const MissionJeetPortal: React.FC<MissionJeetPortalProps> = ({ onPlayLect
     setActionMsg(null);
 
     try {
-      const res = await instituteFetch(
+      const data = await fastInstituteFetchJson<any>(
         `/api/platform/institute/mission-jeet/course/${encodeURIComponent(
           courseId
         )}/content?tabId=${encodeURIComponent(tabId)}&folderId=${encodeURIComponent(
           folderId
-        )}&page=${targetPage}${force ? '&refresh=1' : ''}`
+        )}&page=${targetPage}${force ? '&refresh=1' : ''}`,
+        {
+          cacheKey: `mj:cnt:${cacheKey}:p${targetPage}`,
+          force,
+          persist: targetPage === 1 && !append,
+          label: 'Mission JEET',
+        }
       );
-      const data = await res.json();
-      if (!res.ok || !data?.success) {
-        throw new Error(data?.message || 'Failed to load course content.');
-      }
       const nextItems: MissionJeetContentItem[] = Array.isArray(data.items) ? data.items : [];
       if (targetPage === 1 && !append && nextItems.length > 0) {
         mjFolderCache.set(cacheKey, { items: nextItems, hasMore: Boolean(data.hasMore) });
@@ -307,13 +317,13 @@ export const MissionJeetPortal: React.FC<MissionJeetPortalProps> = ({ onPlayLect
     setItems([]);
     setLoadingContent(true);
     try {
-      const ovRes = await instituteFetch(
-        `/api/platform/institute/mission-jeet/course/${encodeURIComponent(batch.id)}/overview`
+      const ovData = await fastInstituteFetchJson<any>(
+        `/api/platform/institute/mission-jeet/course/${encodeURIComponent(batch.id)}/overview?includeRoot=1`,
+        {
+          cacheKey: `mj:ov:${batch.id}`,
+          label: 'Mission JEET',
+        }
       );
-      const ovData = await ovRes.json();
-      if (!ovRes.ok || !ovData?.success) {
-        throw new Error(ovData?.message || 'Course details unavailable.');
-      }
       const meta: MissionJeetOverviewMeta = {
         contentTabId: String(ovData.contentTabId || '0'),
         freeContentTabId: ovData.freeContentTabId ? String(ovData.freeContentTabId) : undefined,
@@ -329,6 +339,28 @@ export const MissionJeetPortal: React.FC<MissionJeetPortalProps> = ({ onPlayLect
           ? meta.freeContentTabId
           : meta.contentTabId;
       setContentTabId(activeTabId);
+
+      if (
+        initialTab !== 'free-content' &&
+        ovData.rootContent?.success &&
+        Array.isArray(ovData.rootContent.items)
+      ) {
+        const rootItems: MissionJeetContentItem[] = ovData.rootContent.items;
+        const rootKey = `${batch.id}:${activeTabId}:0`;
+        if (rootItems.length > 0) {
+          mjFolderCache.set(rootKey, {
+            items: rootItems,
+            hasMore: Boolean(ovData.rootContent.hasMore),
+          });
+          setFastCached(`mj:cnt:${rootKey}:p1`, ovData.rootContent, true);
+        }
+        setItems(rootItems);
+        setPage(1);
+        setHasMore(Boolean(ovData.rootContent.hasMore));
+        setLoadingContent(false);
+        return;
+      }
+
       await loadFolderItems(batch.id, activeTabId, '0', 1, false);
     } catch (err: any) {
       setContentError(err?.message || 'Could not open this course.');

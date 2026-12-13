@@ -2627,10 +2627,17 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
   const otpPhoneHash = (e164: string): string =>
     crypto.createHash('sha256').update(e164).digest('hex');
 
-  const signOtpToken = (uid: string, phone: string): string => {
+  const signOtpToken = (
+    uid: string,
+    phone: string,
+    meta?: { displayName?: string; targetClass?: string; targetExam?: string }
+  ): string => {
     const payload = {
       uid,
       phone,
+      ...(meta?.displayName ? { displayName: meta.displayName.slice(0, 80) } : {}),
+      ...(meta?.targetClass ? { targetClass: meta.targetClass.slice(0, 32) } : {}),
+      ...(meta?.targetExam ? { targetExam: meta.targetExam.slice(0, 40) } : {}),
       iat: Date.now(),
       exp: Date.now() + 30 * 24 * 60 * 60 * 1000,
     };
@@ -2639,9 +2646,73 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
     return `${encoded}.${sig}`;
   };
 
+  const signOtpChallengeToken = (chal: StoredOtpChallenge): string => {
+    const payload = {
+      e164: chal.e164,
+      salt: chal.salt,
+      otpHashHex: chal.otpHashHex,
+      exp: chal.expiresAt,
+      ...(chal.pendingName ? { pendingName: chal.pendingName } : {}),
+      ...(chal.pendingTargetClass ? { pendingTargetClass: chal.pendingTargetClass } : {}),
+      ...(chal.pendingTargetExam ? { pendingTargetExam: chal.pendingTargetExam } : {}),
+    };
+    const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
+    const sig = crypto.createHmac('sha256', OTP_HMAC_SECRET).update(encoded).digest('base64url');
+    return `${encoded}.${sig}`;
+  };
+
+  const verifyOtpChallengeToken = (token: string, expectedE164: string): StoredOtpChallenge | null => {
+    if (!token || !token.includes('.')) return null;
+    const [encoded, sig] = token.split('.');
+    if (!encoded || !sig) return null;
+    const expectedSig = crypto
+      .createHmac('sha256', OTP_HMAC_SECRET)
+      .update(encoded)
+      .digest('base64url');
+    const sigBuf = Buffer.from(sig);
+    const expectedBuf = Buffer.from(expectedSig);
+    if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+      return null;
+    }
+    try {
+      const p = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
+      const now = Date.now();
+      if (
+        p?.e164 !== expectedE164 ||
+        !p?.salt ||
+        !p?.otpHashHex ||
+        Number(p?.exp || 0) < now
+      ) {
+        return null;
+      }
+      return {
+        e164: String(p.e164),
+        salt: String(p.salt),
+        otpHashHex: String(p.otpHashHex),
+        createdAt: now,
+        expiresAt: Number(p.exp),
+        lastSentAt: now,
+        hourlyWindowStart: now,
+        hourlyCount: 1,
+        attempts: 0,
+        pendingName: p.pendingName ? String(p.pendingName) : undefined,
+        pendingTargetClass: p.pendingTargetClass ? String(p.pendingTargetClass) : undefined,
+        pendingTargetExam: p.pendingTargetExam ? String(p.pendingTargetExam) : undefined,
+      };
+    } catch {
+      return null;
+    }
+  };
+
   const verifyOtpTokenFromReq = (
     req: express.Request
-  ): { uid: string; phone: string } | null => {
+  ): {
+    uid: string;
+    phone: string;
+    displayName?: string;
+    targetClass?: string;
+    targetExam?: string;
+  } | null => {
     const authHeader = String(req.headers.authorization || '');
     const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
     if (!token || !token.includes('.')) return null;
@@ -2661,7 +2732,13 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
       if (!parsed?.uid || !parsed?.phone || Number(parsed?.exp || 0) < Date.now()) {
         return null;
       }
-      return { uid: String(parsed.uid), phone: String(parsed.phone) };
+      return {
+        uid: String(parsed.uid),
+        phone: String(parsed.phone),
+        displayName: parsed.displayName ? String(parsed.displayName) : undefined,
+        targetClass: parsed.targetClass ? String(parsed.targetClass) : undefined,
+        targetExam: parsed.targetExam ? String(parsed.targetExam) : undefined,
+      };
     } catch {
       return null;
     }
@@ -2698,19 +2775,29 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
     if (provider === 'fast2sms') {
       const apiKey = process.env.FAST2SMS_API_KEY!.trim();
       const localNumber = e164.startsWith('+91') ? e164.slice(3) : e164.replace(/^\+/, '');
+      const route = process.env.FAST2SMS_ROUTE?.trim().toLowerCase() || 'q';
+      const fast2smsBody =
+        route === 'otp'
+          ? {
+              route: 'otp',
+              variables_values: otp,
+              flash: 0,
+              numbers: localNumber,
+            }
+          : {
+              route,
+              message: smsText,
+              language: 'english',
+              flash: 0,
+              numbers: localNumber,
+            };
       const resp = await fetch('https://www.fast2sms.com/dev/bulkV2', {
         method: 'POST',
         headers: {
           authorization: apiKey,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          route: process.env.FAST2SMS_ROUTE?.trim() || 'q',
-          message: smsText,
-          language: 'english',
-          flash: 0,
-          numbers: localNumber,
-        }),
+        body: JSON.stringify(fast2smsBody),
         signal: AbortSignal.timeout(12000),
       });
       const json: any = await resp.json().catch(() => ({}));
@@ -2787,9 +2874,11 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
   });
 
   app.get('/api/auth/otp/status', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
     let provider = detectSmsProvider();
     let gatewayWarning: string | null = null;
     let otpCredits: number | null = null;
+    const otpSecretConfigured = Boolean(process.env.STUDYCLOUD_OTP_SECRET?.trim());
 
     if (provider === 'msg91') {
       const diag = await probeMsg91Status();
@@ -2800,9 +2889,16 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
       gatewayWarning = Array.from(disabledSmsProviders.values())[0] || null;
     }
 
+    if (provider && !otpSecretConfigured && process.env.VERCEL) {
+      gatewayWarning =
+        (gatewayWarning ? `${gatewayWarning} ` : '') +
+        'Set STUDYCLOUD_OTP_SECRET in Vercel Environment Variables so SMS OTP sessions verify consistently across serverless instances.';
+    }
+
     return res.json({
       success: true,
       smsGatewayConfigured: Boolean(provider),
+      otpSecretConfigured,
       provider: provider || 'firebase-phone',
       brand: 'StudyClouds',
       otpCredits,
@@ -2811,6 +2907,7 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
   });
 
   app.post('/api/auth/otp/send', otpSendIpLimiter, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
     try {
       const initialProvider = detectSmsProvider();
       if (!initialProvider) {
@@ -2915,6 +3012,7 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
         pendingTargetExam: String(body.targetExam || '').trim().slice(0, 40) || undefined,
       };
       writeVaultJson(key, challenge);
+      const challengeToken = signOtpChallengeToken(challenge);
 
       return res.json({
         success: true,
@@ -2922,6 +3020,7 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
         brand: 'StudyClouds',
         maskedPhone: maskOtpPhone(e164),
         expiresInSecs: Math.floor(OTP_TTL_MS / 1000),
+        challengeToken,
       });
     } catch (err: any) {
       return res.status(502).json({
@@ -2932,10 +3031,12 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
   });
 
   app.post('/api/auth/otp/verify', otpVerifyIpLimiter, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
     try {
       const body = req.body || {};
       const e164 = normalizeOtpPhone(String(body.phone || body.mobile || ''));
       const otpInput = String(body.otp || '').replace(/\D/g, '');
+      const challengeTokenInput = String(body.challengeToken || '').trim();
       if (!e164 || otpInput.length !== 6) {
         return res.status(400).json({
           success: false,
@@ -2945,7 +3046,11 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
 
       const chalKey = `sc_otp_chal_${otpPhoneHash(e164)}`;
       const entry = readVaultJson<StoredOtpChallenge>(chalKey);
-      const challenge = entry?.data;
+      const localChallenge = entry?.data;
+      const challenge =
+        localChallenge ||
+        (challengeTokenInput ? verifyOtpChallengeToken(challengeTokenInput, e164) : null);
+
       if (!challenge || !challenge.otpHashHex || challenge.expiresAt < Date.now()) {
         return res.status(400).json({
           success: false,
@@ -3017,7 +3122,11 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
       };
       writeVaultJson(userKey, profile);
 
-      const token = signOtpToken(uid, e164);
+      const token = signOtpToken(uid, e164, {
+        displayName: profile.displayName,
+        targetClass: profile.targetClass,
+        targetExam: profile.targetExam,
+      });
       return res.json({
         success: true,
         token,
@@ -3032,28 +3141,55 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
   });
 
   app.get('/api/auth/otp/me', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
     const verified = verifyOtpTokenFromReq(req);
     if (!verified) {
       return res.status(401).json({ success: false, message: 'Invalid or expired OTP session.' });
     }
     const userKey = `sc_otp_user_${otpPhoneHash(verified.phone)}`;
-    const profile = readVaultJson<StoredOtpUser>(userKey)?.data;
+    let profile = readVaultJson<StoredOtpUser>(userKey)?.data;
     if (!profile) {
-      return res.status(404).json({ success: false, message: 'Student profile not found.' });
+      const nowIso = new Date().toISOString();
+      profile = {
+        uid: verified.uid,
+        mobile: verified.phone,
+        displayName: verified.displayName || `Scholar ${verified.phone.slice(-4)}`,
+        targetClass: verified.targetClass || 'Class 12',
+        targetExam: verified.targetExam || 'IIT-JEE',
+        xp: 0,
+        level: 1,
+        rankTitle: 'Beginner Explorer',
+        currentStreak: 0,
+        completedCount: 0,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      writeVaultJson(userKey, profile);
     }
     return res.json({ success: true, profile });
   });
 
   app.post('/api/auth/otp/profile', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
     const verified = verifyOtpTokenFromReq(req);
     if (!verified) {
       return res.status(401).json({ success: false, message: 'Invalid or expired OTP session.' });
     }
     const userKey = `sc_otp_user_${otpPhoneHash(verified.phone)}`;
-    const existing = readVaultJson<StoredOtpUser>(userKey)?.data;
-    if (!existing) {
-      return res.status(404).json({ success: false, message: 'Student profile not found.' });
-    }
+    const existing = readVaultJson<StoredOtpUser>(userKey)?.data || {
+      uid: verified.uid,
+      mobile: verified.phone,
+      displayName: verified.displayName || `Scholar ${verified.phone.slice(-4)}`,
+      targetClass: verified.targetClass || 'Class 12',
+      targetExam: verified.targetExam || 'IIT-JEE',
+      xp: 0,
+      level: 1,
+      rankTitle: 'Beginner Explorer',
+      currentStreak: 0,
+      completedCount: 0,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
     const body = req.body || {};
     const updated: StoredOtpUser = {
       ...existing,
