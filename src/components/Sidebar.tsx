@@ -18,14 +18,12 @@ import {
   Download,
   Share2,
   LayoutDashboard,
-  Radio,
   BookOpenCheck,
   HelpCircle,
   ShoppingCart,
   Bell,
   User,
   Shield,
-  Send,
   LibraryBig,
   Building2,
   Award,
@@ -43,7 +41,6 @@ import {
 } from 'lucide-react';
 import { NavTab, ThemeId } from '../types';
 import { useAuth } from '../contexts/AuthContext';
-import { STUDY_CLOUD_TELEGRAM_URL } from '../services/batchService';
 import { INSTITUTE_PORTALS } from '../data/institutePortals';
 import {
   getUnlockedPortalUrl,
@@ -121,7 +118,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'dashboard', label: 'Student Dashboard', icon: LayoutDashboard },
     { id: 'ai-guru', label: 'AI Guru Mentor', icon: Bot },
     { id: 'pw-mirror', label: 'PW Backup Mirror', icon: Layers },
-    { id: 'live', label: 'Live Classes', icon: Radio },
     { id: 'khazana', label: 'Khazana Vault', icon: Gem },
     { id: 'pi', label: 'Pi Pro OTT', icon: Sigma },
     { id: 'dpp', label: 'Daily DPP', icon: BookOpenCheck },
@@ -481,17 +477,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </button>
               );
             })}
-
-            <a
-              href={STUDY_CLOUD_TELEGRAM_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={onCloseMobile}
-              className="group flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] font-medium text-[var(--text-secondary)] hover:bg-[#229ED9]/10 hover:text-[#229ED9] transition"
-            >
-              <Send className="h-4 w-4 shrink-0 text-[#229ED9]" />
-              <span className="min-w-0 flex-1 whitespace-nowrap truncate">Telegram (@study_cloud)</span>
-            </a>
 
             <button
               type="button"

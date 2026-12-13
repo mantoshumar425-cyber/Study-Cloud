@@ -16,7 +16,6 @@ import {
   openPdfViewer,
   PwCommunityChannel,
   PwCommunityPost,
-  STUDY_CLOUD_TELEGRAM_URL,
 } from '../services/batchService';
 
 interface CommunityPost {
@@ -238,15 +237,6 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <a
-              href={STUDY_CLOUD_TELEGRAM_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#229ED9] px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-sm hover:opacity-95 transition whitespace-nowrap"
-            >
-              <Send className="h-3.5 w-3.5" />
-              <span>Join Telegram</span>
-            </a>
             <button
               type="button"
               onClick={() => loadPwCommunity(customBatchId || undefined)}

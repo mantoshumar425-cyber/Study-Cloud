@@ -26,7 +26,6 @@ import {
   MoreVertical,
   Settings,
   List,
-  Send,
   Eye,
   ExternalLink,
   KeyRound,
@@ -39,11 +38,11 @@ import {
   resolveAttachmentUrl,
   resolveVideoStream,
   saveWatchHistory,
-  STUDY_CLOUD_TELEGRAM_URL,
 } from '../services/batchService';
 import {
   isLectureCompleted,
   markLectureCompleted,
+  recordLectureWatchSeconds,
   recordStudyActivity,
   toggleLectureCompleted,
 } from '../services/adventureService';
@@ -96,6 +95,8 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const hideTimerRef = useRef<number | null>(null);
   const seekFeedbackTimerRef = useRef<number | null>(null);
+  const xpToastTimerRef = useRef<number | null>(null);
+  const pendingWatchSecsRef = useRef<number>(0);
   const offlineBlobUrlRef = useRef<string | null>(null);
   const scrubBarRef = useRef<HTMLDivElement>(null);
   const resumeOverrideRef = useRef<number | null>(null);
@@ -118,6 +119,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
   const [isMuted, setIsMuted] = useState(false);
   const [isAudioOnly, setIsAudioOnly] = useState(false);
   const [seekToast, setSeekToast] = useState<string | null>(null);
+  const [xpToast, setXpToast] = useState<string | null>(null);
   const [hoverTime, setHoverTime] = useState<{ ratio: number; time: number } | null>(null);
   const [scrubTime, setScrubTime] = useState<number | null>(null);
   const [isScrubbing, setIsScrubbing] = useState(false);
@@ -203,6 +205,9 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
       }
       if (seekFeedbackTimerRef.current) {
         window.clearTimeout(seekFeedbackTimerRef.current);
+      }
+      if (xpToastTimerRef.current) {
+        window.clearTimeout(xpToastTimerRef.current);
       }
       try {
         (screen.orientation as any)?.unlock?.();
@@ -714,6 +719,49 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
     };
   }, [lecture, duration]);
 
+  // 3b. Real active-playback watch-time XP tracker (10 XP per 1 full minute watched; seeking gives 0 XP)
+  const flushWatchSeconds = useCallback(() => {
+    const secs = Math.floor(pendingWatchSecsRef.current);
+    if (secs <= 0) return;
+    pendingWatchSecsRef.current = 0;
+    const result = recordLectureWatchSeconds(lecture.batchId, secs);
+    onAdventureUpdate?.();
+    if (result.earnedXpDelta > 0) {
+      const mins = Math.max(1, Math.round(result.earnedXpDelta / 10));
+      setXpToast(`+${result.earnedXpDelta} XP · ${mins} min watched`);
+      if (xpToastTimerRef.current) window.clearTimeout(xpToastTimerRef.current);
+      xpToastTimerRef.current = window.setTimeout(() => setXpToast(null), 2600);
+    }
+  }, [lecture.batchId, onAdventureUpdate]);
+
+  useEffect(() => {
+    pendingWatchSecsRef.current = 0;
+    if (resolving || resolveError || !streamData) return;
+
+    const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+        return;
+      }
+      if (streamData.isYoutube) {
+        pendingWatchSecsRef.current += 1;
+      } else {
+        const vid = videoRef.current;
+        if (!vid || vid.paused || vid.ended || vid.readyState < 2) {
+          return;
+        }
+        pendingWatchSecsRef.current += 1;
+      }
+      if (pendingWatchSecsRef.current >= 5) {
+        flushWatchSeconds();
+      }
+    }, 1000);
+
+    return () => {
+      window.clearInterval(timer);
+      flushWatchSeconds();
+    };
+  }, [resolving, resolveError, streamData, flushWatchSeconds]);
+
   // 4. Sleep timer
   useEffect(() => {
     if (sleepTimerMinutes === null) return;
@@ -1193,7 +1241,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                   <CheckCircle2
                     className={`h-4 w-4 ${completed ? 'text-emerald-400' : 'text-[#818CF8]'}`}
                   />
-                  <span>{completed ? 'Lecture Cleared (+50 XP)' : 'Mark Lecture Complete'}</span>
+                  <span>{completed ? 'Lecture Completed' : 'Mark Lecture Complete'}</span>
                 </button>
 
                 <button
@@ -1217,22 +1265,6 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                   <Smartphone className="h-4 w-4 -rotate-90 text-[#818CF8]" />
                   <span>{forceCssLandscape ? 'Exit Landscape Rotate' : 'Rotate to Landscape'}</span>
                 </button>
-
-                {!lecture.batchId.startsWith('nt_') &&
-                  !lecture.batchId.startsWith('inst_') &&
-                  lecture.videoType !== 'nexttoppers' &&
-                  lecture.videoType !== 'institute' && (
-                  <a
-                    href={STUDY_CLOUD_TELEGRAM_URL}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={() => setShowMoreMenu(false)}
-                    className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left font-semibold text-white hover:bg-[#229ED9]/20"
-                  >
-                    <Send className="h-4 w-4 text-[#229ED9]" />
-                    <span>Join Telegram</span>
-                  </a>
-                )}
 
                 <div className="my-1 border-t border-white/10" />
                 <div className="px-3 py-1 text-[11px] font-bold text-neutral-400 flex items-center gap-1.5">
@@ -1280,6 +1312,13 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
           >
             {isLocked ? <Lock className="h-5 w-5" /> : <Unlock className="h-5 w-5" />}
           </button>
+        )}
+
+        {/* Watch-Time XP Earned Toast */}
+        {xpToast && (
+          <div className="pointer-events-none absolute top-20 right-4 z-30 rounded-full border border-emerald-400/40 bg-emerald-600/95 px-3.5 py-1.5 font-mono text-xs font-bold text-white shadow-xl backdrop-blur-md">
+            {xpToast}
+          </div>
         )}
 
         {/* Loading State (Indigo arc spinner + "Loading..." matching screenshot) */}
@@ -1351,6 +1390,11 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
               onPause={() => {
                 setIsPlaying(false);
                 setIsBuffering(false);
+                flushWatchSeconds();
+              }}
+              onEnded={() => {
+                setIsPlaying(false);
+                flushWatchSeconds();
               }}
               onWaiting={() => {
                 const vid = videoRef.current;

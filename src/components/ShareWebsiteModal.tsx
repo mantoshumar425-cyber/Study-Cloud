@@ -9,7 +9,6 @@ import {
   Globe,
   MessageCircle,
   QrCode,
-  Send,
   Share2,
   Sparkles,
   X,
@@ -136,7 +135,6 @@ export const ShareWebsiteModal: React.FC<ShareWebsiteModalProps> = ({ onClose })
   };
 
   const whatsappHref = `https://wa.me/?text=${encodeURIComponent(activeMessage)}`;
-  const telegramHref = `https://t.me/share/url?url=${encodeURIComponent(websiteUrl)}&text=${encodeURIComponent(activeMessage)}`;
   const twitterHref = `https://twitter.com/intent/tweet?text=${encodeURIComponent('Check out Study Cloud — Free 18,000+ Batches, Khazana Lectures, Tests & Offline MP4 Downloads!')}&url=${encodeURIComponent(websiteUrl)}`;
 
   return (
@@ -159,7 +157,7 @@ export const ShareWebsiteModal: React.FC<ShareWebsiteModalProps> = ({ onClose })
                 Share & Promote Website
               </h2>
               <p className="text-xs text-[var(--text-secondary)]">
-                WhatsApp, Telegram, QR Code & Google Search Discovery
+                WhatsApp, X, QR Code &amp; Google Search Discovery
               </p>
             </div>
           </div>
@@ -217,7 +215,7 @@ export const ShareWebsiteModal: React.FC<ShareWebsiteModalProps> = ({ onClose })
             <div className="text-xs font-extrabold uppercase tracking-wider text-[var(--text-secondary)]">
               1-Tap Sabko Bhejein (Direct Share)
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <a
                 href={whatsappHref}
                 target="_blank"
@@ -226,16 +224,6 @@ export const ShareWebsiteModal: React.FC<ShareWebsiteModalProps> = ({ onClose })
               >
                 <MessageCircle className="h-4 w-4" />
                 <span>WhatsApp</span>
-              </a>
-
-              <a
-                href={telegramHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center justify-center gap-2 rounded-2xl border border-sky-500/30 bg-sky-500/15 px-3 py-3 text-xs font-extrabold text-sky-700 dark:text-sky-400 hover:bg-sky-600 hover:text-white transition"
-              >
-                <Send className="h-4 w-4" />
-                <span>Telegram</span>
               </a>
 
               <a
@@ -329,7 +317,7 @@ export const ShareWebsiteModal: React.FC<ShareWebsiteModalProps> = ({ onClose })
                 ) : (
                   <>
                     <Copy className="h-3.5 w-3.5" />
-                    <span>Copy Message for WhatsApp / Telegram</span>
+                    <span>Copy Message for WhatsApp / Social</span>
                   </>
                 )}
               </button>
@@ -375,7 +363,7 @@ export const ShareWebsiteModal: React.FC<ShareWebsiteModalProps> = ({ onClose })
               </div>
               <div className="flex items-center gap-1.5">
                 <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <span>WhatsApp / Telegram Rich Banner Card Ready</span>
+                <span>WhatsApp &amp; Social Rich Banner Card Ready</span>
               </div>
               <div className="flex items-center gap-1.5">
                 <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />

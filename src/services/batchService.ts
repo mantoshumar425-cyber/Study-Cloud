@@ -822,8 +822,6 @@ export function prefetchVideoStream(params: ResolveVideoStreamParams): void {
     });
 }
 
-export const STUDY_CLOUD_TELEGRAM_URL = 'https://t.me/study_cloud';
-
 export async function fetchAppControls(): Promise<AppControls> {
   try {
     const res = await fetch('/api/app-controls', {
@@ -832,7 +830,13 @@ export async function fetchAppControls(): Promise<AppControls> {
     if (res.ok) {
       const data = await res.json();
       if (data && data.success && data.data) {
-        return data.data;
+        const cleaned = data.data;
+        if (Array.isArray(cleaned.action_buttons)) {
+          cleaned.action_buttons = cleaned.action_buttons.filter(
+            (b: any) => !/telegram|t\.me/i.test(String(b?.name || b?.url || ''))
+          );
+        }
+        return cleaned;
       }
     }
   } catch {
@@ -851,13 +855,6 @@ export async function fetchAppControls(): Promise<AppControls> {
         url: 'https://studystark.in/login/',
         active: true,
         sort_order: 1,
-      },
-      {
-        id: 3,
-        name: 'Join Telegram',
-        url: STUDY_CLOUD_TELEGRAM_URL,
-        active: true,
-        sort_order: 3,
       },
       {
         id: 4,

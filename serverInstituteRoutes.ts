@@ -275,6 +275,25 @@ function validateNodeId(raw: string): string {
   return /^-?[a-zA-Z0-9_:=|-]{1,120}$/.test(s) ? s : '';
 }
 
+const NT_CLONE_ENC_KEY = Buffer.from('St#dyB33R3spK3y!', 'utf8');
+
+function decryptNtClonePayload(raw: any): any {
+  if (!raw || typeof raw !== 'object' || typeof raw.d !== 'string') {
+    return raw;
+  }
+  try {
+    const buf = Buffer.from(raw.d, 'base64');
+    if (buf.length <= 16) return raw;
+    const iv = buf.subarray(0, 16);
+    const ciphertext = buf.subarray(16);
+    const decipher = crypto.createDecipheriv('aes-128-cbc', NT_CLONE_ENC_KEY, iv);
+    const plain = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+    return JSON.parse(plain);
+  } catch {
+    return raw;
+  }
+}
+
 async function fetchJsonSafe(
   url: string,
   opts: {
@@ -2086,23 +2105,31 @@ export function registerInstituteRoutes(app: express.Application): void {
     }
 
     const flight = (async (): Promise<{ status: number; payload: any }> => {
-      // A. Mission Jeet (mj.php)
+      // A. Mission Jeet (mjx.php / mj.php)
       if (cfg.kind === 'nt_clone') {
-        const mj = await fetchJsonSafe(
+        const resolveHeaders = {
+          Referer: `${cfg.baseUrl}/player.html?course_id=${encodeURIComponent(
+            courseId
+          )}&content_id=${encodeURIComponent(contentId)}`,
+          Origin: cfg.baseUrl,
+        };
+        let mj = await fetchJsonSafe(
           `${cfg.baseUrl}/mj.php?content_id=${encodeURIComponent(
             contentId
           )}&course_id=${encodeURIComponent(courseId)}`,
-          {
-            headers: {
-              Referer: `${cfg.baseUrl}/player.html?course_id=${encodeURIComponent(
-                courseId
-              )}&content_id=${encodeURIComponent(contentId)}`,
-              Origin: cfg.baseUrl,
-            },
-            timeoutMs: 9000,
-          }
+          { headers: resolveHeaders, timeoutMs: 9000 }
         );
-        const d = mj.json?.data || {};
+        if (!mj.ok || !mj.json) {
+          mj = await fetchJsonSafe(
+            `${cfg.baseUrl}/mjx.php?content_id=${encodeURIComponent(
+              contentId
+            )}&course_id=${encodeURIComponent(courseId)}`,
+            { headers: resolveHeaders, timeoutMs: 9000 }
+          );
+        }
+        const unwrappedMj = decryptNtClonePayload(mj.json);
+        const d = unwrappedMj?.data || {};
+        const mjSuccess = Boolean(unwrappedMj?.success);
         let rawUrl = String(d?.file_url || '').trim();
         if (!rawUrl && Array.isArray(d?.download_urls)) {
           for (const entry of d.download_urls) {
@@ -2121,7 +2148,7 @@ export function registerInstituteRoutes(app: express.Application): void {
           [],
           d?.file_type === 1
         );
-        if (!mj.json?.success || !payload) {
+        if (!mjSuccess || !payload) {
           return {
             status: 404,
             payload: {

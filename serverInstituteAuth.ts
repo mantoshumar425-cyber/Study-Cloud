@@ -6,9 +6,14 @@ const DEFAULT_LOCK_SALT = 'd51f6d85a9e7f9dbd87c27d550aacea1';
 const DEFAULT_LOCK_HASH =
   '9c59842bc86c3e241f0443f03fab243f41ebf61997666fa064293ab60bc452a8540fb45bab80eee3ec03f6f101917e9dea1745fcc6e5c718d57e3837c84cb332';
 
-const SESSION_SIGNING_SECRET =
-  String(process.env.INSTITUTE_SESSION_SECRET || '').trim() ||
-  crypto.randomBytes(32).toString('hex');
+function getSessionSigningSecret(): string {
+  const explicit = String(process.env.INSTITUTE_SESSION_SECRET || '').trim();
+  if (explicit) return explicit;
+  return crypto
+    .createHmac('sha256', DEFAULT_LOCK_HASH)
+    .update(`sc_inst_v1:${DEFAULT_LOCK_SALT}:${process.env.INSTITUTE_LOCK_PASSWORD || ''}`)
+    .digest('hex');
+}
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours per unlocked session
 const MEDIA_TOKEN_TTL_MS = 4 * 60 * 60 * 1000; // 4 hours per signed video/PDF link
@@ -85,7 +90,7 @@ export function verifyInstitutePassword(candidate: string): boolean {
 }
 
 function signHmac(data: string): string {
-  return crypto.createHmac('sha256', SESSION_SIGNING_SECRET).update(data).digest('base64url');
+  return crypto.createHmac('sha256', getSessionSigningSecret()).update(data).digest('base64url');
 }
 
 function timingSafeStrEqual(a: string, b: string): boolean {

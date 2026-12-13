@@ -58,7 +58,7 @@ interface SachinContentItem {
 }
 
 type SaBottomTab = 'home' | 'purchases' | 'downloads' | 'ai';
-type SaTileSection = 'grid' | 'mock-test' | 'class-pdfs' | 'syllabus' | 'live-classes' | 'ctet-website';
+type SaTileSection = 'grid' | 'mock-test' | 'class-pdfs' | 'syllabus' | 'batches-grid' | 'ctet-website';
 type SaDownloadsFilter = 'Videos' | 'PDFs';
 
 const SA_SAVED_DEMO_DOWNLOADS_KEY = 'sc_sa_demo_downloads_v1';
@@ -1084,14 +1084,14 @@ export const SachinAcademyPortal: React.FC<SachinAcademyPortalProps> = ({ onPlay
 
                 <button
                   type="button"
-                  onClick={() => setTileSection('live-classes')}
+                  onClick={() => setTileSection('batches-grid')}
                   className="flex flex-col items-center justify-center gap-2.5 rounded-2xl border border-slate-200 dark:border-[var(--card-border)] bg-white dark:bg-[var(--card-bg)] p-5 text-center shadow-sm hover:border-[#0284C7] transition"
                 >
                   <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-purple-500/12 text-purple-600">
                     <Video className="h-6 w-6" />
                   </div>
                   <span className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white">
-                    Live Classes
+                    Batch Lectures
                   </span>
                 </button>
 
@@ -1252,7 +1252,7 @@ export const SachinAcademyPortal: React.FC<SachinAcademyPortalProps> = ({ onPlay
             </div>
           )}
 
-          {tileSection === 'live-classes' && renderBatchesGrid()}
+          {tileSection === 'batches-grid' && renderBatchesGrid()}
 
           {tileSection === 'ctet-website' && (
             <div className="rounded-2xl border border-slate-200 dark:border-[var(--card-border)] bg-white dark:bg-[var(--card-bg)] p-5 shadow-sm space-y-3">

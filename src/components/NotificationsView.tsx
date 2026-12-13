@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, BellRing, Radio, BookOpen, FileText, ClipboardCheck, Sparkles } from 'lucide-react';
+import { Bell, BellRing, BookOpen, FileText, ClipboardCheck, Sparkles } from 'lucide-react';
 import { PlatformNotification } from '../types';
 
 export const NotificationsView: React.FC = () => {
@@ -82,13 +82,12 @@ export const NotificationsView: React.FC = () => {
     setPushPerm(perm);
     if (perm === 'granted') {
       new Notification('Study Cloud Alerts Enabled', {
-        body: 'You will now receive live class reminders, new notes, and test announcements.',
+        body: 'You will now receive new lecture, notes, and test announcements.',
       });
     }
   };
 
   const iconFor = (type: string) => {
-    if (type === 'live') return <Radio className="h-4 w-4 text-rose-600 dark:text-rose-400" />;
     if (type === 'notes') return <FileText className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />;
     if (type === 'test') return <ClipboardCheck className="h-4 w-4 text-amber-600 dark:text-amber-400" />;
     if (type === 'lecture') return <BookOpen className="h-4 w-4 text-sky-600 dark:text-sky-400" />;
@@ -101,10 +100,10 @@ export const NotificationsView: React.FC = () => {
         <div>
           <h1 className="font-['Sora'] text-xl sm:text-2xl font-extrabold flex items-center gap-2">
             <Bell className="h-5 w-5 text-[#16A34A] dark:text-[#22C55E]" />
-            <span>Notifications &amp; Live Alerts</span>
+            <span>Notifications &amp; Alerts</span>
           </h1>
           <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
-            Live class reminders, new lecture &amp; PDF notes alerts, test series schedules, and real-time broadcasts.
+            New lecture &amp; PDF notes alerts, test series schedules, and real-time broadcasts.
           </p>
         </div>
 

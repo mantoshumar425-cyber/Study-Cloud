@@ -4,7 +4,6 @@ import {
   Plus,
   Trash2,
   Send,
-  Radio,
   BookOpen,
   Tag,
   HelpCircle,
@@ -18,7 +17,6 @@ import {
   DoubtTicket,
   InfinityAdConfig,
   InfinityAdStats,
-  LiveClassSession,
   PlatformCourse,
 } from '../types';
 import { useAuth } from '../contexts/AuthContext';
@@ -26,7 +24,6 @@ import { useAuth } from '../contexts/AuthContext';
 export const AdminDashboardView: React.FC = () => {
   const { user, isAdmin, getIdToken, openAuthModal } = useAuth();
   const [courses, setCourses] = useState<PlatformCourse[]>([]);
-  const [liveClasses, setLiveClasses] = useState<LiveClassSession[]>([]);
   const [doubts, setDoubts] = useState<DoubtTicket[]>([]);
   const [setupStatus, setSetupStatus] = useState<any>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -40,16 +37,10 @@ export const AdminDashboardView: React.FC = () => {
   const [courseFaculty, setCourseFaculty] = useState('');
   const [courseSyllabus, setCourseSyllabus] = useState('');
 
-  // Live class creation
-  const [liveTitle, setLiveTitle] = useState('');
-  const [liveSubject, setLiveSubject] = useState('Physics');
-  const [liveTeacher, setLiveTeacher] = useState('');
-  const [liveUrl, setLiveUrl] = useState('https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8');
-
   // Notification & Coupon
   const [notifTitle, setNotifTitle] = useState('');
   const [notifBody, setNotifBody] = useState('');
-  const [notifType, setNotifType] = useState<'live' | 'lecture' | 'notes' | 'test' | 'course'>('live');
+  const [notifType, setNotifType] = useState<'lecture' | 'notes' | 'test' | 'course'>('lecture');
   const [couponCode, setCouponCode] = useState('');
   const [couponPercent, setCouponPercent] = useState('15');
   const [replyMap, setReplyMap] = useState<Record<string, string>>({});
@@ -84,10 +75,6 @@ export const AdminDashboardView: React.FC = () => {
     void fetch('/api/platform/courses')
       .then((r) => r.json())
       .then((d) => d?.success && setCourses(d.courses || []))
-      .catch(() => {});
-    void fetch('/api/live-classes')
-      .then((r) => r.json())
-      .then((d) => d?.success && setLiveClasses(d.classes || []))
       .catch(() => {});
     void fetch('/api/platform/setup-status')
       .then((r) => r.json())
@@ -506,82 +493,6 @@ export const AdminDashboardView: React.FC = () => {
           </div>
         </form>
 
-        {/* Live Class Scheduler */}
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const ok = await adminPost('/api/platform/admin/live-classes', {
-              title: liveTitle,
-              subject: liveSubject,
-              teacherName: liveTeacher,
-              streamUrl: liveUrl,
-              status: 'live',
-            });
-            if (ok) {
-              setLiveTitle('');
-              setMsg('Live classroom started!');
-            }
-          }}
-          className="rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-5 space-y-3"
-        >
-          <h2 className="font-['Sora'] text-base font-extrabold flex items-center gap-2">
-            <Radio className="h-4 w-4 text-rose-400" /> Schedule / Start Live Class
-          </h2>
-          <input
-            type="text"
-            required
-            value={liveTitle}
-            onChange={(e) => setLiveTitle(e.target.value)}
-            placeholder="Live Lecture Title"
-            className="w-full rounded-xl border border-[var(--card-border)] bg-[var(--bg-primary)] px-3 py-2 text-xs"
-          />
-          <div className="grid grid-cols-2 gap-2">
-            <input
-              type="text"
-              value={liveSubject}
-              onChange={(e) => setLiveSubject(e.target.value)}
-              placeholder="Subject"
-              className="rounded-xl border border-[var(--card-border)] bg-[var(--bg-primary)] px-3 py-2 text-xs"
-            />
-            <input
-              type="text"
-              value={liveTeacher}
-              onChange={(e) => setLiveTeacher(e.target.value)}
-              placeholder="Teacher Name"
-              className="rounded-xl border border-[var(--card-border)] bg-[var(--bg-primary)] px-3 py-2 text-xs"
-            />
-          </div>
-          <input
-            type="url"
-            value={liveUrl}
-            onChange={(e) => setLiveUrl(e.target.value)}
-            placeholder="HLS (.m3u8) / MP4 Stream URL"
-            className="w-full rounded-xl border border-[var(--card-border)] bg-[var(--bg-primary)] px-3 py-2 text-xs"
-          />
-          <button type="submit" className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 px-4 py-2 text-xs font-bold text-white">
-            <Radio className="h-3.5 w-3.5" /> Launch Live Class
-          </button>
-
-          <div className="pt-2 border-t border-[var(--card-border)] space-y-1.5 max-h-40 overflow-y-auto">
-            {liveClasses.map((lc) => (
-              <div key={lc.classId} className="flex items-center justify-between text-xs gap-2">
-                <span className="truncate font-semibold">{lc.title}</span>
-                <select
-                  value={lc.status}
-                  onChange={(e) =>
-                    void adminPost(`/api/platform/admin/live-classes/${lc.classId}`, { status: e.target.value }, 'PATCH')
-                  }
-                  className="rounded-lg border border-[var(--card-border)] bg-[var(--bg-primary)] px-2 py-1 text-[11px]"
-                >
-                  <option value="live">live</option>
-                  <option value="scheduled">scheduled</option>
-                  <option value="ended">ended</option>
-                </select>
-              </div>
-            ))}
-          </div>
-        </form>
-
         {/* Broadcast Push Notification & Coupons */}
         <div className="rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-5 space-y-4">
           <form
@@ -625,7 +536,6 @@ export const AdminDashboardView: React.FC = () => {
                 onChange={(e) => setNotifType(e.target.value as any)}
                 className="rounded-xl border border-[var(--card-border)] bg-[var(--bg-primary)] px-3 py-2 text-xs"
               >
-                <option value="live">Live Reminder</option>
                 <option value="lecture">New Lecture</option>
                 <option value="notes">New Notes</option>
                 <option value="test">Test Alert</option>

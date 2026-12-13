@@ -1,10 +1,61 @@
-// In-memory only session store for Institute Lock (never written to localStorage/sessionStorage)
+// Per-tab session store for Institute Lock (uses sessionStorage + in-memory, never localStorage, so tab close re-locks)
+
+const INST_SESSION_STORAGE_KEY = 'sc_inst_session_v1';
 
 let inMemoryToken = '';
 let tokenExpiresAt = 0;
 let unlockedExternalPortals: Record<string, string> = {};
+let sessionHydrated = false;
 
 const lockListeners = new Set<() => void>();
+
+function hydrateFromSessionStorage() {
+  if (sessionHydrated) return;
+  sessionHydrated = true;
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = window.sessionStorage.getItem(INST_SESSION_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as {
+      token?: string;
+      expiresAt?: number;
+      portals?: Record<string, string>;
+    };
+    const tok = String(parsed?.token || '').trim();
+    const exp = Number(parsed?.expiresAt || 0);
+    if (tok && (!exp || Date.now() < exp)) {
+      inMemoryToken = tok;
+      tokenExpiresAt = exp;
+      if (parsed?.portals && typeof parsed.portals === 'object') {
+        unlockedExternalPortals = parsed.portals;
+      }
+    } else {
+      window.sessionStorage.removeItem(INST_SESSION_STORAGE_KEY);
+    }
+  } catch {
+    // ignore sessionStorage errors
+  }
+}
+
+function saveToSessionStorage() {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!inMemoryToken) {
+      window.sessionStorage.removeItem(INST_SESSION_STORAGE_KEY);
+      return;
+    }
+    window.sessionStorage.setItem(
+      INST_SESSION_STORAGE_KEY,
+      JSON.stringify({
+        token: inMemoryToken,
+        expiresAt: tokenExpiresAt,
+        portals: unlockedExternalPortals,
+      })
+    );
+  } catch {
+    // ignore quota/private-mode errors
+  }
+}
 
 function notifyLockListeners() {
   for (const cb of lockListeners) {
@@ -17,11 +68,13 @@ function notifyLockListeners() {
 }
 
 export function isInstituteUnlocked(): boolean {
+  hydrateFromSessionStorage();
   if (!inMemoryToken) return false;
   if (tokenExpiresAt > 0 && Date.now() >= tokenExpiresAt) {
     inMemoryToken = '';
     tokenExpiresAt = 0;
     unlockedExternalPortals = {};
+    saveToSessionStorage();
     return false;
   }
   return true;
@@ -49,10 +102,12 @@ export function subscribeInstituteLock(cb: () => void): () => void {
 }
 
 export function clearInstituteLockState(): void {
+  hydrateFromSessionStorage();
   const wasUnlocked = Boolean(inMemoryToken);
   inMemoryToken = '';
   tokenExpiresAt = 0;
   unlockedExternalPortals = {};
+  saveToSessionStorage();
   if (wasUnlocked) {
     notifyLockListeners();
   }
@@ -67,17 +122,29 @@ export async function unlockInstitutes(
     body: JSON.stringify({ password }),
   });
 
-  const data = await res.json().catch(() => ({}));
+  const rawText = await res.text().catch(() => '');
+  let data: any = {};
+  try {
+    data = rawText && !rawText.trim().startsWith('<') ? JSON.parse(rawText) : {};
+  } catch {
+    data = {};
+  }
+
   if (!res.ok || !data?.success || !data?.token) {
     return {
       success: false,
       retryAfterSecs: data?.retryAfterSecs,
-      message: data?.message || 'Galat password! Dobara sahi password daalein.',
+      message:
+        data?.message ||
+        (rawText.trim().startsWith('<')
+          ? 'Server temporarily unavailable. Please retry in a moment.'
+          : 'Galat password! Dobara sahi password daalein.'),
     };
   }
 
   inMemoryToken = String(data.token);
   tokenExpiresAt = Number(data.expiresAt || Date.now() + 12 * 3600 * 1000);
+  saveToSessionStorage();
 
   // Fetch protected external portal links now that token is issued
   try {
@@ -87,6 +154,7 @@ export async function unlockInstitutes(
     const portalsJson = await portalsRes.json().catch(() => ({}));
     if (portalsRes.ok && portalsJson?.success && portalsJson?.urls) {
       unlockedExternalPortals = portalsJson.urls;
+      saveToSessionStorage();
     }
   } catch {
     // non-fatal if offline or transient error

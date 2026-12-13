@@ -731,7 +731,7 @@ export const BatchCourseFolderExplorer: React.FC<BatchCourseFolderExplorerProps>
                       {isCleared && (
                         <>
                           <span aria-hidden="true">·</span>
-                          <span className="font-bold text-emerald-400">Cleared (+50 XP)</span>
+                          <span className="font-bold text-emerald-400">Cleared</span>
                         </>
                       )}
                     </div>
@@ -757,7 +757,7 @@ export const BatchCourseFolderExplorer: React.FC<BatchCourseFolderExplorerProps>
                         ? 'bg-emerald-600/20 text-emerald-400 border border-emerald-500/30'
                         : 'border border-[var(--card-border)] bg-[var(--card-bg)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
-                    title={isCleared ? 'Stage cleared' : 'Mark lecture complete (+50 XP)'}
+                    title={isCleared ? 'Lecture completed' : 'Mark lecture complete'}
                   >
                     <CheckCircle2 className="h-4 w-4" />
                     <span>{isCleared ? 'Cleared' : 'Complete'}</span>

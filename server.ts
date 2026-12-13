@@ -999,25 +999,15 @@ export function createApiApp(): express.Express {
   // 1a. App controls proxy (avoids browser CORS/Cloudflare errors on vidcloud.eu.org)
   app.get('/api/app-controls', async (_req, res) => {
     const normalizeButtons = (buttons: any[]) =>
-      buttons.map((b: any) =>
-        /telegram/i.test(String(b?.name || b?.url || ''))
-          ? { ...b, url: 'https://t.me/study_cloud' }
-          : b
+      buttons.filter(
+        (b: any) => !/telegram|t\.me/i.test(String(b?.name || b?.url || ''))
       );
     const fallbackControls = {
       maintenance_mode: false,
       community_tab: true,
       tests_tab: true,
       dpp_quiz_tab: true,
-      action_buttons: [
-        {
-          id: 3,
-          name: 'Join Telegram',
-          url: 'https://t.me/study_cloud',
-          active: true,
-          sort_order: 3,
-        },
-      ],
+      action_buttons: [],
     };
     if (Date.now() < vidcloudBlockedUntil) {
       return res.json({ success: true, data: fallbackControls });

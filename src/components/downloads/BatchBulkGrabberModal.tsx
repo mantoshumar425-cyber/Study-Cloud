@@ -305,9 +305,9 @@ export const BatchBulkGrabberModal: React.FC<BatchBulkGrabberModalProps> = ({
     try {
       const isNt = sourcePlatform === 'next-toppers';
       const contentUrl = isNt
-        ? `/api/platform/next-toppers/content?courseId=${encodeURIComponent(
+        ? `/api/platform/next-toppers/course/${encodeURIComponent(
             course.id
-          )}&parentId=${encodeURIComponent(parentId)}&tabId=${encodeURIComponent(tabId)}&page=1`
+          )}/content?folderId=${encodeURIComponent(parentId)}&tabId=${encodeURIComponent(tabId)}&page=1`
         : `/api/platform/institute/${encodeURIComponent(sourcePlatform)}/course/${encodeURIComponent(
             course.id
           )}/content?folderId=${encodeURIComponent(parentId)}&tabId=${encodeURIComponent(tabId)}&page=1`;
@@ -324,17 +324,12 @@ export const BatchBulkGrabberModal: React.FC<BatchBulkGrabberModalProps> = ({
       setInstFolderStack(stack);
       const rawList = Array.isArray(data.items) ? data.items : [];
       setInstFolders(
-        isNt
-          ? (data.folders || []).map((f: any) => ({
-              id: String(f.id || f.entityId),
-              title: String(f.title || 'Folder'),
-            }))
-          : rawList
-              .filter((it: any) => it.kind === 'folder')
-              .map((f: any) => ({
-                id: String(f.entityId || f.id),
-                title: String(f.title || 'Folder'),
-              }))
+        rawList
+          .filter((it: any) => it.kind === 'folder')
+          .map((f: any) => ({
+            id: String(f.entityId || f.id),
+            title: String(f.title || 'Folder'),
+          }))
       );
 
       const portalMeta = INSTITUTE_PORTALS.find((p) => p.id === sourcePlatform);
@@ -384,7 +379,7 @@ export const BatchBulkGrabberModal: React.FC<BatchBulkGrabberModalProps> = ({
     try {
       const isNt = sourcePlatform === 'next-toppers';
       const overviewUrl = isNt
-        ? `/api/platform/next-toppers/overview?courseId=${encodeURIComponent(course.id)}`
+        ? `/api/platform/next-toppers/course/${encodeURIComponent(course.id)}/overview`
         : `/api/platform/institute/${encodeURIComponent(sourcePlatform)}/course/${encodeURIComponent(
             course.id
           )}/overview`;

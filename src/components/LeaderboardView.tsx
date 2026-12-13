@@ -130,7 +130,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
         .filter((e) => (e.updatedAt || 0) >= weekAgo)
         .map((e) => ({
           ...e,
-          displayXp: e.weeklyXp ?? Math.round(e.xp * 0.35 + e.currentStreak * 20),
+          displayXp: e.weeklyXp ?? Math.round(e.xp * 0.35),
         }))
         .sort((a, b) => b.displayXp - a.displayXp);
     }
@@ -140,7 +140,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
         .filter((e) => (e.updatedAt || 0) >= monthAgo)
         .map((e) => ({
           ...e,
-          displayXp: e.monthlyXp ?? Math.round(e.xp * 0.75 + e.completedCount * 10),
+          displayXp: e.monthlyXp ?? Math.round(e.xp * 0.75),
         }))
         .sort((a, b) => b.displayXp - a.displayXp);
     }
@@ -476,7 +476,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                   No Scholars in This Window Yet
                 </h3>
                 <p className="text-xs sm:text-sm text-[var(--text-secondary)] max-w-md mx-auto">
-                  Watch &amp; complete lectures or tests to earn XP and climb the rankings.
+                  Watch lectures (10 XP / min) or attempt tests to earn XP and climb the rankings.
                 </p>
                 <button
                   type="button"

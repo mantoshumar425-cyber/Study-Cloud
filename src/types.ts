@@ -392,7 +392,6 @@ export type NavTab =
   | 'dashboard'
   | 'ai-guru'
   | 'batches'
-  | 'live'
   | 'khazana'
   | 'pi'
   | 'books'
@@ -467,32 +466,6 @@ export interface PlatformCourse {
   updatedAt: number;
 }
 
-export interface LiveClassSession {
-  classId: string;
-  title: string;
-  subject: string;
-  teacherName: string;
-  teacherImage?: string;
-  streamUrl: string;
-  scheduledAt: string;
-  endTime?: string;
-  status: 'scheduled' | 'live' | 'ended';
-  published: boolean;
-  attendeeCount?: number;
-  createdAt: number;
-}
-
-export interface LiveChatMessage {
-  messageId: string;
-  classId: string;
-  userId: string;
-  senderName: string;
-  kind: 'chat' | 'qa';
-  text: string;
-  reply?: string;
-  createdAt: number;
-}
-
 export interface DppQuestion {
   id: string;
   kind: 'mcq' | 'subjective';
@@ -550,7 +523,7 @@ export interface PlatformNotification {
   notificationId: string;
   title: string;
   body: string;
-  type: 'live' | 'lecture' | 'notes' | 'test' | 'course';
+  type: 'lecture' | 'notes' | 'test' | 'course';
   active: boolean;
   createdAt: number;
 }
@@ -674,6 +647,8 @@ export interface AdventureState {
   studyDates: string[]; // YYYY-MM-DD
   enrolledBatchIds: string[];
   customBatches: BatchItem[];
+  watchedSeconds?: number;
+  watchedByBatch?: Record<string, number>;
 }
 
 export interface BatchExerciseDetail {

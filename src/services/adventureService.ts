@@ -26,6 +26,8 @@ function getDefaultState(): AdventureState {
     studyDates: [],
     enrolledBatchIds: [],
     customBatches: [],
+    watchedSeconds: 0,
+    watchedByBatch: {},
   };
 }
 
@@ -34,11 +36,22 @@ export function getAdventureState(): AdventureState {
     const raw = localStorage.getItem(ADVENTURE_KEY);
     if (!raw) return getDefaultState();
     const parsed = JSON.parse(raw);
+    const rawByBatch =
+      parsed.watchedByBatch && typeof parsed.watchedByBatch === 'object'
+        ? parsed.watchedByBatch
+        : {};
+    const sanitizedByBatch: Record<string, number> = {};
+    for (const [k, v] of Object.entries(rawByBatch)) {
+      const secs = Math.max(0, Math.floor(Number(v) || 0));
+      if (secs > 0) sanitizedByBatch[k] = secs;
+    }
     return {
       completedLectures: parsed.completedLectures || {},
       studyDates: Array.isArray(parsed.studyDates) ? parsed.studyDates : [],
       enrolledBatchIds: Array.isArray(parsed.enrolledBatchIds) ? parsed.enrolledBatchIds : [],
       customBatches: Array.isArray(parsed.customBatches) ? parsed.customBatches : [],
+      watchedSeconds: Math.max(0, Math.floor(Number(parsed.watchedSeconds) || 0)),
+      watchedByBatch: sanitizedByBatch,
     };
   } catch {
     return getDefaultState();
@@ -61,6 +74,59 @@ export function recordStudyActivity(): AdventureState {
     saveAdventureState(state);
   }
   return state;
+}
+
+export function recordLectureWatchSeconds(
+  batchId: string,
+  addSeconds = 1
+): {
+  state: AdventureState;
+  xpBefore: number;
+  xpAfter: number;
+  earnedXpDelta: number;
+  watchedSeconds: number;
+} {
+  const state = getAdventureState();
+  const safeAdd = Math.max(0, Math.min(30, Math.floor(Number(addSeconds) || 0)));
+  const prevTotal = Math.max(0, Math.floor(Number(state.watchedSeconds) || 0));
+  const xpBefore = Math.floor(prevTotal / 60) * 10;
+
+  if (safeAdd <= 0) {
+    return {
+      state,
+      xpBefore,
+      xpAfter: xpBefore,
+      earnedXpDelta: 0,
+      watchedSeconds: prevTotal,
+    };
+  }
+
+  const today = getTodayDateString();
+  if (!state.studyDates.includes(today)) {
+    state.studyDates = [...state.studyDates, today].sort();
+  }
+  if (batchId && !state.enrolledBatchIds.includes(batchId)) {
+    state.enrolledBatchIds = [batchId, ...state.enrolledBatchIds];
+  }
+
+  const nextTotal = prevTotal + safeAdd;
+  state.watchedSeconds = nextTotal;
+  const byBatch = { ...(state.watchedByBatch || {}) };
+  if (batchId) {
+    byBatch[batchId] = Math.max(0, Math.floor(Number(byBatch[batchId]) || 0)) + safeAdd;
+  }
+  state.watchedByBatch = byBatch;
+
+  saveAdventureState(state);
+
+  const xpAfter = Math.floor(nextTotal / 60) * 10;
+  return {
+    state,
+    xpBefore,
+    xpAfter,
+    earnedXpDelta: Math.max(0, xpAfter - xpBefore),
+    watchedSeconds: nextTotal,
+  };
 }
 
 export function markLectureCompleted(params: {
@@ -194,7 +260,11 @@ export function getAdventureMetrics(state: AdventureState, batchId?: string) {
   const activeDays = state.studyDates.length;
   const { current: currentStreak, longest: longestStreak } = computeStreak(state.studyDates);
 
-  const xp = completedCount * 50 + (batchId ? 0 : activeDays * 20);
+  const watchedSeconds = batchId
+    ? Math.max(0, Math.floor(Number(state.watchedByBatch?.[batchId]) || 0))
+    : Math.max(0, Math.floor(Number(state.watchedSeconds) || 0));
+  const watchedMinutes = Math.floor(watchedSeconds / 60);
+  const xp = watchedMinutes * 10;
   const level = Math.floor(xp / 200) + 1;
   const xpIntoLevel = xp % 200;
   const levelProgressPercent = Math.round((xpIntoLevel / 200) * 100);
@@ -220,6 +290,8 @@ export function getAdventureMetrics(state: AdventureState, batchId?: string) {
     activeDays,
     currentStreak,
     longestStreak,
+    watchedSeconds,
+    watchedMinutes,
     xp,
     level,
     xpIntoLevel,

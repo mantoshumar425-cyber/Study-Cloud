@@ -1683,7 +1683,7 @@ export const KhazanaExplorer: React.FC<KhazanaExplorerProps> = ({
                               {isCleared && (
                                 <>
                                   <span aria-hidden="true">·</span>
-                                  <span className="font-bold text-emerald-400">Cleared (+50 XP)</span>
+                                  <span className="font-bold text-emerald-400">Cleared</span>
                                 </>
                               )}
                             </div>

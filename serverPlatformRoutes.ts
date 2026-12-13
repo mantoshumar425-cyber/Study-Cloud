@@ -110,9 +110,6 @@ function isVerifiedAdmin(user: VerifiedFirebaseUser | null): boolean {
 // Vault storage keys
 const COURSES_KEY = 'platform_courses_v1';
 const ENROLLMENTS_KEY = 'platform_enrollments_v1';
-const LIVE_CLASSES_KEY = 'platform_live_classes_v1';
-const LIVE_MESSAGES_KEY = 'platform_live_messages_v1';
-const LIVE_ATTENDANCE_KEY = 'platform_live_attendance_v1';
 const DPPS_KEY = 'platform_dpps_v1';
 const DPP_SUBMISSIONS_KEY = 'platform_dpp_submissions_v1';
 const TESTS_KEY = 'platform_test_series_v1';
@@ -416,12 +413,37 @@ function extractNtYoutubeEmbed(rawUrl: string): { embedUrl: string; watchUrl: st
   return null;
 }
 
+const NT_CHROME_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const NT_ENC_KEY = Buffer.from('St#dyB33R3spK3y!', 'utf8');
+
+function decryptNtPayload(raw: any): any {
+  if (!raw || typeof raw !== 'object' || typeof raw.d !== 'string') {
+    return raw;
+  }
+  try {
+    const buf = Buffer.from(raw.d, 'base64');
+    if (buf.length <= 16) return raw;
+    const iv = buf.subarray(0, 16);
+    const ciphertext = buf.subarray(16);
+    const decipher = crypto.createDecipheriv('aes-128-cbc', NT_ENC_KEY, iv);
+    const plain = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+    return JSON.parse(plain);
+  } catch {
+    return raw;
+  }
+}
+
 async function fetchNtJsonWithRetry(url: string, headers: Record<string, string>, timeoutMs = 7500): Promise<any> {
   let lastErr: any = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const res = await fetch(url, {
-        headers,
+        headers: {
+          'User-Agent': NT_CHROME_UA,
+          Accept: 'application/json, text/plain, */*',
+          ...headers,
+        },
         signal: AbortSignal.timeout(timeoutMs),
       });
       if (!res.ok) {
@@ -431,7 +453,14 @@ async function fetchNtJsonWithRetry(url: string, headers: Record<string, string>
         }
         continue;
       }
-      return await res.json();
+      const text = await res.text();
+      const trimmed = text.trim();
+      if (!trimmed || trimmed.startsWith('<')) {
+        lastErr = new Error('Next Toppers upstream returned HTML instead of JSON');
+        continue;
+      }
+      const parsed = JSON.parse(trimmed);
+      return decryptNtPayload(parsed);
     } catch (err) {
       lastErr = err;
     }
@@ -445,7 +474,7 @@ function refreshNtBatchesFromUpstream(): Promise<NtBatchEntry[]> {
     try {
       const json = await fetchNtJsonWithRetry(
         `${NEXT_TOPPERS_BASE}/batches.json`,
-        { 'User-Agent': 'Mozilla/5.0 StudyCloud/2.0', Accept: 'application/json' },
+        { Referer: `${NEXT_TOPPERS_BASE}/`, Origin: NEXT_TOPPERS_BASE },
         8000
       );
       const rawList = [
@@ -613,59 +642,6 @@ function getCoupons() {
     { code: 'SCHOLAR20', discountPercent: 20, maxDiscount: 1000, active: true },
   ];
   writeVaultJson(COUPONS_KEY, seed);
-  return seed;
-}
-
-function getSeedLiveClasses() {
-  const now = Date.now();
-  return [
-    {
-      classId: 'live-phy-electrostatics',
-      title: 'Electrostatics & Gauss Law — Live Problem Solving',
-      subject: 'Physics',
-      teacherName: 'Rajwant Sir',
-      teacherImage: 'https://d2bps9p1kiy4ka.cloudfront.net/5eb393ee95fab7468a79d189/61e8fafe-0891-4741-a76d-b3f7dedae5b7.png',
-      streamUrl: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8',
-      scheduledAt: new Date(now).toISOString(),
-      endTime: new Date(now + 90 * 60 * 1000).toISOString(),
-      status: 'live',
-      published: true,
-      createdAt: now,
-    },
-    {
-      classId: 'live-chem-goc',
-      title: 'General Organic Chemistry — Stability & Resonance',
-      subject: 'Chemistry',
-      teacherName: 'Pankaj Sir',
-      teacherImage: 'https://static.pw.live/5eb393ee95fab7468a79d189/ADMIN/aedad935-8809-413b-9bd7-365bea3352cc.png',
-      streamUrl: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8',
-      scheduledAt: new Date(now + 2 * 3600 * 1000).toISOString(),
-      endTime: new Date(now + 3.5 * 3600 * 1000).toISOString(),
-      status: 'scheduled',
-      published: true,
-      createdAt: now,
-    },
-    {
-      classId: 'live-math-calculus',
-      title: 'Calculus — Limits, Continuity & Differentiability',
-      subject: 'Mathematics',
-      teacherName: 'Sachin Sir',
-      teacherImage: 'https://static.pw.live/5eb393ee95fab7468a79d189/ADMIN/de06beef-a1fb-4056-9323-edd3cf10c518.png',
-      streamUrl: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8',
-      scheduledAt: new Date(now + 5 * 3600 * 1000).toISOString(),
-      endTime: new Date(now + 6.5 * 3600 * 1000).toISOString(),
-      status: 'scheduled',
-      published: true,
-      createdAt: now,
-    },
-  ];
-}
-
-function getLiveClasses() {
-  const existing = readVaultJson<any[]>(LIVE_CLASSES_KEY)?.data;
-  if (Array.isArray(existing) && existing.length > 0) return existing;
-  const seed = getSeedLiveClasses();
-  writeVaultJson(LIVE_CLASSES_KEY, seed);
   return seed;
 }
 
@@ -976,10 +952,10 @@ function getSeedNotifications() {
   const now = Date.now();
   return [
     {
-      notificationId: 'notif-welcome-live',
-      title: 'Live Classroom Active — Electrostatics Sprint',
-      body: 'Join the live interactive classroom with real-time chat, Q&A, and attendance tracking.',
-      type: 'live',
+      notificationId: 'notif-welcome-batches',
+      title: 'Study Cloud Batches & Khazana Updated',
+      body: 'Explore structured lectures, chapter notes, and instant AI study tools across your enrolled batches.',
+      type: 'course',
       active: true,
       createdAt: now,
     },
@@ -994,7 +970,7 @@ function getSeedNotifications() {
     {
       notificationId: 'notif-dpp-daily',
       title: 'New Daily Practice Problems (DPPs) Added',
-      body: 'Solve Physics, Chemistry & Biology DPPs with step-by-step solutions and earn daily streak XP.',
+      body: 'Solve Physics, Chemistry & Biology DPPs with step-by-step solutions and track daily study streaks.',
       type: 'notes',
       active: true,
       createdAt: now - 7200 * 1000,
@@ -1016,9 +992,6 @@ export interface PlatformWsHub {
 
 export function attachPlatformWebSocketServer(httpServer: http.Server): PlatformWsHub {
   const wss = new WebSocketServer({ noServer: true });
-  const rooms = new Map<string, Set<WebSocket>>();
-  const roomRoster = new Map<string, Map<string, { uid: string; name: string; joinedAt: number }>>();
-  const clientMeta = new WeakMap<WebSocket, { classId?: string; uid?: string; name?: string }>();
 
   httpServer.on('upgrade', (request, socket, head) => {
     socket.on('error', () => {
@@ -1042,122 +1015,9 @@ export function attachPlatformWebSocketServer(httpServer: http.Server): Platform
     }
   });
 
-  const broadcastToRoom = (classId: string, payload: any) => {
-    const set = rooms.get(classId);
-    if (!set) return;
-    const raw = JSON.stringify(payload);
-    for (const client of set) {
-      if (client.readyState === WebSocket.OPEN) {
-        client.send(raw);
-      }
-    }
-  };
-
-  const broadcastPresence = (classId: string) => {
-    const rosterMap = roomRoster.get(classId);
-    const attendees = rosterMap ? Array.from(rosterMap.values()) : [];
-    broadcastToRoom(classId, { type: 'presence', classId, attendees, count: attendees.length });
-  };
-
   wss.on('connection', (ws) => {
-    ws.on('message', async (rawBuf) => {
-      try {
-        const msg = JSON.parse(rawBuf.toString('utf8'));
-        if (!msg || typeof msg !== 'object') return;
-
-        if (msg.type === 'join') {
-          const classId = String(msg.classId || 'global').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
-          let uid = String(msg.uid || '').slice(0, 128);
-          let name = String(msg.name || 'Student').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Student';
-          if (msg.token) {
-            const verified = await verifyFirebaseIdToken(String(msg.token));
-            if (verified) {
-              uid = verified.uid;
-              if (!msg.name && verified.name) name = verified.name.slice(0, 60);
-            }
-          }
-          if (!uid) uid = `guest_${crypto.randomBytes(4).toString('hex')}`;
-
-          const prev = clientMeta.get(ws);
-          if (prev?.classId && rooms.has(prev.classId)) {
-            rooms.get(prev.classId)?.delete(ws);
-            if (prev.uid) roomRoster.get(prev.classId)?.delete(prev.uid);
-            broadcastPresence(prev.classId);
-          }
-
-          clientMeta.set(ws, { classId, uid, name });
-          if (!rooms.has(classId)) rooms.set(classId, new Set());
-          rooms.get(classId)!.add(ws);
-
-          if (classId !== 'global') {
-            if (!roomRoster.has(classId)) roomRoster.set(classId, new Map());
-            roomRoster.get(classId)!.set(uid, { uid, name, joinedAt: Date.now() });
-
-            // Record attendance server-side
-            const allAtt = readVaultJson<Record<string, any[]>>(LIVE_ATTENDANCE_KEY)?.data || {};
-            const classAtt = Array.isArray(allAtt[classId]) ? allAtt[classId] : [];
-            if (!classAtt.some((a) => a.userId === uid)) {
-              classAtt.push({ userId: uid, classId, studentName: name, joinedAt: Date.now() });
-              allAtt[classId] = classAtt.slice(-500);
-              writeVaultJson(LIVE_ATTENDANCE_KEY, allAtt);
-            }
-            broadcastPresence(classId);
-          }
-          ws.send(JSON.stringify({ type: 'joined', classId, uid, name }));
-        } else if (msg.type === 'chat' || msg.type === 'qa') {
-          const meta = clientMeta.get(ws);
-          if (!meta?.classId || meta.classId === 'global') return;
-          const text = String(msg.text || '').trim().slice(0, 1000);
-          if (!text) return;
-
-          const entry = {
-            messageId: `msg_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
-            classId: meta.classId,
-            userId: meta.uid || 'student',
-            senderName: meta.name || 'Student',
-            kind: msg.type === 'qa' ? 'qa' : 'chat',
-            text,
-            createdAt: Date.now(),
-          };
-          const allMsgs = readVaultJson<Record<string, any[]>>(LIVE_MESSAGES_KEY)?.data || {};
-          const list = Array.isArray(allMsgs[meta.classId]) ? allMsgs[meta.classId] : [];
-          list.push(entry);
-          allMsgs[meta.classId] = list.slice(-250);
-          writeVaultJson(LIVE_MESSAGES_KEY, allMsgs);
-
-          broadcastToRoom(meta.classId, { type: 'message', data: entry });
-        } else if (msg.type === 'qa_reply') {
-          const meta = clientMeta.get(ws);
-          if (!meta?.classId || !msg.token) return;
-          const verified = await verifyFirebaseIdToken(String(msg.token));
-          if (!isVerifiedAdmin(verified)) return;
-          const messageId = String(msg.messageId || '');
-          const reply = String(msg.reply || '').trim().slice(0, 1000);
-          if (!messageId || !reply) return;
-
-          const allMsgs = readVaultJson<Record<string, any[]>>(LIVE_MESSAGES_KEY)?.data || {};
-          const list = Array.isArray(allMsgs[meta.classId]) ? allMsgs[meta.classId] : [];
-          const target = list.find((m) => m.messageId === messageId);
-          if (target) {
-            target.reply = reply;
-            writeVaultJson(LIVE_MESSAGES_KEY, allMsgs);
-            broadcastToRoom(meta.classId, { type: 'message_updated', data: target });
-          }
-        }
-      } catch {
-        // ignore malformed WS frames
-      }
-    });
-
-    ws.on('close', () => {
-      const meta = clientMeta.get(ws);
-      if (meta?.classId) {
-        rooms.get(meta.classId)?.delete(ws);
-        if (meta.uid && meta.classId !== 'global') {
-          roomRoster.get(meta.classId)?.delete(meta.uid);
-          broadcastPresence(meta.classId);
-        }
-      }
+    ws.on('error', () => {
+      // ignore client socket errors
     });
   });
 
@@ -1435,94 +1295,7 @@ export function registerPlatformRoutes(
     return res.json({ success: true, orders: mine });
   });
 
-  // 3. Live Classes, Chat/Q&A History & Attendance
-  app.get('/api/live-classes', (_req, res) => {
-    const classes = getLiveClasses().filter((c) => c.published);
-    const allAtt = readVaultJson<Record<string, any[]>>(LIVE_ATTENDANCE_KEY)?.data || {};
-    const enriched = classes.map((c) => ({
-      ...c,
-      attendeeCount: Array.isArray(allAtt[c.classId]) ? allAtt[c.classId].length : 0,
-    }));
-    return res.json({ success: true, classes: enriched });
-  });
-
-  app.get('/api/live-classes/:classId/state', (req, res) => {
-    const classId = String(req.params.classId || '').replace(/[^a-zA-Z0-9_-]/g, '');
-    const allMsgs = readVaultJson<Record<string, any[]>>(LIVE_MESSAGES_KEY)?.data || {};
-    const allAtt = readVaultJson<Record<string, any[]>>(LIVE_ATTENDANCE_KEY)?.data || {};
-    return res.json({
-      success: true,
-      messages: allMsgs[classId] || [],
-      attendance: allAtt[classId] || [],
-    });
-  });
-
-  app.post('/api/live-classes/:classId/join', async (req, res) => {
-    const classId = String(req.params.classId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
-    if (!classId) {
-      return res.status(400).json({ success: false, message: 'Invalid class ID.' });
-    }
-    const token = extractBearerToken(req);
-    const verified = token ? await verifyFirebaseIdToken(token) : null;
-    const uid = verified?.uid || String(req.body?.uid || `guest_${crypto.randomBytes(4).toString('hex')}`).slice(0, 128);
-    const name = String(req.body?.name || verified?.name || 'Student').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Student';
-
-    const allAtt = readVaultJson<Record<string, any[]>>(LIVE_ATTENDANCE_KEY)?.data || {};
-    const classAtt = Array.isArray(allAtt[classId]) ? allAtt[classId] : [];
-    if (!classAtt.some((a) => a.userId === uid)) {
-      classAtt.push({ userId: uid, classId, studentName: name, joinedAt: Date.now() });
-      allAtt[classId] = classAtt.slice(-500);
-      writeVaultJson(LIVE_ATTENDANCE_KEY, allAtt);
-    }
-    return res.json({ success: true, attendance: allAtt[classId] });
-  });
-
-  app.post('/api/live-classes/:classId/messages', requireFirebaseUser, (req, res) => {
-    const user = (req as any).firebaseUser as VerifiedFirebaseUser;
-    const classId = String(req.params.classId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
-    const kind = req.body?.kind === 'qa' ? 'qa' : 'chat';
-    const text = String(req.body?.text || '').trim().slice(0, 1000);
-    const senderName = String(req.body?.senderName || user.name || 'Student').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Student';
-    if (!classId || !text) {
-      return res.status(400).json({ success: false, message: 'Message text is required.' });
-    }
-
-    const entry = {
-      messageId: `msg_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
-      classId,
-      userId: user.uid,
-      senderName,
-      kind,
-      text,
-      createdAt: Date.now(),
-    };
-    const allMsgs = readVaultJson<Record<string, any[]>>(LIVE_MESSAGES_KEY)?.data || {};
-    const list = Array.isArray(allMsgs[classId]) ? allMsgs[classId] : [];
-    list.push(entry);
-    allMsgs[classId] = list.slice(-250);
-    writeVaultJson(LIVE_MESSAGES_KEY, allMsgs);
-    return res.status(201).json({ success: true, message: entry });
-  });
-
-  app.post('/api/live-classes/:classId/reply', requireAdminUser, (req, res) => {
-    const classId = String(req.params.classId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
-    const messageId = String(req.body?.messageId || '');
-    const reply = String(req.body?.reply || '').trim().slice(0, 1000);
-    if (!classId || !messageId || !reply) {
-      return res.status(400).json({ success: false, message: 'Message ID and reply text required.' });
-    }
-    const allMsgs = readVaultJson<Record<string, any[]>>(LIVE_MESSAGES_KEY)?.data || {};
-    const list = Array.isArray(allMsgs[classId]) ? allMsgs[classId] : [];
-    const target = list.find((m) => m.messageId === messageId);
-    if (!target) {
-      return res.status(404).json({ success: false, message: 'Question not found.' });
-    }
-    target.reply = reply;
-    writeVaultJson(LIVE_MESSAGES_KEY, allMsgs);
-    return res.json({ success: true, message: target });
-  });
-
-  // 4. DPP (Daily Practice Problems)
+  // 3. DPP (Daily Practice Problems)
   app.get('/api/dpp', (req, res) => {
     const subject = String(req.query.subject || 'all').toLowerCase();
     const list = getDpps().filter((d) => d.published);
@@ -1828,42 +1601,6 @@ export function registerPlatformRoutes(
     return res.json({ success: true });
   });
 
-  app.post('/api/platform/admin/live-classes', requireAdminUser, (req, res) => {
-    const b = req.body || {};
-    const title = String(b.title || '').trim().slice(0, 180);
-    if (title.length < 2) {
-      return res.status(400).json({ success: false, message: 'Live class title is required.' });
-    }
-    const classId = `live_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`;
-    const item = {
-      classId,
-      title,
-      subject: String(b.subject || 'Physics').slice(0, 60),
-      teacherName: String(b.teacherName || 'Study Cloud Faculty').slice(0, 100),
-      streamUrl: String(b.streamUrl || 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8').slice(0, 512),
-      scheduledAt: String(b.scheduledAt || new Date().toISOString()).slice(0, 64),
-      status: ['scheduled', 'live', 'ended'].includes(b.status) ? b.status : 'live',
-      published: true,
-      createdAt: Date.now(),
-    };
-    const list = getLiveClasses();
-    list.unshift(item);
-    writeVaultJson(LIVE_CLASSES_KEY, list);
-    return res.json({ success: true, liveClass: item });
-  });
-
-  app.patch('/api/platform/admin/live-classes/:classId', requireAdminUser, (req, res) => {
-    const classId = String(req.params.classId || '');
-    const list = getLiveClasses();
-    const target = list.find((c) => c.classId === classId);
-    if (!target) return res.status(404).json({ success: false, message: 'Class not found.' });
-    if (['scheduled', 'live', 'ended'].includes(req.body?.status)) {
-      target.status = req.body.status;
-      writeVaultJson(LIVE_CLASSES_KEY, list);
-    }
-    return res.json({ success: true, liveClass: target });
-  });
-
   app.post('/api/platform/admin/notifications', requireAdminUser, (req, res) => {
     const b = req.body || {};
     const title = String(b.title || '').trim().slice(0, 160);
@@ -1875,7 +1612,7 @@ export function registerPlatformRoutes(
       notificationId: `notif_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
       title,
       body,
-      type: ['live', 'lecture', 'notes', 'test', 'course'].includes(b.type) ? b.type : 'course',
+      type: ['lecture', 'notes', 'test', 'course'].includes(b.type) ? b.type : 'course',
       active: true,
       createdAt: Date.now(),
     };
@@ -2103,7 +1840,7 @@ export function registerPlatformRoutes(
         )}&tab_id=${encodeURIComponent(tabId)}&folder_id=${encodeURIComponent(
           folderId
         )}&page=${page}&limit=${limit}`,
-        { 'User-Agent': 'Mozilla/5.0 StudyCloud/2.0', Accept: 'application/json' },
+        { Referer: `${NEXT_TOPPERS_BASE}/`, Origin: NEXT_TOPPERS_BASE },
         9000
       );
       const rawItems = Array.isArray(json?.data) ? json.data : [];
@@ -2201,7 +1938,7 @@ export function registerPlatformRoutes(
     const flight = (async () => {
       const json = await fetchNtJsonWithRetry(
         `${NEXT_TOPPERS_BASE}/api.php?action=overview&course_id=${encodeURIComponent(courseId)}`,
-        { 'User-Agent': 'Mozilla/5.0 StudyCloud/2.0', Accept: 'application/json' },
+        { Referer: `${NEXT_TOPPERS_BASE}/`, Origin: NEXT_TOPPERS_BASE },
         8000
       );
       if (!json?.success || !Array.isArray(json?.data)) {
@@ -2285,13 +2022,20 @@ export function registerPlatformRoutes(
   }, 1200);
 
   app.get('/api/platform/next-toppers/batches', requireInstituteUnlock, async (_req, res) => {
-    const batches = await fetchNtBatchesCatalog();
-    res.setHeader('Cache-Control', 'public, max-age=180, stale-while-revalidate=600');
-    return res.json({
-      success: true,
-      total: batches.length,
-      batches,
-    });
+    try {
+      const batches = await fetchNtBatchesCatalog();
+      res.setHeader('Cache-Control', 'public, max-age=180, stale-while-revalidate=600');
+      return res.json({
+        success: true,
+        total: batches.length,
+        batches,
+      });
+    } catch {
+      return res.status(502).json({
+        success: false,
+        message: 'Failed to load Next Toppers batches. Please tap Retry.',
+      });
+    }
   });
 
   app.get('/api/platform/next-toppers/course/:courseId/overview', requireInstituteUnlock, async (req, res) => {
@@ -2408,21 +2152,30 @@ export function registerPlatformRoutes(
     }
 
     const flight = (async (): Promise<{ status: number; payload: any }> => {
-      const json = await fetchNtJsonWithRetry(
-        `${NEXT_TOPPERS_BASE}/mj.php?content_id=${encodeURIComponent(
-          contentId
-        )}&course_id=${encodeURIComponent(courseId)}`,
-        {
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-          Referer: `${NEXT_TOPPERS_BASE}/player.html?course_id=${encodeURIComponent(
-            courseId
-          )}&content_id=${encodeURIComponent(contentId)}`,
-          Origin: NEXT_TOPPERS_BASE,
-          Accept: 'application/json, text/plain, */*',
-        },
-        8500
-      );
+      const resolveHeaders = {
+        Referer: `${NEXT_TOPPERS_BASE}/player.html?course_id=${encodeURIComponent(
+          courseId
+        )}&content_id=${encodeURIComponent(contentId)}`,
+        Origin: NEXT_TOPPERS_BASE,
+      };
+      let json: any = null;
+      try {
+        json = await fetchNtJsonWithRetry(
+          `${NEXT_TOPPERS_BASE}/mjx.php?content_id=${encodeURIComponent(
+            contentId
+          )}&course_id=${encodeURIComponent(courseId)}`,
+          resolveHeaders,
+          8500
+        );
+      } catch {
+        json = await fetchNtJsonWithRetry(
+          `${NEXT_TOPPERS_BASE}/mj.php?content_id=${encodeURIComponent(
+            contentId
+          )}&course_id=${encodeURIComponent(courseId)}`,
+          resolveHeaders,
+          8500
+        );
+      }
       const d = json?.data || {};
       const rawFileUrl = String(d?.file_url || '').trim();
       const ytInfo = extractNtYoutubeEmbed(rawFileUrl);

@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   Play,
-  Radio,
   Flame,
   Trophy,
   BookOpen,
@@ -14,7 +13,6 @@ import {
 } from 'lucide-react';
 import {
   AdventureState,
-  LiveClassSession,
   NavTab,
   PlatformCourse,
   PlatformNotification,
@@ -22,7 +20,6 @@ import {
 } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 import { getAdventureMetrics } from '../services/adventureService';
-import { UpcomingClassCard } from './batch/UpcomingClassCard';
 
 interface DashboardViewProps {
   adventureState: AdventureState;
@@ -41,7 +38,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const metrics = getAdventureMetrics(adventureState);
 
   const [courses, setCourses] = useState<PlatformCourse[]>([]);
-  const [liveClasses, setLiveClasses] = useState<LiveClassSession[]>([]);
   const [notifications, setNotifications] = useState<PlatformNotification[]>([]);
   const [recentAttempts, setRecentAttempts] = useState<any[]>([]);
 
@@ -50,13 +46,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       .then((r) => r.json())
       .then((d) => {
         if (d?.success && Array.isArray(d.courses)) setCourses(d.courses.slice(0, 4));
-      })
-      .catch(() => {});
-
-    void fetch('/api/live-classes')
-      .then((r) => r.json())
-      .then((d) => {
-        if (d?.success && Array.isArray(d.classes)) setLiveClasses(d.classes.slice(0, 3));
       })
       .catch(() => {});
 
@@ -116,7 +105,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </h1>
             <p className="text-xs sm:text-sm text-[var(--text-secondary)] max-w-2xl">
               {profile?.targetClass || 'Class 12'} · {profile?.targetExam || 'IIT-JEE'} · Continue your
-              recorded lectures, join live classes, solve daily DPPs, and track your All-India percentile.
+              recorded lectures, solve daily DPPs, and track your All-India percentile.
             </p>
             {!user && (
               <button
@@ -211,107 +200,64 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         )}
       </section>
 
-      {/* Live Classes + Notifications Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        <section className="lg:col-span-2 space-y-3">
+      {/* Announcements & Recent Test Results Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <section className="space-y-2.5">
           <div className="flex items-center justify-between">
-            <h2 className="font-display text-base sm:text-lg font-bold flex items-center gap-2 text-[var(--text-primary)]">
-              <Radio className="h-4 w-4 text-rose-500" />
-              <span>Upcoming &amp; Live Classes</span>
+            <h2 className="font-display text-base font-bold flex items-center gap-2 text-[var(--text-primary)]">
+              <Bell className="h-4 w-4 text-amber-500" />
+              <span>Announcements</span>
             </h2>
             <button
               type="button"
-              onClick={() => onNavigateTab('live')}
-              className="text-xs font-semibold text-[var(--primary-color)] hover:underline flex items-center gap-1"
+              onClick={() => onNavigateTab('notifications')}
+              className="text-xs font-semibold text-[var(--primary-color)] hover:underline"
             >
-              <span>Open Live Classroom</span>
-              <ArrowRight className="h-3.5 w-3.5" />
+              All Alerts
             </button>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {liveClasses.map((cls) => {
-              const liveStatus =
-                cls.status === 'live'
-                  ? 'LIVE'
-                  : cls.status === 'scheduled'
-                    ? 'UPCOMING'
-                    : 'COMPLETED';
-              return (
-                <UpcomingClassCard
-                  key={cls.classId}
-                  title={cls.title}
-                  subjectName={cls.subject}
-                  teacherName={cls.teacherName}
-                  teacherImage={cls.teacherImage}
-                  startTime={cls.scheduledAt}
-                  endTime={cls.endTime}
-                  liveStatus={liveStatus}
-                  onCardClick={() => onNavigateTab('live')}
-                />
-              );
-            })}
+          <div className="space-y-2.5 rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4 shadow-[var(--card-shadow)]">
+            {notifications.map((n) => (
+              <div
+                key={n.notificationId}
+                className="border-b last:border-b-0 border-[var(--card-border)] pb-2.5 last:pb-0"
+              >
+                <div className="text-xs font-semibold text-[var(--text-primary)]">{n.title}</div>
+                <div className="text-[11px] text-[var(--text-secondary)] line-clamp-2 mt-0.5">{n.body}</div>
+              </div>
+            ))}
           </div>
         </section>
 
-        {/* Announcements & Recent Test Results */}
-        <section className="space-y-4">
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
-              <h2 className="font-display text-base font-bold flex items-center gap-2 text-[var(--text-primary)]">
-                <Bell className="h-4 w-4 text-amber-500" />
-                <span>Announcements</span>
-              </h2>
-              <button
-                type="button"
-                onClick={() => onNavigateTab('notifications')}
-                className="text-xs font-semibold text-[var(--primary-color)] hover:underline"
-              >
-                All Alerts
-              </button>
-            </div>
-            <div className="space-y-2.5 rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4 shadow-[var(--card-shadow)]">
-              {notifications.map((n) => (
-                <div
-                  key={n.notificationId}
-                  className="border-b last:border-b-0 border-[var(--card-border)] pb-2.5 last:pb-0"
-                >
-                  <div className="text-xs font-semibold text-[var(--text-primary)]">{n.title}</div>
-                  <div className="text-[11px] text-[var(--text-secondary)] line-clamp-2 mt-0.5">{n.body}</div>
-                </div>
-              ))}
-            </div>
+        <section className="space-y-2.5">
+          <div className="flex items-center justify-between">
+            <h2 className="font-display text-base font-bold flex items-center gap-2 text-[var(--text-primary)]">
+              <ClipboardCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+              <span>Recent Test Results</span>
+            </h2>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('test')}
+              className="text-xs font-semibold text-[var(--primary-color)] hover:underline"
+            >
+              Take Test
+            </button>
           </div>
-
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
-              <h2 className="font-display text-base font-bold flex items-center gap-2 text-[var(--text-primary)]">
-                <ClipboardCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                <span>Recent Test Results</span>
-              </h2>
-              <button
-                type="button"
-                onClick={() => onNavigateTab('test')}
-                className="text-xs font-semibold text-[var(--primary-color)] hover:underline"
-              >
-                Take Test
-              </button>
-            </div>
-            <div className="rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4 shadow-[var(--card-shadow)] space-y-2">
-              {recentAttempts.length === 0 ? (
-                <p className="text-xs text-[var(--text-secondary)]">
-                  Attempt any Weekly or Chapter test to view your live score &amp; accuracy here.
-                </p>
-              ) : (
-                recentAttempts.map((att) => (
-                  <div key={att.attemptId} className="flex items-center justify-between text-xs">
-                    <span className="truncate font-semibold pr-2 text-[var(--text-primary)]">{att.testTitle}</span>
-                    <span className="font-mono font-semibold tabular-nums text-emerald-600 dark:text-emerald-400 shrink-0">
-                      {att.score}/{att.maxScore} ({att.accuracyPercent}%)
-                    </span>
-                  </div>
-                ))
-              )}
-            </div>
+          <div className="rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4 shadow-[var(--card-shadow)] space-y-2">
+            {recentAttempts.length === 0 ? (
+              <p className="text-xs text-[var(--text-secondary)]">
+                Attempt any Weekly or Chapter test to view your live score &amp; accuracy here.
+              </p>
+            ) : (
+              recentAttempts.map((att) => (
+                <div key={att.attemptId} className="flex items-center justify-between text-xs">
+                  <span className="truncate font-semibold pr-2 text-[var(--text-primary)]">{att.testTitle}</span>
+                  <span className="font-mono font-semibold tabular-nums text-emerald-600 dark:text-emerald-400 shrink-0">
+                    {att.score}/{att.maxScore} ({att.accuracyPercent}%)
+                  </span>
+                </div>
+              ))
+            )}
           </div>
         </section>
       </div>

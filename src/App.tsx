@@ -21,7 +21,6 @@ import {
   Lock,
   Play,
   Sigma,
-  Send,
   LibraryBig,
   Building2,
   CheckCircle2,
@@ -47,7 +46,6 @@ import {
   openPdfViewer,
   prefetchPiHome,
   setStoredTheme,
-  STUDY_CLOUD_TELEGRAM_URL,
 } from './services/batchService';
 import {
   addCustomBatch,
@@ -83,7 +81,6 @@ import { PdfViewerModal } from './components/PdfViewerModal';
 import { FloatingStudyAi } from './components/FloatingStudyAi';
 import { StudyAiPanel } from './components/StudyAiPanel';
 import { DashboardView } from './components/DashboardView';
-import { LiveClassView } from './components/LiveClassView';
 import { DppView } from './components/DppView';
 import { DoubtSolvingView } from './components/DoubtSolvingView';
 import { NotificationsView } from './components/NotificationsView';
@@ -92,7 +89,6 @@ import { StoreCartView } from './components/StoreCartView';
 import { AdminDashboardView } from './components/AdminDashboardView';
 import { AuthModal } from './components/AuthModal';
 import { HomeQuickToolsSection } from './components/HomeQuickToolsSection';
-import { TelegramSplashModal } from './components/TelegramSplashModal';
 import { InfinityAdGateModal } from './components/InfinityAdGateModal';
 import { BooksLibraryView } from './components/BooksLibraryView';
 import { InstitutesHubView } from './components/InstitutesHubView';
@@ -138,7 +134,6 @@ const VALID_NAV_TABS: NavTab[] = [
   'inst-master-sahab',
   'inst-vibrant',
   'inst-sachin-academy',
-  'live',
   'khazana',
   'pi',
   'dpp',
@@ -202,14 +197,6 @@ export default function App() {
   const [isAboutModalOpen, setIsAboutModalOpen] = useState(false);
   const [isAddBatchModalOpen, setIsAddBatchModalOpen] = useState(false);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
-  const [showTelegramSplash, setShowTelegramSplash] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    try {
-      return !sessionStorage.getItem('studycloud_tg_splash_seen');
-    } catch {
-      return true;
-    }
-  });
   const [currentTheme, setCurrentTheme] = useState<ThemeId>('light');
   const [appControls, setAppControls] = useState<AppControls | null>(null);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
@@ -691,11 +678,6 @@ export default function App() {
                 onNavigateTab={navigateToTab}
                 onResumeHistory={handleResumeHistoryItem}
               />
-            </div>
-          ) : currentTab === 'live' ? (
-            /* VIEW 0B: LIVE CLASSROOM */
-            <div className="w-full px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
-              <LiveClassView />
             </div>
           ) : currentTab === 'dpp' ? (
             /* VIEW 0C: DAILY PRACTICE PROBLEMS (DPP) */
@@ -1744,15 +1726,6 @@ export default function App() {
                       Free educational streaming portal for JEE, NEET, Board Exams, UPSC &amp;
                       Vidyapeeth students. Learn, practice, and track progress seamlessly.
                     </p>
-                    <a
-                      href={STUDY_CLOUD_TELEGRAM_URL}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#229ED9] hover:underline"
-                    >
-                      <Send className="h-3.5 w-3.5" />
-                      <span>Join Official Telegram (@study_cloud)</span>
-                    </a>
                   </div>
 
                   <div className="space-y-2.5">
@@ -1983,19 +1956,6 @@ export default function App() {
 
       {/* Global Student Authentication Modal */}
       <AuthModal />
-
-      {/* Telegram Join Splash Popup on Website Open */}
-      <TelegramSplashModal
-        open={showTelegramSplash && !activeLecture}
-        onClose={() => {
-          setShowTelegramSplash(false);
-          try {
-            sessionStorage.setItem('studycloud_tg_splash_seen', '1');
-          } catch {
-            // ignore
-          }
-        }}
-      />
 
       {/* Infinity Pro Ad Unlock Modal (Standalone Khazana Vault) */}
       <InfinityAdGateModal

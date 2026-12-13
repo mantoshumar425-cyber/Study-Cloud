@@ -6,7 +6,6 @@ import {
   ChevronRight,
   Clock,
   Download,
-  ExternalLink,
   FileText,
   FolderOpen,
   GraduationCap,
@@ -14,11 +13,8 @@ import {
   Megaphone,
   Play,
   Plus,
-  Send,
   Sparkles,
-  Users,
   Video,
-  X,
 } from 'lucide-react';
 import {
   BatchItem,
@@ -36,7 +32,6 @@ import {
   fetchPiOttSeriesDetail,
   openPdfViewer,
   resolveAttachmentUrl,
-  STUDY_CLOUD_TELEGRAM_URL,
 } from '../services/batchService';
 
 interface HomeQuickToolsSectionProps {
@@ -80,8 +75,6 @@ export const HomeQuickToolsSection: React.FC<HomeQuickToolsSectionProps> = ({
   onOpenAddBatch,
   onPlayQuickEpisode,
 }) => {
-  const [showCommunityPopup, setShowCommunityPopup] = useState(false);
-
   const [materialOpen, setMaterialOpen] = useState(false);
   const [exams, setExams] = useState<PiCategory[]>([]);
   const [loadingExams, setLoadingExams] = useState(false);
@@ -316,17 +309,17 @@ export const HomeQuickToolsSection: React.FC<HomeQuickToolsSectionProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => onNavigateTab('live')}
+                  onClick={() => onNavigateTab('dpp')}
                   className="group rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)]/65 p-3.5 text-left hover:border-[var(--primary-color)]/60 transition"
                 >
-                  <div className="text-[11px] font-semibold text-rose-500">
-                    Interactive Sessions
+                  <div className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                    Daily Practice
                   </div>
                   <div className="mt-1 font-display text-sm font-bold text-[var(--text-primary)] group-hover:text-[var(--primary-color)]">
-                    Live Classes
+                    Daily DPP
                   </div>
                   <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                    Schedule &amp; Q&amp;A
+                    Chapter-wise DPPs &amp; MCQs
                   </div>
                 </button>
               </div>
@@ -373,10 +366,10 @@ export const HomeQuickToolsSection: React.FC<HomeQuickToolsSectionProps> = ({
 
             <button
               type="button"
-              onClick={() => setShowCommunityPopup(true)}
-              className="col-span-2 sm:col-span-1 flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)]/70 px-3 text-xs font-semibold text-[var(--text-primary)] hover:border-[#229ED9] hover:text-[#229ED9] transition whitespace-nowrap"
+              onClick={() => onNavigateTab('community')}
+              className="col-span-2 sm:col-span-1 flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)]/70 px-3 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--primary-color)]/60 hover:text-[var(--primary-color)] transition whitespace-nowrap"
             >
-              <Megaphone className="h-3.5 w-3.5 shrink-0 text-[#229ED9]" />
+              <Megaphone className="h-3.5 w-3.5 shrink-0 text-[var(--primary-color)]" />
               <span>Community</span>
             </button>
           </div>
@@ -664,67 +657,6 @@ export const HomeQuickToolsSection: React.FC<HomeQuickToolsSectionProps> = ({
           </div>
         )}
       </div>
-
-      {/* Community Popup Modal */}
-      {showCommunityPopup && (
-        <div
-          onClick={() => setShowCommunityPopup(false)}
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="relative w-full max-w-sm rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-6 text-center shadow-2xl space-y-4"
-          >
-            <button
-              type="button"
-              onClick={() => setShowCommunityPopup(false)}
-              className="absolute top-3.5 right-3.5 flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition"
-              aria-label="Close community popup"
-            >
-              <X className="h-4 w-4" />
-            </button>
-
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#229ED9] text-white shadow-md">
-              <Send className="h-6 w-6" />
-            </div>
-
-            <div className="space-y-1.5">
-              <h3 className="font-display text-lg font-bold text-[var(--text-primary)]">
-                Join Study Cloud Community
-              </h3>
-              <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
-                Get instant batch alerts, daily PDF notes, lecture updates, and direct support on our
-                official Telegram channel.
-              </p>
-            </div>
-
-            <div className="space-y-2.5 pt-1">
-              <a
-                href={STUDY_CLOUD_TELEGRAM_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#229ED9] px-4 text-sm font-semibold text-white shadow-sm hover:opacity-95 transition"
-              >
-                <Send className="h-4 w-4" />
-                <span>Join Telegram (@study_cloud)</span>
-                <ExternalLink className="h-3.5 w-3.5 opacity-80" />
-              </a>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setShowCommunityPopup(false);
-                  onNavigateTab('community');
-                }}
-                className="sc-card-cta flex h-11 w-full items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold shadow-sm transition"
-              >
-                <Users className="h-4 w-4" />
-                <span>Open In-App Community Lounge</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };
