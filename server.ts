@@ -1141,11 +1141,26 @@ export function createApiApp(): express.Express {
     userToken: string
   ): Promise<{ status: number; payload: any }> {
     try {
-      const detailsPath = `/v3/batches/${encodeURIComponent(batchId)}/details?type=EXPLORE_LEAD`;
+      const baseDetailsPath = `/v3/batches/${encodeURIComponent(batchId)}/details`;
+      const detailsPath = `${baseDetailsPath}?type=EXPLORE_LEAD`;
+      const fetchDetailsWithFallback = async (): Promise<UpstreamResult> => {
+        const pub = await fetchPublicPenPencilRaw(detailsPath);
+        if (pub.ok && pub.data?.data) return pub;
+        if (userToken) {
+          const authRes = await fetchVidcloudApiRaw(detailsPath, userToken);
+          if (authRes.ok && authRes.data?.data) return authRes;
+        }
+        const plainPub = await fetchPublicPenPencilRaw(baseDetailsPath);
+        if (plainPub.ok && plainPub.data?.data) return plainPub;
+        if (userToken) {
+          const plainAuth = await fetchVidcloudApiRaw(baseDetailsPath, userToken);
+          if (plainAuth.ok && plainAuth.data?.data) return plainAuth;
+        }
+        return pub;
+      };
+
       const [detailsRes, announcementsRes, spNotifsRes] = await Promise.all([
-        fetchPublicPenPencilRaw(detailsPath).then((pub) =>
-          pub.ok ? pub : userToken ? fetchVidcloudApiRaw(detailsPath, userToken) : pub
-        ),
+        fetchDetailsWithFallback(),
         userToken
           ? fetchVidcloudApiRaw(`/v1/batches/${encodeURIComponent(batchId)}/announcement?page=1`, userToken)
           : Promise.resolve({ ok: false, status: 401, data: null, errorText: '' } as UpstreamResult),
@@ -1157,6 +1172,29 @@ export function createApiApp(): express.Express {
         details = await getStudyParchamBatchDetails(batchId);
       } else {
         cacheBatchDetailsForStudyParcham(batchId, details);
+      }
+
+      if (!details) {
+        const catalog = await ensureBatchesCatalog().catch(() => ({ batches: [], vidyapeeth: [], rawPayload: null }));
+        const catalogMatch = [...(catalog.batches || []), ...(catalog.vidyapeeth || [])].find(
+          (b: any) => String(b?.batch_id || b?._id || '') === batchId
+        );
+        if (catalogMatch) {
+          details = {
+            _id: batchId,
+            name: String(catalogMatch.name || 'PW Batch'),
+            byName: String(catalogMatch.byName || ''),
+            language: String(catalogMatch.language || 'Hinglish'),
+            exam: Array.isArray(catalogMatch.exam) ? catalogMatch.exam : catalogMatch.exam ? [catalogMatch.exam] : [],
+            class: String(catalogMatch.class || ''),
+            previewImage: catalogMatch.photo ? { baseUrl: '', key: String(catalogMatch.photo) } : undefined,
+            startDate: catalogMatch.start_date || '',
+            endDate: catalogMatch.end_date || '',
+            fee: { total: Number(catalogMatch.amount || 0) },
+            subjects: [],
+            catalogOnly: true,
+          };
+        }
       }
 
       const announcements =
@@ -1178,12 +1216,16 @@ export function createApiApp(): express.Express {
       }
 
       if (!details) {
+        const errStatus = detailsRes.status >= 400 && detailsRes.status < 600 ? detailsRes.status : 502;
         return {
-          status: detailsRes.status >= 400 && detailsRes.status < 600 ? detailsRes.status : 502,
+          status: errStatus,
           payload: {
             success: false,
             needsPwLogin: Boolean(detailsRes.needsPwLogin),
-            message: extractPenPencilErrorMessage(detailsRes.errorText, 'Failed to fetch batch details'),
+            message: extractPenPencilErrorMessage(
+              detailsRes.errorText,
+              errStatus === 404 ? 'Batch not found on Physics Wallah' : 'Failed to fetch batch details'
+            ),
           },
         };
       }
@@ -1316,11 +1358,8 @@ export function createApiApp(): express.Express {
       }
 
       if (!result.ok) {
-        if (result.status === 404) {
-          return { status: 200, payload: { success: true, topics: [], paginate: null } };
-        }
         const spFallback = await fetchViaStudyParcham();
-        if (spFallback) {
+        if (spFallback && spFallback.topics.length > 0) {
           return {
             status: 200,
             payload: {
@@ -1329,6 +1368,9 @@ export function createApiApp(): express.Express {
               paginate: spFallback.paginate,
             },
           };
+        }
+        if (result.status === 404 || spFallback) {
+          return { status: 200, payload: { success: true, topics: [], paginate: spFallback?.paginate || null } };
         }
         const statusCode = result.needsPwLogin
           ? 401
@@ -1348,13 +1390,21 @@ export function createApiApp(): express.Express {
         };
       }
 
-      const rawTopicList = Array.isArray(result.data?.data) ? result.data.data : [];
+      let rawTopicList = Array.isArray(result.data?.data) ? result.data.data : [];
+      let topicPaginate = result.data?.paginate || null;
+      if (rawTopicList.length === 0) {
+        const spWhenEmpty = await fetchViaStudyParcham();
+        if (spWhenEmpty && spWhenEmpty.topics.length > 0) {
+          rawTopicList = spWhenEmpty.topics;
+          topicPaginate = spWhenEmpty.paginate;
+        }
+      }
       return {
         status: 200,
         payload: {
           success: true,
           topics: dedupeById(rawTopicList, (t: any) => (t?._id ? String(t._id) : null)),
-          paginate: result.data?.paginate || null,
+          paginate: topicPaginate,
         },
       };
     } catch (err: any) {
@@ -1543,8 +1593,15 @@ export function createApiApp(): express.Express {
         const primaryRes = await fetchVidcloudApiRaw(buildPath(batchId), userToken);
         if (primaryRes.ok) {
           finalRes = primaryRes;
-          if (isNotesType && Array.isArray(primaryRes.data?.data) && primaryRes.data.data.length > 0) {
-            const hasKeys = primaryRes.data.data.some((it: any) =>
+          const primaryList = Array.isArray(primaryRes.data?.data) ? primaryRes.data.data : [];
+          if (primaryList.length === 0) {
+            const spWhenEmpty = await fetchContentsViaStudyParcham();
+            if (spWhenEmpty && spWhenEmpty.items.length > 0) {
+              warmTopVideo(spWhenEmpty.items, spWhenEmpty.resolvedSubjectId);
+              return { status: 200, payload: { success: true, items: spWhenEmpty.items, paginate: spWhenEmpty.paginate } };
+            }
+          } else if (isNotesType) {
+            const hasKeys = primaryList.some((it: any) =>
               it?.homeworkIds?.some((hw: any) => hw?.attachmentIds?.some((a: any) => Boolean(a?.key || a?.url)))
             );
             if (!hasKeys) {
@@ -1556,7 +1613,7 @@ export function createApiApp(): express.Express {
           }
         } else {
           const spFallback = await fetchContentsViaStudyParcham();
-          if (spFallback) {
+          if (spFallback && (spFallback.items.length > 0 || primaryRes.status === 404)) {
             warmTopVideo(spFallback.items, spFallback.resolvedSubjectId);
             return { status: 200, payload: { success: true, items: spFallback.items, paginate: spFallback.paginate } };
           }
@@ -1924,6 +1981,7 @@ export function createApiApp(): express.Express {
     const videoId = String(req.query.video_id || '');
     const findKey = String(req.query.find_key || '');
     const videoDetailsId = String(req.query.video_details_id || '');
+    const parentScheduleId = String(req.query.parent_schedule_id || '');
     const videoName = String(req.query.video_name || 'Lecture');
     const videoImg = String(req.query.video_img || '');
     const videoType = String(req.query.video_type || 'new');
@@ -1950,7 +2008,7 @@ export function createApiApp(): express.Express {
       const tokenHash = userToken
         ? crypto.createHash('sha1').update(userToken).digest('hex').slice(0, 8)
         : 'pub';
-      const streamCacheKey = `${tokenHash}:${batchId}:${programId}:${subjectId}:${videoId}:${findKey}:${videoDetailsId}:${playType}`;
+      const streamCacheKey = `${tokenHash}:${batchId}:${programId}:${subjectId}:${videoId}:${findKey}:${videoDetailsId}:${parentScheduleId}:${playType}`;
 
       const streamCacheControl = 'no-store';
 
@@ -1977,7 +2035,7 @@ export function createApiApp(): express.Express {
 
       const resolvePromise = (async (): Promise<{ status: number; payload: any }> => {
         const candidateIds = Array.from(
-          new Set([videoId, findKey, videoDetailsId].filter((id) => Boolean(id && id.trim())))
+          new Set([videoId, findKey, videoDetailsId, parentScheduleId].filter((id) => Boolean(id && id.trim())))
         );
 
         let token = userToken;
@@ -2211,16 +2269,18 @@ export function createApiApp(): express.Express {
 
         // Extract any extra IDs, direct signed URL, YouTube URL, and attachments from pw_sch_dtl
         const extraIdsFromSch: string[] = [];
+        let resolvedSchSubjectId = '';
         if (schData) {
           const extraFindKey = schData?.videoDetails?.findKey || '';
           const extraVdId = schData?.videoDetails?._id || schData?.videoDetails?.id || '';
-          if (extraFindKey && !candidateIds.includes(extraFindKey)) {
-            candidateIds.push(extraFindKey);
-            extraIdsFromSch.push(extraFindKey);
-          }
-          if (extraVdId && !candidateIds.includes(extraVdId)) {
-            candidateIds.push(extraVdId);
-            extraIdsFromSch.push(extraVdId);
+          const extraParentSchId = schData?.parentScheduleId || schData?.scheduleId || '';
+          resolvedSchSubjectId = String(schData?.subjectId?._id || schData?.batchSubjectId || '').trim();
+          for (const rawExtra of [extraFindKey, extraVdId, extraParentSchId]) {
+            const clean = String(rawExtra || '').trim();
+            if (clean && !candidateIds.includes(clean)) {
+              candidateIds.push(clean);
+              extraIdsFromSch.push(clean);
+            }
           }
           for (const hw of schData?.homeworkIds || []) {
             for (const att of hw?.attachmentIds || []) {
@@ -2253,23 +2313,38 @@ export function createApiApp(): express.Express {
           }
         }
 
-        // If StudyParcham primary IDs missed AND pw_sch_dtl revealed new findKey/videoDetailsId, resolve using those
-        if (!resolvedUrl && effectiveParentBatch && extraIdsFromSch.length > 0) {
+        // If StudyParcham primary IDs missed AND pw_sch_dtl revealed new findKey/videoDetailsId/subjectId, resolve using those
+        if (
+          !resolvedUrl &&
+          effectiveParentBatch &&
+          (extraIdsFromSch.length > 0 || (resolvedSchSubjectId && resolvedSchSubjectId !== subjectId))
+        ) {
           const spExtra = await resolveStudyParchamVideoStream({
             batchId: effectiveParentBatch,
-            subjectId,
-            videoId: extraIdsFromSch[0],
-            extraIds: extraIdsFromSch,
+            subjectId: resolvedSchSubjectId || subjectId,
+            videoId: extraIdsFromSch[0] || candidateIds[0] || videoId,
+            extraIds: candidateIds,
+            forceRefresh,
           });
           if (spExtra.ok && spExtra.url) {
             resolvedUrl = spExtra.url;
+            resolvedExpiresAt = spExtra.expiresAt;
             drmType = spExtra.drmType || drmType;
             keyIdB64 = spExtra.keyIdB64 || keyIdB64;
             keyValB64 = spExtra.keyValB64 || keyValB64;
           }
         }
 
-        // 5b. Try direct PenPencil video-url-details with shared token if still unresolved
+        // 5b. Try direct PenPencil video-url-details with user token (if new IDs appeared) or shared token if still unresolved
+        if (!resolvedUrl && userToken && extraIdsFromSch.length > 0) {
+          const ppRetry = await tryPenPencilVideoDetails(userToken);
+          if (ppRetry?.url) {
+            resolvedUrl = ppRetry.url;
+            drmType = ppRetry.drmType || drmType;
+            keyIdB64 = ppRetry.keyIdB64 || keyIdB64;
+            keyValB64 = ppRetry.keyValB64 || keyValB64;
+          }
+        }
         if (!resolvedUrl && !userToken) {
           if (!token) {
             try {

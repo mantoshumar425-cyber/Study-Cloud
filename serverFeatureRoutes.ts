@@ -777,7 +777,20 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
   async function getKhazanaFallbackDetails(programId: string) {
     const match = CURATED_KHAZANA_PROGRAMS.find((p) => p.programId === programId || p.batchId === programId);
     const batchId = match?.batchId || programId;
-    const details = await getStudyParchamBatchDetails(batchId);
+    let details = await getStudyParchamBatchDetails(batchId);
+    if (!details) {
+      const { batches, vidyapeeth } = await getCachedBatches().catch(() => ({ batches: [], vidyapeeth: [] }));
+      const catMatch = [...(batches || []), ...(vidyapeeth || [])].find(
+        (b: any) => String(b?.batch_id || b?._id || '') === batchId || String(b?.batch_id || b?._id || '') === programId
+      );
+      if (catMatch || match) {
+        details = {
+          _id: batchId,
+          name: String(catMatch?.name || match?.batchName || match?.title || 'Khazana Vault'),
+          subjects: [],
+        };
+      }
+    }
     return { match, batchId, details };
   }
 

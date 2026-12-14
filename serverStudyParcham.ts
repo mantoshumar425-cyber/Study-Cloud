@@ -405,10 +405,13 @@ export async function resolveStudyParchamVideoStream(params: {
       // All candidates in pass 1 failed
     }
 
-    // Fallback to StudyParcham /api/fetch if /api/video/ failed and we weren't CF-blocked
+    // Fallback to StudyParcham /api/fetch across all 24-hex candidate IDs if /api/video/ missed
     if (!sawCloudflareBlock) {
-      const fetchHit = await tryFetchEndpoint(candidateIds[0]);
-      if (fetchHit) return fetchHit;
+      const hexCandidates = candidateIds.filter((c) => /^[a-f0-9]{24}$/i.test(c));
+      for (const hCid of hexCandidates) {
+        const fetchHit = await tryFetchEndpoint(hCid);
+        if (fetchHit) return fetchHit;
+      }
     }
 
     // Pass 2: retry primary ID once on transient upstream/abort/token-rotation miss (not Cloudflare block)
@@ -578,7 +581,14 @@ export async function callStudyParchamPw<T = any>(
       json = null;
     }
 
-    if (!res.ok || !json || json.success === false) {
+    const innerStatus = Number(
+      json?.statusCode || json?.httpStatus || json?.data?.statusCode || json?.data?.httpStatus || 0
+    );
+    const hasInnerError =
+      innerStatus >= 400 ||
+      (json?.data && typeof json.data === 'object' && !Array.isArray(json.data) && json.data.success === false);
+
+    if (!res.ok || !json || json.success === false || hasInnerError) {
       if (res.status >= 502 || !json) {
         recordUpstreamFailure('studyparcham_pw', `HTTP ${res.status}`);
       }
@@ -597,10 +607,11 @@ export async function callStudyParchamPw<T = any>(
       }
       return {
         ok: false,
-        status: json?.statusCode || res.status || 502,
+        status: innerStatus >= 400 ? innerStatus : json?.statusCode || res.status || 502,
         data: null,
         raw: json,
         errorText:
+          json?.data?.message ||
           json?.error?.message ||
           json?.message ||
           (text && !text.startsWith('<') ? text.slice(0, 200) : `StudyParcham error (${res.status})`),
@@ -609,7 +620,7 @@ export async function callStudyParchamPw<T = any>(
 
     recordUpstreamSuccess('studyparcham_pw');
     const inner = json.data !== undefined ? json.data : json;
-    if (action === 'pw_btch_dtl' && params?.batchId && inner) {
+    if (action === 'pw_btch_dtl' && params?.batchId && inner && (inner._id || inner.name || Array.isArray(inner.subjects))) {
       batchDetailsCache.set(String(params.batchId), { details: inner, savedAt: Date.now() });
     }
     if (vaultKey && inner !== undefined && inner !== null) {
@@ -739,9 +750,16 @@ export async function callStudyParchamPi<T = any>(
 
 const batchDetailsInFlight = new Map<string, Promise<any | null>>();
 
+function isValidBatchDetailsObject(d: any): boolean {
+  if (!d || typeof d !== 'object') return false;
+  const st = Number(d.statusCode || d.httpStatus || 0);
+  if (st >= 400) return false;
+  return Boolean(d._id || d.name || (Array.isArray(d.subjects) && d.subjects.length > 0));
+}
+
 export async function getStudyParchamBatchDetails(batchId: string): Promise<any | null> {
   const cached = batchDetailsCache.get(batchId);
-  if (cached && Date.now() - cached.savedAt < BATCH_DETAILS_CACHE_MS) {
+  if (cached && Date.now() - cached.savedAt < BATCH_DETAILS_CACHE_MS && isValidBatchDetailsObject(cached.details)) {
     return cached.details;
   }
   const existing = batchDetailsInFlight.get(batchId);
@@ -750,13 +768,45 @@ export async function getStudyParchamBatchDetails(batchId: string): Promise<any 
   }
   const promise = (async () => {
     const res = await callStudyParchamPw('pw_btch_dtl', { batchId });
-    if (res.ok && res.data) {
+    if (res.ok && isValidBatchDetailsObject(res.data)) {
       batchDetailsCache.set(batchId, { details: res.data, savedAt: Date.now() });
       writeVaultJson(`batch_details:${batchId}`, res.data);
       return res.data;
     }
+
+    // Fallback to public PenPencil explore details if StudyParcham batch lookup missed
+    for (const suffix of ['?type=EXPLORE_LEAD', '']) {
+      try {
+        const ppRes = await fetch(
+          `https://api.penpencil.co/v3/batches/${encodeURIComponent(batchId)}/details${suffix}`,
+          {
+            headers: {
+              Accept: 'application/json, text/plain, */*',
+              'Client-Id': '5eb393ee95fab7468a79d189',
+              'Client-Type': 'WEB',
+              Origin: 'https://www.pw.live',
+              Referer: 'https://www.pw.live/',
+              'User-Agent': DEFAULT_UA,
+            },
+            signal: AbortSignal.timeout(7000),
+          }
+        );
+        if (ppRes.ok) {
+          const ppJson = (await ppRes.json().catch(() => null)) as any;
+          if (ppJson?.success && isValidBatchDetailsObject(ppJson?.data)) {
+            batchDetailsCache.set(batchId, { details: ppJson.data, savedAt: Date.now() });
+            writeVaultJson(`batch_details:${batchId}`, ppJson.data);
+            return ppJson.data;
+          }
+        }
+      } catch {
+        // try next fallback
+      }
+    }
+
     const vault = readVaultJson<any>(`batch_details:${batchId}`);
-    return vault?.data || cached?.details || null;
+    if (isValidBatchDetailsObject(vault?.data)) return vault!.data;
+    return isValidBatchDetailsObject(cached?.details) ? cached!.details : null;
   })().finally(() => {
     batchDetailsInFlight.delete(batchId);
   });

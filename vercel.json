@@ -8,10 +8,6 @@
     "api/index.ts": {
       "maxDuration": 30,
       "memory": 1024
-    },
-    "api/[...route].ts": {
-      "maxDuration": 30,
-      "memory": 1024
     }
   },
   "headers": [
@@ -53,6 +49,10 @@
     }
   ],
   "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": "/api"
+    },
     {
       "source": "/__/auth/(.*)",
       "destination": "https://metal-cycling-v0z9n.firebaseapp.com/__/auth/$1"
