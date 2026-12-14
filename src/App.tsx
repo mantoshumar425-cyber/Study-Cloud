@@ -115,6 +115,7 @@ import {
   subscribeOfflineVault,
 } from './services/offlineLectureDb';
 import { syncLeaderboardScore } from './services/adventureService';
+import { Analytics } from '@vercel/analytics/react';
 
 const VALID_NAV_TABS: NavTab[] = [
   'dashboard',
@@ -1979,6 +1980,9 @@ export default function App() {
           onOpenSlidebar={() => setIsMobileSidebarOpen(true)}
         />
       )}
+
+      {/* Vercel Web Analytics */}
+      <Analytics />
     </div>
   );
 }
