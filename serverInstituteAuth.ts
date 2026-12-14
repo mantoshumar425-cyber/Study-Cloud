@@ -19,9 +19,9 @@ const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours per unlocked session
 const MEDIA_TOKEN_TTL_MS = 4 * 60 * 60 * 1000; // 4 hours per signed video/PDF link
 
 // Brute-force lockout tracker per client IP
-const MAX_FAILED_ATTEMPTS = 5;
+const MAX_FAILED_ATTEMPTS = 12;
 const ATTEMPT_WINDOW_MS = 10 * 60 * 1000;
-const LOCKOUT_DURATION_MS = 5 * 60 * 1000;
+const LOCKOUT_DURATION_MS = 90 * 1000;
 
 interface AttemptRecord {
   failures: number;
@@ -66,24 +66,41 @@ function timingSafeHexEqual(hexA: string, hexB: string): boolean {
   }
 }
 
-export function verifyInstitutePassword(candidate: string): boolean {
-  const clean = String(candidate ?? '');
-  if (!clean || clean.length > 128) return false;
+function normalizeEnvLockPassword(): string {
+  let val = String(process.env.INSTITUTE_LOCK_PASSWORD || '').trim();
+  if (
+    (val.startsWith('"') && val.endsWith('"') && val.length >= 2) ||
+    (val.startsWith("'") && val.endsWith("'") && val.length >= 2)
+  ) {
+    val = val.slice(1, -1).trim();
+  }
+  return val;
+}
 
-  const derived = crypto.scryptSync(clean, DEFAULT_LOCK_SALT, 64).toString('hex');
-  if (timingSafeHexEqual(derived, DEFAULT_LOCK_HASH)) {
-    return true;
+export function verifyInstitutePassword(candidate: string): boolean {
+  const raw = String(candidate ?? '');
+  const trimmed = raw.trim();
+  if (!trimmed || raw.length > 128) return false;
+
+  const candidates = raw === trimmed ? [raw] : [raw, trimmed];
+  for (const c of candidates) {
+    const derived = crypto.scryptSync(c, DEFAULT_LOCK_SALT, 64).toString('hex');
+    if (timingSafeHexEqual(derived, DEFAULT_LOCK_HASH)) {
+      return true;
+    }
   }
 
-  const envOverride = String(process.env.INSTITUTE_LOCK_PASSWORD || '').trim();
+  const envOverride = normalizeEnvLockPassword();
   if (
     envOverride &&
-    !/^(my_|your_|placeholder|changeme|example|test|dummy)/i.test(envOverride)
+    !/^(my_.*|your_.*|placeholder|changeme|example|test|dummy)$/i.test(envOverride)
   ) {
     const salt = crypto.randomBytes(16).toString('hex');
-    const a = crypto.scryptSync(clean, salt, 64).toString('hex');
     const b = crypto.scryptSync(envOverride, salt, 64).toString('hex');
-    return timingSafeHexEqual(a, b);
+    for (const c of candidates) {
+      const a = crypto.scryptSync(c, salt, 64).toString('hex');
+      if (timingSafeHexEqual(a, b)) return true;
+    }
   }
 
   return false;
@@ -136,6 +153,23 @@ export function verifyInstituteSessionToken(token: string): { valid: boolean; ex
   }
 }
 
+export function extractInstituteCookieToken(req: express.Request): string {
+  const cookieHeader = String(req.headers.cookie || '');
+  if (!cookieHeader) return '';
+  for (const part of cookieHeader.split(';')) {
+    const [k, ...rest] = part.trim().split('=');
+    if (k === 'sc_inst_token' && rest.length > 0) {
+      try {
+        const val = decodeURIComponent(rest.join('=')).trim();
+        if (val) return val;
+      } catch {
+        // ignore malformed cookie
+      }
+    }
+  }
+  return '';
+}
+
 export function extractInstituteToken(req: express.Request): string {
   const custom = String(req.headers['x-institute-token'] || '').trim();
   if (custom) return custom;
@@ -143,6 +177,8 @@ export function extractInstituteToken(req: express.Request): string {
   if (/^Bearer\s+/i.test(auth)) {
     return auth.replace(/^Bearer\s+/i, '').trim();
   }
+  const cookieTok = extractInstituteCookieToken(req);
+  if (cookieTok) return cookieTok;
   return '';
 }
 
@@ -150,15 +186,27 @@ export function isRequestInstituteUnlocked(req: express.Request): {
   unlocked: boolean;
   expiresAt?: number;
 } {
-  const token = extractInstituteToken(req);
-  if (!token) return { unlocked: false };
-  const check = verifyInstituteSessionToken(token);
-  return check.valid ? { unlocked: true, expiresAt: check.expiresAt } : { unlocked: false };
+  const candidates = [
+    String(req.headers['x-institute-token'] || '').trim(),
+    /^Bearer\s+/i.test(String(req.headers.authorization || '').trim())
+      ? String(req.headers.authorization || '').trim().replace(/^Bearer\s+/i, '').trim()
+      : '',
+    extractInstituteCookieToken(req),
+  ].filter(Boolean);
+
+  for (const token of candidates) {
+    const check = verifyInstituteSessionToken(token);
+    if (check.valid) {
+      return { unlocked: true, expiresAt: check.expiresAt };
+    }
+  }
+  return { unlocked: false };
 }
 
 export const requireInstituteUnlock: express.RequestHandler = (req, res, next) => {
   const status = isRequestInstituteUnlocked(req);
   if (!status.unlocked) {
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
     return res.status(401).json({
       success: false,
       code: 'INSTITUTE_LOCKED',
@@ -240,6 +288,7 @@ export function registerInstituteAuthRoutes(app: express.Application): void {
   });
 
   app.post('/api/platform/institutes/unlock', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
     const clientIp = getClientKey(req);
     const now = Date.now();
     const rec = attemptStore.get(clientIp);
@@ -254,7 +303,21 @@ export function registerInstituteAuthRoutes(app: express.Application): void {
       });
     }
 
-    const password = String(req.body?.password ?? '');
+    let bodyObj: any = req.body;
+    if (typeof bodyObj === 'string') {
+      try {
+        bodyObj = JSON.parse(bodyObj);
+      } catch {
+        bodyObj = {};
+      }
+    } else if (Buffer.isBuffer(bodyObj)) {
+      try {
+        bodyObj = JSON.parse(bodyObj.toString('utf8'));
+      } catch {
+        bodyObj = {};
+      }
+    }
+    const password = String(bodyObj?.password ?? '');
     if (!verifyInstitutePassword(password)) {
       const prev =
         rec && now - rec.windowStart <= ATTEMPT_WINDOW_MS
@@ -274,13 +337,21 @@ export function registerInstituteAuthRoutes(app: express.Application): void {
         remainingAttempts: remaining,
         message:
           lockedUntil > 0
-            ? 'Password galat hai. 5 galat attempts ke baad lock 5 minute ke liye activate ho gaya hai.'
+            ? 'Password galat hai. 12 galat attempts ke baad lock 90 seconds ke liye activate ho gaya hai.'
             : `Galat password! Dobara sahi password daalein (${remaining} attempts bache hain).`,
       });
     }
 
     attemptStore.delete(clientIp);
     const session = issueInstituteSessionToken();
+    const isHttps =
+      req.secure || String(req.headers['x-forwarded-proto'] || '').toLowerCase() === 'https';
+    res.cookie('sc_inst_token', session.token, {
+      httpOnly: true,
+      sameSite: 'lax',
+      path: '/',
+      ...(isHttps ? { secure: true } : {}),
+    });
     return res.json({
       success: true,
       unlocked: true,
@@ -290,6 +361,8 @@ export function registerInstituteAuthRoutes(app: express.Application): void {
   });
 
   app.post('/api/platform/institutes/lock', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    res.clearCookie('sc_inst_token', { path: '/' });
     return res.json({ success: true, unlocked: false });
   });
 

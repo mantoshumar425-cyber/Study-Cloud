@@ -2107,21 +2107,34 @@ export function registerInstituteRoutes(app: express.Application): void {
     const flight = (async (): Promise<{ status: number; payload: any }> => {
       // A. Mission Jeet (mjx.php / mj.php)
       if (cfg.kind === 'nt_clone') {
+        const b64u = (buf: Buffer | string) =>
+          Buffer.from(buf).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+        const jwtH = b64u(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+        const jwtP = b64u(
+          JSON.stringify({
+            course_id: String(courseId),
+            content_id: String(contentId),
+            iat: Math.floor(Date.now() / 1000),
+          })
+        );
+        const jwtIn = `${jwtH}.${jwtP}`;
+        const jwtSig = b64u(crypto.createHmac('sha256', 'St#dyB33HdrS@lt!99').update(jwtIn).digest());
         const resolveHeaders = {
           Referer: `${cfg.baseUrl}/player.html?course_id=${encodeURIComponent(
             courseId
           )}&content_id=${encodeURIComponent(contentId)}`,
           Origin: cfg.baseUrl,
+          'X-Stream-Token': `${jwtIn}.${jwtSig}`,
         };
         let mj = await fetchJsonSafe(
-          `${cfg.baseUrl}/mj.php?content_id=${encodeURIComponent(
+          `${cfg.baseUrl}/mjx.php?content_id=${encodeURIComponent(
             contentId
           )}&course_id=${encodeURIComponent(courseId)}`,
           { headers: resolveHeaders, timeoutMs: 9000 }
         );
         if (!mj.ok || !mj.json) {
           mj = await fetchJsonSafe(
-            `${cfg.baseUrl}/mjx.php?content_id=${encodeURIComponent(
+            `${cfg.baseUrl}/mj.php?content_id=${encodeURIComponent(
               contentId
             )}&course_id=${encodeURIComponent(courseId)}`,
             { headers: resolveHeaders, timeoutMs: 9000 }

@@ -119,6 +119,8 @@ export async function unlockInstitutes(
   const res = await fetch('/api/platform/institutes/unlock', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    cache: 'no-store',
+    credentials: 'same-origin',
     body: JSON.stringify({ password }),
   });
 
@@ -131,13 +133,14 @@ export async function unlockInstitutes(
   }
 
   if (!res.ok || !data?.success || !data?.token) {
+    const isServerIssue = res.status === 404 || res.status >= 500 || rawText.trim().startsWith('<');
     return {
       success: false,
       retryAfterSecs: data?.retryAfterSecs,
       message:
         data?.message ||
-        (rawText.trim().startsWith('<')
-          ? 'Server temporarily unavailable. Please retry in a moment.'
+        (isServerIssue
+          ? `Server temporarily unavailable (${res.status}). Please retry in a moment.`
           : 'Galat password! Dobara sahi password daalein.'),
     };
   }
@@ -150,6 +153,8 @@ export async function unlockInstitutes(
   try {
     const portalsRes = await fetch('/api/platform/institutes/portals', {
       headers: { 'X-Institute-Token': inMemoryToken },
+      cache: 'no-store',
+      credentials: 'same-origin',
     });
     const portalsJson = await portalsRes.json().catch(() => ({}));
     if (portalsRes.ok && portalsJson?.success && portalsJson?.urls) {
@@ -166,7 +171,11 @@ export async function unlockInstitutes(
 
 export function lockInstitutes(): void {
   clearInstituteLockState();
-  void fetch('/api/platform/institutes/lock', { method: 'POST' }).catch(() => {});
+  void fetch('/api/platform/institutes/lock', {
+    method: 'POST',
+    credentials: 'same-origin',
+    cache: 'no-store',
+  }).catch(() => {});
 }
 
 export async function instituteFetch(
@@ -179,7 +188,12 @@ export async function instituteFetch(
     headers.set('X-Institute-Token', tok);
   }
 
-  const res = await fetch(input, { ...init, headers });
+  const res = await fetch(input, {
+    ...init,
+    headers,
+    credentials: init.credentials ?? 'same-origin',
+    cache: init.cache ?? 'no-store',
+  });
   if (res.status === 401) {
     const cloned = res.clone();
     const json = await cloned.json().catch(() => null);

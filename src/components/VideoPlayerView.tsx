@@ -389,7 +389,16 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
               courseId
             )}&contentId=${encodeURIComponent(lecture.videoId)}${forceRefresh ? '&refresh=1' : ''}`
           );
-          const ntData = await ntRes.json().catch(() => ({}));
+          const ntRawText = await ntRes.text().catch(() => '');
+          let ntData: any = {};
+          if (ntRawText.trim().startsWith('<')) {
+            throw new Error('Next Toppers server temporarily returned HTML. Please tap Retry.');
+          }
+          try {
+            ntData = ntRawText ? JSON.parse(ntRawText) : {};
+          } catch {
+            ntData = {};
+          }
           if (!ntRes.ok || !ntData?.success || !ntData?.fileUrl) {
             throw new Error(ntData?.message || 'Unable to load Next Toppers lecture.');
           }

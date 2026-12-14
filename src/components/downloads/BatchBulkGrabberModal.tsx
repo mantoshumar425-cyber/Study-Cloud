@@ -27,6 +27,7 @@ import {
 import {
   instituteFetch,
   isInstituteUnlocked,
+  subscribeInstituteLock,
 } from '../../services/instituteLockService';
 import { INSTITUTE_PORTALS } from '../../data/institutePortals';
 import { BatchItem, BatchNoteItem, BatchSubject, BatchTopic, BatchVideoItem } from '../../types';
@@ -58,7 +59,14 @@ export const BatchBulkGrabberModal: React.FC<BatchBulkGrabberModalProps> = ({
   const [sourcePlatform, setSourcePlatform] = useState<'pw' | string>('pw');
   const [searchTerm, setSearchTerm] = useState('');
   const [preferredQuality, setPreferredQuality] = useState<BulkQuality>('480p');
-  const [instUnlocked] = useState(() => isInstituteUnlocked());
+  const [instUnlocked, setInstUnlocked] = useState(() => isInstituteUnlocked());
+
+  useEffect(() => {
+    setInstUnlocked(isInstituteUnlocked());
+    return subscribeInstituteLock(() => {
+      setInstUnlocked(isInstituteUnlocked());
+    });
+  }, [open]);
 
   // PW states
   const [pwBatches, setPwBatches] = useState<BatchItem[]>([]);

@@ -2151,12 +2151,32 @@ export function registerPlatformRoutes(
       }
     }
 
+    const buildNtStreamToken = (cId: string, cntId: string): string => {
+      const b64u = (buf: Buffer | string) =>
+        Buffer.from(buf).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      const h = b64u(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+      const p = b64u(
+        JSON.stringify({
+          course_id: String(cId),
+          content_id: String(cntId),
+          iat: Math.floor(Date.now() / 1000),
+        })
+      );
+      const signingInput = `${h}.${p}`;
+      const sig = b64u(
+        crypto.createHmac('sha256', 'St#dyB33HdrS@lt!99').update(signingInput).digest()
+      );
+      return `${signingInput}.${sig}`;
+    };
+
     const flight = (async (): Promise<{ status: number; payload: any }> => {
+      const streamToken = buildNtStreamToken(courseId, contentId);
       const resolveHeaders = {
         Referer: `${NEXT_TOPPERS_BASE}/player.html?course_id=${encodeURIComponent(
           courseId
         )}&content_id=${encodeURIComponent(contentId)}`,
         Origin: NEXT_TOPPERS_BASE,
+        'X-Stream-Token': streamToken,
       };
       let json: any = null;
       try {
