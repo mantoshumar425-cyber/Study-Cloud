@@ -261,19 +261,22 @@ export const DownloadQueueDeck: React.FC = () => {
                 </div>
               ) : isRunning ? (
                 <div className="space-y-1.5">
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-white/10">
+                  <div className="text-xs font-semibold text-[var(--text-primary)] tabular-nums">
+                    {job.status === 'preparing'
+                      ? 'Preparing stream...'
+                      : job.status === 'finalizing'
+                      ? `Saving to vault... ${formatBytes(job.downloadedBytes)} (${job.percent}%)`
+                      : `Downloading... ${formatBytes(job.downloadedBytes)} (${job.percent}%)`}
+                  </div>
+                  <div className="h-3 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-white/10">
                     <div
-                      className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-emerald-400 transition-all duration-300"
-                      style={{ width: `${Math.max(4, job.percent)}%` }}
+                      className="sc-progress-striped h-full rounded-full transition-all duration-200"
+                      style={{ width: `${Math.max(5, job.percent)}%` }}
                     />
                   </div>
                   <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)] tabular-nums">
                     <span className="truncate">
-                      {job.status === 'preparing'
-                        ? 'Inspecting stream...'
-                        : job.status === 'finalizing'
-                        ? 'Saving to vault...'
-                        : [speedStr, etaStr].filter(Boolean).join(' · ') || 'Downloading segments...'}
+                      {[speedStr, etaStr].filter(Boolean).join(' · ') || 'Downloading segments...'}
                     </span>
                     <span className="font-mono font-bold text-[var(--text-primary)] shrink-0">
                       {job.percent}%

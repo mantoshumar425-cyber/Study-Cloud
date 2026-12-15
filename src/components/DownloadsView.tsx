@@ -132,8 +132,8 @@ function formatSavedDate(ts?: number): string {
 }
 
 const SAVE_MODES: Array<{ id: DownloadSaveTarget; label: string }> = [
-  { id: 'both', label: 'App + Gallery' },
   { id: 'app', label: 'Sirf App' },
+  { id: 'both', label: 'App + Gallery' },
   { id: 'gallery', label: 'Direct Gallery' },
 ];
 
@@ -387,15 +387,15 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
             </button>
 
             <div className="flex items-center gap-2 rounded-2xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-3.5 py-2">
-              <HardDrive className="h-4 w-4 text-[var(--primary-color)]" />
+              <HardDrive className="h-4 w-4 text-blue-600 dark:text-blue-400" />
               <div className="text-left">
                 <div className="text-[11px] text-[var(--text-secondary)] font-semibold">
-                  Vault Storage
+                  Downloaded Videos
                 </div>
                 <div className="font-mono text-xs sm:text-sm font-extrabold text-[var(--text-primary)] tabular-nums">
-                  {savedItems.length} files · {formatBytes(totalBytes)}
+                  {savedItems.length} saved · {formatBytes(totalBytes)} used
                   {storageEstimate && storageEstimate.quotaBytes > 0
-                    ? ` / ${formatBytes(storageEstimate.quotaBytes)}`
+                    ? ` (Free: ${formatBytes(Math.max(0, storageEstimate.quotaBytes - storageEstimate.usageBytes))})`
                     : ''}
                 </div>
               </div>

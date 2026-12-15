@@ -37,10 +37,10 @@ class SpeedTracker {
   record(totalBytes: number): number {
     const now = Date.now();
     const dtMs = now - this.lastSampleAt;
-    if (dtMs >= 350) {
+    if (dtMs >= 200) {
       const dBytes = Math.max(0, totalBytes - this.lastSampleBytes);
       const instant = (dBytes * 1000) / Math.max(1, dtMs);
-      this.emaBps = this.emaBps > 0 ? this.emaBps * 0.6 + instant * 0.4 : instant;
+      this.emaBps = this.emaBps > 0 ? this.emaBps * 0.55 + instant * 0.45 : instant;
       this.lastSampleAt = now;
       this.lastSampleBytes = totalBytes;
     }
@@ -62,7 +62,9 @@ interface HlsSegmentItem {
   mapUri: string | null;
 }
 
-const MP4_RANGE_CHUNK_BYTES = 3 * 1024 * 1024; // 3MB (< Vercel 4.5MB response limit)
+const MP4_RANGE_CHUNK_BYTES = 2 * 1024 * 1024; // 2MB chunks across 6 sliding workers
+const HLS_PARALLEL_WORKERS = 8; // Sliding window segment workers for fast in-app HLS fetch
+const MP4_PARALLEL_WORKERS = 6;
 
 function toHlsProxyUrl(rawUrl: string, ref?: string): string {
   const trimmed = String(rawUrl || '').trim();
@@ -182,7 +184,7 @@ async function fetchWithRetry(
       }
       lastErr = err;
       if (i < attempts - 1) {
-        await new Promise((r) => setTimeout(r, 350 * (i + 1)));
+        await new Promise((r) => setTimeout(r, 250 * (i + 1)));
       }
     }
   }
@@ -313,16 +315,17 @@ async function downloadDirectMp4(
     const parts: BlobPart[] = new Array(totalChunks);
     parts[0] = firstBuf;
     let received = firstBuf.byteLength;
+    let lastEmitAt = 0;
 
     onProgress?.({
-      percent: Math.min(94, Math.max(2, Math.round((received / totalBytes) * 94))),
+      percent: Math.min(95, Math.max(2, Math.round((received / totalBytes) * 95))),
       downloadedBytes: received,
       processedSecs: Math.round((received / totalBytes) * durationSecs),
       totalDurationSecs: durationSecs,
     });
 
     let nextIdx = 1;
-    const workers = Math.min(3, Math.max(1, totalChunks - 1));
+    const workers = Math.min(MP4_PARALLEL_WORKERS, Math.max(1, totalChunks - 1));
     const runWorker = async () => {
       while (true) {
         const idx = nextIdx++;
@@ -338,18 +341,22 @@ async function downloadDirectMp4(
         parts[idx] = chunk;
         received += chunk.byteLength;
         const speedBytesPerSec = tracker.record(received);
-        const etaSecs =
-          speedBytesPerSec > 0
-            ? Math.max(0, Math.round((totalBytes - received) / speedBytesPerSec))
-            : undefined;
-        onProgress?.({
-          percent: Math.min(94, Math.max(2, Math.round((received / totalBytes) * 94))),
-          downloadedBytes: received,
-          processedSecs: Math.round((received / totalBytes) * durationSecs),
-          totalDurationSecs: durationSecs,
-          speedBytesPerSec,
-          etaSecs,
-        });
+        const now = Date.now();
+        if (now - lastEmitAt >= 120 || received >= totalBytes) {
+          lastEmitAt = now;
+          const etaSecs =
+            speedBytesPerSec > 0
+              ? Math.max(0, Math.round((totalBytes - received) / speedBytesPerSec))
+              : undefined;
+          onProgress?.({
+            percent: Math.min(95, Math.max(2, Math.round((received / totalBytes) * 95))),
+            downloadedBytes: received,
+            processedSecs: Math.round((received / totalBytes) * durationSecs),
+            totalDurationSecs: durationSecs,
+            speedBytesPerSec,
+            etaSecs,
+          });
+        }
       }
     };
 
@@ -364,6 +371,7 @@ async function downloadDirectMp4(
     const reader = firstRes.body.getReader();
     const chunks: BlobPart[] = [];
     let received = 0;
+    let lastEmitAt = 0;
     while (true) {
       if (signal?.aborted) {
         await reader.cancel().catch(() => {});
@@ -375,14 +383,21 @@ async function downloadDirectMp4(
         chunks.push(new Uint8Array(value));
         received += value.byteLength;
         const speedBytesPerSec = tracker.record(received);
-        const pct = contentLen > 0 ? Math.min(94, Math.max(2, Math.round((received / contentLen) * 94))) : 45;
-        onProgress?.({
-          percent: pct,
-          downloadedBytes: received,
-          processedSecs: durationSecs,
-          totalDurationSecs: durationSecs,
-          speedBytesPerSec,
-        });
+        const now = Date.now();
+        if (now - lastEmitAt >= 120) {
+          lastEmitAt = now;
+          const pct =
+            contentLen > 0
+              ? Math.min(95, Math.max(2, Math.round((received / contentLen) * 95)))
+              : 45;
+          onProgress?.({
+            percent: pct,
+            downloadedBytes: received,
+            processedSecs: durationSecs,
+            totalDurationSecs: durationSecs,
+            speedBytesPerSec,
+          });
+        }
       }
     }
     const blob = new Blob(chunks, { type: 'video/mp4' });
@@ -392,7 +407,7 @@ async function downloadDirectMp4(
   const ab = await firstRes.arrayBuffer();
   const blob = new Blob([ab], { type: 'video/mp4' });
   onProgress?.({
-    percent: 94,
+    percent: 95,
     downloadedBytes: blob.size,
     processedSecs: durationSecs,
     totalDurationSecs: durationSecs,
@@ -613,6 +628,12 @@ export async function downloadLectureInBrowser(
     return p;
   };
 
+  // Pre-warm AES decryption key immediately so parallel workers don't wait on first key round-trip
+  const firstKeyUri = parsed.segments.find((s) => s.keyInfo && s.keyInfo.method === 'AES-128')?.keyInfo?.uri;
+  if (firstKeyUri) {
+    await getAesKey(firstKeyUri);
+  }
+
   const fetchAndDecryptSegment = async (seg: HlsSegmentItem): Promise<Uint8Array> => {
     const res = await fetchWithRetry(seg.url, { signal }, 3);
     const rawBuf = await res.arrayBuffer();
@@ -671,49 +692,94 @@ export async function downloadLectureInBrowser(
     });
   }
 
-  // Download segments in ordered parallel batches of 4 so playback order is strictly preserved
+  // Sliding 8-worker concurrency pool with strict contiguous ordered flushing into mux.js / Blob
   const totalSegs = parsed.segments.length;
-  const BATCH_SIZE = 4;
+  const workerCount = Math.min(HLS_PARALLEL_WORKERS, totalSegs);
+  const readyMap = new Map<number, Uint8Array>();
+  let nextFetchIdx = 0;
+  let flushCursor = 0;
+  let completedSegs = 0;
+  let downloadedNetworkBytes = 0;
   let processedSecs = 0;
+  let pushedSinceFlush = 0;
+  let lastProgressEmitAt = 0;
   const hlsSpeedTracker = new SpeedTracker();
 
-  for (let start = 0; start < totalSegs; start += BATCH_SIZE) {
-    if (signal?.aborted) {
-      throw new DOMException('Download cancelled', 'AbortError');
-    }
-    const batch = parsed.segments.slice(start, start + BATCH_SIZE);
-    const buffers = await Promise.all(batch.map((seg) => fetchAndDecryptSegment(seg)));
+  const drainOrderedSegments = (finalDrain = false) => {
+    while (readyMap.has(flushCursor)) {
+      const segBytes = readyMap.get(flushCursor)!;
+      readyMap.delete(flushCursor);
+      const segMeta = parsed.segments[flushCursor];
+      processedSecs += segMeta?.duration || 0;
+      flushCursor += 1;
 
-    for (let i = 0; i < batch.length; i++) {
-      const segBytes = buffers[i];
       if (transmuxer) {
         transmuxer.push(segBytes);
-        transmuxer.flush();
+        pushedSinceFlush += 1;
+        if (pushedSinceFlush >= 8) {
+          transmuxer.flush();
+          pushedSinceFlush = 0;
+        }
       } else {
         const copy = new Uint8Array(segBytes);
         outputParts.push(copy);
         totalOutputBytes += copy.byteLength;
       }
-
-      processedSecs += batch[i].duration || 0;
-      const doneCount = start + i + 1;
-      const pct = Math.min(94, Math.max(2, Math.round((doneCount / totalSegs) * 94)));
-      const speedBytesPerSec = hlsSpeedTracker.record(totalOutputBytes);
-      const remainingSegs = totalSegs - doneCount;
-      const etaSecs =
-        speedBytesPerSec > 0 && doneCount > 0
-          ? Math.round((totalOutputBytes / doneCount) * remainingSegs / speedBytesPerSec)
-          : undefined;
-      onProgress?.({
-        percent: pct,
-        downloadedBytes: totalOutputBytes,
-        processedSecs: Math.round(processedSecs),
-        totalDurationSecs: totalDuration,
-        speedBytesPerSec,
-        etaSecs,
-      });
     }
+    if (finalDrain && transmuxer && pushedSinceFlush > 0) {
+      transmuxer.flush();
+      pushedSinceFlush = 0;
+    }
+  };
+
+  const emitProgress = (force = false) => {
+    const now = Date.now();
+    if (!force && now - lastProgressEmitAt < 110) return;
+    lastProgressEmitAt = now;
+    const displayBytes = Math.max(totalOutputBytes, downloadedNetworkBytes);
+    const speedBytesPerSec = hlsSpeedTracker.record(displayBytes);
+    const pct = Math.min(95, Math.max(2, Math.round((completedSegs / totalSegs) * 95)));
+    const remainingSegs = totalSegs - completedSegs;
+    const etaSecs =
+      speedBytesPerSec > 0 && completedSegs > 0
+        ? Math.round((displayBytes / completedSegs) * remainingSegs / speedBytesPerSec)
+        : undefined;
+    onProgress?.({
+      percent: pct,
+      downloadedBytes: displayBytes,
+      processedSecs: Math.round(processedSecs),
+      totalDurationSecs: totalDuration,
+      speedBytesPerSec,
+      etaSecs,
+    });
+  };
+
+  const runSegmentWorker = async () => {
+    while (true) {
+      if (signal?.aborted) {
+        throw new DOMException('Download cancelled', 'AbortError');
+      }
+      const idx = nextFetchIdx++;
+      if (idx >= totalSegs) return;
+      const seg = parsed.segments[idx];
+      const segBytes = await fetchAndDecryptSegment(seg);
+      if (signal?.aborted) {
+        throw new DOMException('Download cancelled', 'AbortError');
+      }
+      readyMap.set(idx, segBytes);
+      completedSegs += 1;
+      downloadedNetworkBytes += segBytes.byteLength;
+      drainOrderedSegments(false);
+      emitProgress(completedSegs >= totalSegs);
+    }
+  };
+
+  await Promise.all(Array.from({ length: workerCount }, () => runSegmentWorker()));
+  drainOrderedSegments(true);
+  if (transmuxer) {
+    transmuxer.flush();
   }
+  emitProgress(true);
 
   if (outputParts.length === 0 || totalOutputBytes === 0) {
     throw new Error('Video conversion complete nahi ho payi — dusri quality try karein.');

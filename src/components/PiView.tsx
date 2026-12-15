@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Bookmark,
   BookOpen,
+  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -10,10 +12,12 @@ import {
   FileText,
   GraduationCap,
   Loader2,
+  LogOut,
   Play,
   RotateCcw,
   Search,
   Send,
+  Smartphone,
   Sparkles,
   Trophy,
   UserCheck,
@@ -35,14 +39,20 @@ import {
 } from '../types';
 import {
   askPwPi,
+  clearPiHomeCache,
   downloadPdfFile,
   fetchPiOttCategories,
   fetchPiOttHome,
   fetchPiOttSeriesDetail,
   fetchPiOttTeacherProfile,
+  getPwAccessToken,
+  getPwUser,
+  logoutPwUser,
   openPdfViewer,
   prefetchPiHome,
+  prefetchPwQuiz,
   prefetchVideoStream,
+  PwUserInfo,
   resolveAttachmentUrl,
   startPwQuiz,
 } from '../services/batchService';
@@ -50,6 +60,8 @@ import { recordStudyActivity } from '../services/adventureService';
 import { openLectureDownloadModal } from '../services/lectureDownloadManager';
 import type { PlayLecturePayload } from './BatchDetailsModal';
 import { upgradeTeacherPhotoHd } from './batch/batchHelpers';
+import { PwLoginModal } from './PwLoginModal';
+import piCinemaVaultImg from '../assets/images/pi_cinema_vault_1797277923345.jpg';
 
 interface PiViewProps {
   onActivityUpdate?: () => void;
@@ -60,6 +72,7 @@ interface PiViewProps {
 const GOAL_STORAGE_KEY = 'studycloud_pi_goal_v1';
 const FOLLOW_TEACHERS_KEY = 'studycloud_pi_followed_teachers_v1';
 const PI_RECENT_KEY = 'studycloud_pi_recent_v1';
+const PI_WATCHLIST_KEY = 'studycloud_pi_watchlist_v1';
 
 interface RecentPiEpisode extends PiEpisodeItem {
   seriesTitle?: string;
@@ -150,9 +163,27 @@ export const PiView: React.FC<PiViewProps> = ({
   const [teacherProfile, setTeacherProfile] = useState<PiTeacherProfileResponse | null>(null);
   const [loadingTeacher, setLoadingTeacher] = useState<boolean>(false);
 
+  // PW Mobile OTP Auth (DeltaStudy /auth?redirect=/study/pi parity)
+  const [pwConnected, setPwConnected] = useState<boolean>(() => Boolean(getPwAccessToken()));
+  const [pwUser, setPwUser] = useState<PwUserInfo | null>(() => getPwUser());
+  const [showPwLoginModal, setShowPwLoginModal] = useState<boolean>(false);
+  const [homeRefreshTick, setHomeRefreshTick] = useState<number>(0);
+
+  // Saved Pi Watchlist
+  const [watchlist, setWatchlist] = useState<PiSeriesItem[]>(() => {
+    try {
+      const raw = localStorage.getItem(PI_WATCHLIST_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+
   // Series / Playlist Episodes Modal
   const [selectedSeries, setSelectedSeries] = useState<PiSeriesItem | null>(null);
   const [seriesDetail, setSeriesDetail] = useState<PiSeriesDetailResponse | null>(null);
+  const [seriesTab, setSeriesTab] = useState<'lectures' | 'dpp' | 'notes'>('lectures');
   const [loadingSeries, setLoadingSeries] = useState<boolean>(false);
   const [seriesError, setSeriesError] = useState<string | null>(null);
 
@@ -170,6 +201,7 @@ export const PiView: React.FC<PiViewProps> = ({
     durationMinutes: number;
   } | null>(null);
   const [loadingQuizId, setLoadingQuizId] = useState<string | null>(null);
+  const [quizError, setQuizError] = useState<string | null>(null);
   const [quizIdx, setQuizIdx] = useState(0);
   const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
   const [quizSubmitted, setQuizSubmitted] = useState(false);
@@ -247,7 +279,34 @@ export const PiView: React.FC<PiViewProps> = ({
       cancelled = true;
       if (warmTimer) window.clearTimeout(warmTimer);
     };
-  }, [selectedGoalId, activeSubId, debouncedQuery]);
+  }, [selectedGoalId, activeSubId, debouncedQuery, homeRefreshTick]);
+
+  const handleToggleWatchlist = (series: PiSeriesItem) => {
+    setWatchlist((prev) => {
+      const exists = prev.some((s) => s.id === series.id);
+      const next = exists
+        ? prev.filter((s) => s.id !== series.id)
+        : [series, ...prev].slice(0, 20);
+      try {
+        localStorage.setItem(PI_WATCHLIST_KEY, JSON.stringify(next));
+      } catch {
+        // ignore quota errors
+      }
+      return next;
+    });
+  };
+
+  const handlePwAuthChanged = () => {
+    setPwConnected(Boolean(getPwAccessToken()));
+    setPwUser(getPwUser());
+    clearPiHomeCache();
+    setHomeRefreshTick((n) => n + 1);
+  };
+
+  const handlePwDisconnect = async () => {
+    await logoutPwUser();
+    handlePwAuthChanged();
+  };
 
   // Auto-rotate Hero Banner every 7s
   useEffect(() => {
@@ -300,6 +359,9 @@ export const PiView: React.FC<PiViewProps> = ({
 
   const handleOpenSeries = async (series: PiSeriesItem, subjectOverride?: string, topicOverride?: string) => {
     setSelectedSeries(series);
+    if (!subjectOverride && !topicOverride) {
+      setSeriesTab('lectures');
+    }
     setLoadingSeries(true);
     setSeriesError(null);
     try {
@@ -412,6 +474,7 @@ export const PiView: React.FC<PiViewProps> = ({
   const handleLaunchPiQuiz = async (card: PiQuizCard) => {
     if (loadingQuizId) return;
     setLoadingQuizId(card.id);
+    setQuizError(null);
     try {
       const res = await startPwQuiz({
         batchName: homeData?.category?.name || 'PW Pi Pro',
@@ -429,8 +492,8 @@ export const PiView: React.FC<PiViewProps> = ({
       setQuizIdx(0);
       setQuizAnswers({});
       setQuizSubmitted(false);
-    } catch {
-      // ignore unavailable quiz
+    } catch (err: any) {
+      setQuizError(err?.message || 'Quiz abhi load nahi ho paya. Dubara try karein.');
     } finally {
       setLoadingQuizId(null);
     }
@@ -498,8 +561,29 @@ export const PiView: React.FC<PiViewProps> = ({
               </button>
             </div>
 
-            {/* Mobile Ask Pi + XP */}
+            {/* Mobile Ask Pi + PW OTP + XP */}
             <div className="flex items-center gap-2 lg:hidden shrink-0">
+              {pwConnected ? (
+                <button
+                  type="button"
+                  onClick={() => void handlePwDisconnect()}
+                  className="flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-2 text-[11px] font-bold text-emerald-300 transition whitespace-nowrap shrink-0"
+                  title="PW Mobile Account Connected (Tap to disconnect)"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <span>PW Live</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowPwLoginModal(true)}
+                  className="flex items-center gap-1 rounded-lg border border-white/15 bg-[#121622] px-2.5 py-2 text-[11px] font-bold text-slate-200 hover:border-[#F5B400]/60 transition whitespace-nowrap shrink-0"
+                  title="Connect PW Mobile OTP for direct Pi & batch playback"
+                >
+                  <Smartphone className="h-3.5 w-3.5 text-[#F5B400]" />
+                  <span>OTP</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setShowAskPi(true)}
@@ -515,8 +599,8 @@ export const PiView: React.FC<PiViewProps> = ({
             </div>
           </div>
 
-          {/* Zone 2 & 3: Inline Concept Search + Primary AI Solver + XP */}
-          <div className="flex flex-1 lg:max-w-2xl items-center gap-3">
+          {/* Zone 2 & 3: Inline Concept Search + PW OTP Connect + Primary AI Solver + XP */}
+          <div className="flex flex-1 lg:max-w-3xl items-center gap-2.5">
             <div className="relative flex-1 min-w-0">
               <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
               <input
@@ -536,6 +620,29 @@ export const PiView: React.FC<PiViewProps> = ({
                 </button>
               )}
             </div>
+
+            {pwConnected ? (
+              <button
+                type="button"
+                onClick={() => void handlePwDisconnect()}
+                className="hidden lg:flex shrink-0 items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/12 px-3 py-2.5 text-xs font-bold text-emerald-300 hover:bg-emerald-500/20 transition whitespace-nowrap"
+                title={pwUser?.phone ? `Connected +91 ${pwUser.phone.slice(-10)} (Click to disconnect)` : 'PW OTP Connected'}
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                <span>{pwUser?.phone ? `PW · ${pwUser.phone.slice(-4)}` : 'PW Connected'}</span>
+                <LogOut className="h-3 w-3 opacity-70" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowPwLoginModal(true)}
+                className="hidden lg:flex shrink-0 items-center gap-1.5 rounded-lg border border-white/15 bg-[#121622] px-3.5 py-2.5 text-xs font-bold text-slate-200 hover:border-[#F5B400]/60 hover:text-[#F5B400] transition whitespace-nowrap"
+                title="Sign in with Physics Wallah Mobile OTP (DeltaStudy Pi Sync)"
+              >
+                <Smartphone className="h-3.5 w-3.5 text-[#F5B400]" />
+                <span>Connect PW OTP</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -586,9 +693,43 @@ export const PiView: React.FC<PiViewProps> = ({
 
       {/* Loading / Error State */}
       {loadingHome ? (
-        <div className="flex flex-col items-center justify-center rounded-2xl border border-white/10 bg-[#11141D] py-20 gap-3 text-xs sm:text-sm text-slate-300">
-          <Loader2 className="h-8 w-8 animate-spin text-[#F5B400]" />
-          <span>Loading {activeCategory.name} Pi Pro OTT channels &amp; concept shows...</span>
+        <div className="space-y-8">
+          <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-[#11141D] min-h-[280px] sm:min-h-[330px] p-6 sm:p-10 flex flex-col justify-end gap-4">
+            <img
+              src={piCinemaVaultImg}
+              alt=""
+              aria-hidden="true"
+              className="absolute inset-0 h-full w-full object-cover opacity-35"
+            />
+            <div className="absolute inset-0 bg-gradient-to-r from-[#090B10] via-[#090B10]/85 to-[#090B10]/30" />
+            <div className="relative z-10 max-w-xl space-y-3">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#F5B400]">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <span>Syncing {activeCategory.name} Pi Pro OTT Vault...</span>
+              </div>
+              <div className="h-8 w-3/4 rounded-lg bg-white/10 animate-pulse" />
+              <div className="h-4 w-1/2 rounded bg-white/10 animate-pulse" />
+              <div className="flex gap-3 pt-1">
+                <div className="h-10 w-40 rounded-lg bg-[#F5B400]/30 animate-pulse" />
+                <div className="h-10 w-28 rounded-lg bg-white/10 animate-pulse" />
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+            {Array.from({ length: 5 }).map((_, i) => (
+              <div
+                key={i}
+                className="overflow-hidden rounded-xl border border-white/10 bg-[#11141D]"
+              >
+                <div className="aspect-video w-full bg-white/8 animate-pulse" />
+                <div className="p-3 space-y-2">
+                  <div className="h-3 w-1/2 rounded bg-white/10 animate-pulse" />
+                  <div className="h-4 w-5/6 rounded bg-white/10 animate-pulse" />
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       ) : homeError ? (
         <div className="rounded-2xl border border-red-500/30 bg-red-950/30 p-8 text-center space-y-3">
@@ -607,17 +748,17 @@ export const PiView: React.FC<PiViewProps> = ({
           {currentHero && (
             <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-[#11141D] shadow-xl">
               <div className="relative min-h-[260px] sm:min-h-[320px] lg:min-h-[360px] flex items-end">
-                {currentHero.backdrop && !failedImages[`hero-${currentHero.id}`] ? (
-                  <img
-                    src={currentHero.backdrop}
-                    alt={currentHero.title}
-                    referrerPolicy="no-referrer"
-                    onError={() => markImgFailed(`hero-${currentHero.id}`)}
-                    className="absolute inset-0 h-full w-full object-cover object-center opacity-55"
-                  />
-                ) : (
-                  <div className="absolute inset-0 bg-gradient-to-br from-[#1b1f33] via-[#0e111b] to-[#1a1408]" />
-                )}
+                <img
+                  src={
+                    currentHero.backdrop && !failedImages[`hero-${currentHero.id}`]
+                      ? currentHero.backdrop
+                      : piCinemaVaultImg
+                  }
+                  alt={currentHero.title}
+                  referrerPolicy="no-referrer"
+                  onError={() => markImgFailed(`hero-${currentHero.id}`)}
+                  className="absolute inset-0 h-full w-full object-cover object-center opacity-55"
+                />
                 <div className="absolute inset-0 bg-gradient-to-r from-[#090B10] via-[#090B10]/82 to-[#090B10]/20" />
                 <div className="absolute inset-0 bg-gradient-to-t from-[#090B10] via-transparent to-[#090B10]/40" />
 
@@ -667,6 +808,25 @@ export const PiView: React.FC<PiViewProps> = ({
 
                       <button
                         type="button"
+                        onClick={() => handleToggleWatchlist(currentHero)}
+                        className={`flex items-center gap-1.5 rounded-lg border px-4 py-2.5 text-xs font-semibold transition whitespace-nowrap shrink-0 ${
+                          watchlist.some((w) => w.id === currentHero.id)
+                            ? 'border-[#F5B400] bg-[#F5B400]/20 text-[#F5B400]'
+                            : 'border-white/20 bg-white/10 text-white hover:bg-white/15'
+                        }`}
+                      >
+                        <Bookmark
+                          className={`h-3.5 w-3.5 ${
+                            watchlist.some((w) => w.id === currentHero.id) ? 'fill-current' : ''
+                          }`}
+                        />
+                        <span>
+                          {watchlist.some((w) => w.id === currentHero.id) ? 'In Watchlist' : 'Save Series'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
                         onClick={() => setShowGoalPicker(true)}
                         className="rounded-lg border border-white/20 bg-white/10 px-4 py-2.5 text-xs font-semibold text-white hover:bg-white/15 transition whitespace-nowrap shrink-0"
                       >
@@ -712,6 +872,72 @@ export const PiView: React.FC<PiViewProps> = ({
                 </div>
               </div>
             </div>
+          )}
+
+          {/* 1B. Saved Watchlist Shelf */}
+          {watchlist.length > 0 && !debouncedQuery && (
+            <section className="space-y-3.5">
+              <div className="flex items-center justify-between gap-4">
+                <div className="flex items-center gap-2.5">
+                  <Bookmark className="h-4 w-4 text-[#F5B400] fill-current shrink-0" />
+                  <h3 className="font-['Sora'] text-base sm:text-lg font-bold text-white">
+                    My Pi Watchlist ({watchlist.length})
+                  </h3>
+                </div>
+                <span className="text-xs text-slate-400">Saved Concept Series</span>
+              </div>
+
+              <div className="flex gap-3.5 overflow-x-auto pb-2 no-scrollbar scroll-smooth">
+                {watchlist.map((series, idx) => (
+                  <div
+                    key={`wl-${series.id}-${idx}`}
+                    className="group relative shrink-0 w-[224px] sm:w-[248px] overflow-hidden rounded-xl border border-white/10 bg-[#11141D] hover:border-[#F5B400]/60 transition"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleOpenSeries(series)}
+                      className="w-full text-left"
+                    >
+                      <div className="relative aspect-video w-full bg-[#090B10] overflow-hidden">
+                        {series.poster && !failedImages[`wl-${series.id}`] ? (
+                          <img
+                            src={series.poster}
+                            alt={series.title}
+                            loading="lazy"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                            onError={() => markImgFailed(`wl-${series.id}`)}
+                            className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#191f30] to-[#0b0d14]">
+                            <BookOpen className="h-7 w-7 text-[#F5B400]/80" />
+                          </div>
+                        )}
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent" />
+                      </div>
+                      <div className="p-3 pr-9 space-y-0.5">
+                        <div className="text-[11px] font-semibold text-[#F5B400] truncate">
+                          {series.subjectName}
+                        </div>
+                        <h4 className="font-['Sora'] text-xs sm:text-sm font-bold text-white line-clamp-1">
+                          {series.title}
+                        </h4>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleWatchlist(series)}
+                      className="absolute bottom-2.5 right-2.5 flex h-7 w-7 items-center justify-center rounded-lg border border-white/15 bg-[#181D2D] text-[#F5B400] hover:bg-red-500/20 hover:text-red-300 transition"
+                      title="Remove from Watchlist"
+                      aria-label="Remove from Watchlist"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </section>
           )}
 
           {/* 2. Continue Watching Rail */}
@@ -1219,12 +1445,34 @@ export const PiView: React.FC<PiViewProps> = ({
                 </span>
               </div>
 
+              {quizError && (
+                <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs text-red-200 flex items-center justify-between gap-2">
+                  <span>{quizError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setQuizError(null)}
+                    className="font-semibold text-red-300 hover:text-white"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 {homeData!.quizCards.map((card, idx) => {
                   const isBusy = loadingQuizId === card.id;
                   return (
                     <div
                       key={`${card.id}-${idx}`}
+                      onMouseEnter={() =>
+                        prefetchPwQuiz({
+                          batchName: homeData?.category?.name || 'PW Pi Pro',
+                          subjectName: card.subject,
+                          topicName: card.title,
+                          title: card.title,
+                          count: card.questionsCount || 8,
+                        })
+                      }
                       className="flex flex-col justify-between gap-4 rounded-xl border border-white/10 bg-[#11141D] p-4"
                     >
                       <div className="space-y-1.5">
@@ -1562,14 +1810,43 @@ export const PiView: React.FC<PiViewProps> = ({
                   {selectedSeries.title}
                 </h3>
               </div>
-              <button
-                type="button"
-                onClick={() => setSelectedSeries(null)}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-[#191F2E] text-white"
-                aria-label="Close series drawer"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                {!loadingSeries && (seriesDetail?.episodes?.length || 0) > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handlePlayEpisode(seriesDetail!.episodes[0], selectedSeries.title)}
+                    className="hidden sm:flex items-center gap-1.5 rounded-lg bg-[#F5B400] px-3 py-1.5 text-xs font-extrabold text-[#090B10] hover:bg-[#ffc629] transition whitespace-nowrap"
+                  >
+                    <Play className="h-3.5 w-3.5 fill-current" />
+                    <span>Play Ep 01</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleToggleWatchlist(selectedSeries)}
+                  className={`flex h-8 w-8 items-center justify-center rounded-lg border transition ${
+                    watchlist.some((w) => w.id === selectedSeries.id)
+                      ? 'border-[#F5B400] bg-[#F5B400]/15 text-[#F5B400]'
+                      : 'border-white/15 bg-[#191F2E] text-slate-300 hover:text-white'
+                  }`}
+                  title={watchlist.some((w) => w.id === selectedSeries.id) ? 'Saved in Watchlist' : 'Save to Watchlist'}
+                  aria-label="Toggle Watchlist"
+                >
+                  <Bookmark
+                    className={`h-4 w-4 ${
+                      watchlist.some((w) => w.id === selectedSeries.id) ? 'fill-current' : ''
+                    }`}
+                  />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedSeries(null)}
+                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-[#191F2E] text-white"
+                  aria-label="Close series drawer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
@@ -1615,131 +1892,210 @@ export const PiView: React.FC<PiViewProps> = ({
                 </div>
               )}
 
+              {/* Content Tabs: Concept Lectures / DPP Videos / Class Notes PDFs */}
+              {!loadingSeries && !seriesError && (
+                <div className="flex items-center gap-2 border-b border-white/10 pb-3">
+                  <button
+                    type="button"
+                    onClick={() => setSeriesTab('lectures')}
+                    className={`rounded-lg px-3.5 py-1.5 text-xs font-bold transition whitespace-nowrap ${
+                      seriesTab === 'lectures'
+                        ? 'bg-[#F5B400] text-[#090B10]'
+                        : 'border border-white/12 bg-[#121622] text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Lectures ({seriesDetail?.episodes?.length || 0})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSeriesTab('dpp')}
+                    className={`rounded-lg px-3.5 py-1.5 text-xs font-bold transition whitespace-nowrap ${
+                      seriesTab === 'dpp'
+                        ? 'bg-[#F5B400] text-[#090B10]'
+                        : 'border border-white/12 bg-[#121622] text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    DPP Videos ({seriesDetail?.dppEpisodes?.length || 0})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSeriesTab('notes')}
+                    className={`rounded-lg px-3.5 py-1.5 text-xs font-bold transition whitespace-nowrap ${
+                      seriesTab === 'notes'
+                        ? 'bg-[#F5B400] text-[#090B10]'
+                        : 'border border-white/12 bg-[#121622] text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Notes &amp; PDFs ({seriesDetail?.notes?.length || 0})
+                  </button>
+                </div>
+              )}
+
               {loadingSeries ? (
                 <div className="flex flex-col items-center justify-center py-12 gap-2 text-xs text-slate-400">
                   <Loader2 className="h-6 w-6 animate-spin text-[#F5B400]" />
-                  <span>Loading Concept Episodes &amp; Class Notes...</span>
+                  <span>Loading Concept Episodes, DPP Videos &amp; Class Notes...</span>
                 </div>
               ) : seriesError ? (
-                <div className="rounded-xl border border-red-500/30 bg-red-950/30 p-4 text-center text-xs text-red-200">
-                  {seriesError}
+                <div className="rounded-xl border border-red-500/30 bg-red-950/30 p-4 text-center text-xs text-red-200 space-y-2.5">
+                  <p>{seriesError}</p>
+                  {!pwConnected && (
+                    <button
+                      type="button"
+                      onClick={() => setShowPwLoginModal(true)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#F5B400] px-3.5 py-1.5 text-xs font-bold text-[#090B10]"
+                    >
+                      <Smartphone className="h-3.5 w-3.5" />
+                      <span>Connect PW OTP</span>
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-5">
-                  {/* Episodes */}
-                  <div className="space-y-2.5">
-                    <h4 className="font-['Sora'] text-xs sm:text-sm font-bold text-slate-300">
-                      Concept Episodes ({seriesDetail?.episodes?.length || 0})
-                    </h4>
-                    {(seriesDetail?.episodes || []).length === 0 ? (
-                      <div className="rounded-xl border border-dashed border-white/15 p-6 text-center text-xs text-slate-400">
-                        Try switching chapter or subject tab above to browse lectures.
-                      </div>
-                    ) : (
-                      seriesDetail!.episodes.map((ep, idx) => (
-                        <div
-                          key={`${ep.id || 'ep'}-${idx}`}
-                          onMouseEnter={() => warmEpisode(ep)}
-                          onTouchStart={() => warmEpisode(ep)}
-                          onClick={() => handlePlayEpisode(ep, selectedSeries.title)}
-                          className="group flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#121622] p-3.5 cursor-pointer hover:border-[#F5B400]/60 transition"
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#F5B400]/15 font-mono tabular-nums text-xs font-extrabold text-[#F5B400]">
-                              {String(idx + 1).padStart(2, '0')}
-                            </span>
-                            <div className="min-w-0">
-                              <h5 className="font-['Sora'] text-xs sm:text-sm font-bold text-white line-clamp-1 group-hover:text-[#F5B400] transition">
-                                {ep.title}
-                              </h5>
-                              <div className="text-[11px] text-slate-400 flex items-center gap-2">
-                                <span className="truncate">{ep.topicName}</span>
-                                {ep.duration && (
-                                  <>
-                                    <span aria-hidden="true">·</span>
-                                    <span className="font-mono tabular-nums">{ep.duration}</span>
-                                  </>
-                                )}
+                  {/* Concept Episodes OR DPP Videos Tab */}
+                  {(seriesTab === 'lectures' || seriesTab === 'dpp') && (() => {
+                    const list =
+                      seriesTab === 'dpp'
+                        ? seriesDetail?.dppEpisodes || []
+                        : seriesDetail?.episodes || [];
+                    return (
+                      <div className="space-y-2.5">
+                        <h4 className="font-['Sora'] text-xs sm:text-sm font-bold text-slate-300">
+                          {seriesTab === 'dpp'
+                            ? `DPP Solution Videos (${list.length})`
+                            : `Concept Episodes (${list.length})`}
+                        </h4>
+                        {list.length === 0 ? (
+                          <div className="rounded-xl border border-dashed border-white/15 p-6 text-center text-xs text-slate-400 space-y-3">
+                            <p>
+                              {seriesTab === 'dpp'
+                                ? 'No DPP solution videos uploaded for this chapter yet.'
+                                : 'Try switching chapter or subject tab above to browse lectures.'}
+                            </p>
+                            {!pwConnected && (
+                              <button
+                                type="button"
+                                onClick={() => setShowPwLoginModal(true)}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-[#F5B400]/50 bg-[#F5B400]/10 px-3.5 py-1.5 text-xs font-bold text-[#F5B400]"
+                              >
+                                <Smartphone className="h-3.5 w-3.5" />
+                                <span>Connect PW OTP if enrolled</span>
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          list.map((ep, idx) => (
+                            <div
+                              key={`${ep.id || 'ep'}-${idx}`}
+                              onMouseEnter={() => warmEpisode(ep)}
+                              onTouchStart={() => warmEpisode(ep)}
+                              onClick={() => handlePlayEpisode(ep, selectedSeries.title)}
+                              className="group flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#121622] p-3.5 cursor-pointer hover:border-[#F5B400]/60 transition"
+                            >
+                              <div className="flex items-center gap-3 min-w-0">
+                                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#F5B400]/15 font-mono tabular-nums text-xs font-extrabold text-[#F5B400]">
+                                  {String(idx + 1).padStart(2, '0')}
+                                </span>
+                                <div className="min-w-0">
+                                  <h5 className="font-['Sora'] text-xs sm:text-sm font-bold text-white line-clamp-1 group-hover:text-[#F5B400] transition">
+                                    {ep.title}
+                                  </h5>
+                                  <div className="text-[11px] text-slate-400 flex items-center gap-2">
+                                    <span className="truncate">{ep.topicName}</span>
+                                    {ep.duration && (
+                                      <>
+                                        <span aria-hidden="true">·</span>
+                                        <span className="font-mono tabular-nums">{ep.duration}</span>
+                                      </>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openLectureDownloadModal({
+                                      batchId: ep.batchId || ep.programId || 'pi-ott',
+                                      programId: ep.programId,
+                                      subjectId: ep.subjectId,
+                                      topicId: ep.topicId,
+                                      videoId: ep.id,
+                                      findKey: ep.findKey,
+                                      videoDetailsId: ep.videoDetailsId,
+                                      title: ep.title,
+                                      videoImg: ep.thumb || '',
+                                      videoType: ep.videoType || 'new',
+                                      playType: 'Lecture',
+                                      rawVideoUrl: ep.rawVideoUrl || '',
+                                    });
+                                  }}
+                                  className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/15 bg-[#181D2D] text-slate-300 hover:border-[#F5B400]/60 hover:text-[#F5B400] transition"
+                                  title="Download Episode"
+                                >
+                                  <Download className="h-3.5 w-3.5" />
+                                </button>
+                                <span className="flex items-center gap-1.5 rounded-lg bg-[#F5B400] px-3.5 py-2 text-xs font-bold text-[#090B10] whitespace-nowrap shrink-0">
+                                  <Play className="h-3 w-3 fill-current" />
+                                  <span>Play</span>
+                                </span>
                               </div>
                             </div>
-                          </div>
-                          <div className="flex items-center gap-2 shrink-0">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openLectureDownloadModal({
-                                  batchId: ep.batchId || ep.programId || 'pi-ott',
-                                  programId: ep.programId,
-                                  subjectId: ep.subjectId,
-                                  topicId: ep.topicId,
-                                  videoId: ep.id,
-                                  findKey: ep.findKey,
-                                  videoDetailsId: ep.videoDetailsId,
-                                  title: ep.title,
-                                  videoImg: ep.thumb || '',
-                                  videoType: ep.videoType || 'new',
-                                  playType: 'Lecture',
-                                  rawVideoUrl: ep.rawVideoUrl || '',
-                                });
-                              }}
-                              className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/15 bg-[#181D2D] text-slate-300 hover:border-[#F5B400]/60 hover:text-[#F5B400] transition"
-                              title="Download Episode"
-                            >
-                              <Download className="h-3.5 w-3.5" />
-                            </button>
-                            <span className="flex items-center gap-1.5 rounded-lg bg-[#F5B400] px-3.5 py-2 text-xs font-bold text-[#090B10] whitespace-nowrap shrink-0">
-                              <Play className="h-3 w-3 fill-current" />
-                              <span>Play</span>
-                            </span>
-                          </div>
-                        </div>
-                      ))
-                    )}
-                  </div>
+                          ))
+                        )}
+                      </div>
+                    );
+                  })()}
 
-                  {/* Attached Notes PDFs */}
-                  {(seriesDetail?.notes || []).length > 0 && (
-                    <div className="space-y-2.5 pt-2 border-t border-white/10">
+                  {/* Attached Notes PDFs Tab */}
+                  {seriesTab === 'notes' && (
+                    <div className="space-y-2.5">
                       <h4 className="font-['Sora'] text-xs sm:text-sm font-bold text-slate-300">
                         Study Notes &amp; PDFs
                       </h4>
-                      {seriesDetail!.notes.map((n: BatchNoteItem, nIdx: number) =>
-                        (n.homeworkIds || []).map((hw, hIdx) =>
-                          (hw.attachmentIds || []).map((att, aIdx) => {
-                            const directUrl = resolveAttachmentUrl(att);
-                            if (!directUrl) return null;
-                            const name = att.name || hw.topic || n.topic || 'Concept Notes.pdf';
-                            return (
-                              <div
-                                key={`${n._id || nIdx}-${hw._id || hIdx}-${att._id || aIdx}`}
-                                className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#121622] px-3.5 py-2.5"
-                              >
-                                <div className="flex items-center gap-2.5 min-w-0">
-                                  <FileText className="h-4 w-4 shrink-0 text-[#F5B400]" />
-                                  <span className="text-xs font-semibold text-white truncate">
-                                    {name}
-                                  </span>
+                      {(seriesDetail?.notes || []).length === 0 ? (
+                        <div className="rounded-xl border border-dashed border-white/15 p-6 text-center text-xs text-slate-400">
+                          No class notes PDFs attached for this chapter.
+                        </div>
+                      ) : (
+                        seriesDetail!.notes.map((n: BatchNoteItem, nIdx: number) =>
+                          (n.homeworkIds || []).map((hw, hIdx) =>
+                            (hw.attachmentIds || []).map((att, aIdx) => {
+                              const directUrl = resolveAttachmentUrl(att);
+                              if (!directUrl) return null;
+                              const name = att.name || hw.topic || n.topic || 'Concept Notes.pdf';
+                              return (
+                                <div
+                                  key={`${n._id || nIdx}-${hw._id || hIdx}-${att._id || aIdx}`}
+                                  className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#121622] px-3.5 py-2.5"
+                                >
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    <FileText className="h-4 w-4 shrink-0 text-[#F5B400]" />
+                                    <span className="text-xs font-semibold text-white truncate">
+                                      {name}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-2 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => openPdfViewer(directUrl, name)}
+                                      className="rounded-lg border border-white/15 bg-[#181D2D] px-3 py-1.5 text-xs font-semibold text-white hover:border-[#F5B400]/60 transition whitespace-nowrap"
+                                    >
+                                      View
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => downloadPdfFile(directUrl, name)}
+                                      className="rounded-lg bg-[#F5B400] px-3 py-1.5 text-xs font-bold text-[#090B10] whitespace-nowrap"
+                                    >
+                                      Download
+                                    </button>
+                                  </div>
                                 </div>
-                                <div className="flex items-center gap-2 shrink-0">
-                                  <button
-                                    type="button"
-                                    onClick={() => openPdfViewer(directUrl, name)}
-                                    className="rounded-lg border border-white/15 bg-[#181D2D] px-3 py-1.5 text-xs font-semibold text-white hover:border-[#F5B400]/60 transition whitespace-nowrap"
-                                  >
-                                    View
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => downloadPdfFile(directUrl, name)}
-                                    className="rounded-lg bg-[#F5B400] px-3 py-1.5 text-xs font-bold text-[#090B10] whitespace-nowrap"
-                                  >
-                                    Download
-                                  </button>
-                                </div>
-                              </div>
-                            );
-                          })
+                              );
+                            })
+                          )
                         )
                       )}
                     </div>
@@ -2115,6 +2471,13 @@ export const PiView: React.FC<PiViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {showPwLoginModal && (
+        <PwLoginModal
+          onClose={() => setShowPwLoginModal(false)}
+          onSuccess={handlePwAuthChanged}
+        />
       )}
     </div>
   );

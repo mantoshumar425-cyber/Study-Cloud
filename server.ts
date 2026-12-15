@@ -2,6 +2,7 @@ import express from 'express';
 import http from 'http';
 import crypto from 'crypto';
 import path from 'path';
+import zlib from 'zlib';
 import { Readable } from 'stream';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
@@ -56,10 +57,20 @@ let vidcloudBlockedUntil = 0;
 const TOKEN_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const VIDCLOUD_BLOCK_COOLDOWN_MS = 60 * 1000; // 1 minute cooldown on Cloudflare 403
 
-// Server-side batches cache
+// Server-side batches cache + pre-compressed response buffers for instant transfer
 let cachedBatchesPayload: any = null;
+let cachedBatchesJsonBuffer: Buffer | null = null;
+let cachedBatchesGzipBuffer: Buffer | null = null;
+let cachedBatchesEtag = '';
 let batchesFetchedAt = 0;
 const BATCHES_TTL_MS = 60 * 60 * 1000; // 1 hour
+
+function updateBatchesSerializedCache(payload: any): void {
+  const jsonBuf = Buffer.from(JSON.stringify(payload), 'utf8');
+  cachedBatchesJsonBuffer = jsonBuf;
+  cachedBatchesGzipBuffer = zlib.gzipSync(jsonBuf, { level: 5 });
+  cachedBatchesEtag = `"${crypto.createHash('sha1').update(jsonBuf).digest('hex').slice(0, 16)}"`;
+}
 
 function isCloudflareBlockHtml(status: number, body: string): boolean {
   if (status !== 403 && status !== 503) return false;
@@ -781,6 +792,72 @@ function isAllowedProxyHost(targetUrl: string): boolean {
 export function createApiApp(): express.Express {
   const app = express();
   app.set('trust proxy', 1);
+
+  // Fast built-in HTTP compression (gzip/deflate) for JSON, HTML, JS, CSS & SVG
+  app.use((req, res, next) => {
+    if (
+      req.method === 'HEAD' ||
+      req.headers.range ||
+      /^\/api\/(hls-proxy|nt-hls-proxy|inst-hls-proxy|lecture-download|video-proxy|study-parcham\/stream)/i.test(req.path)
+    ) {
+      return next();
+    }
+    const acceptEnc = String(req.headers['accept-encoding'] || '');
+    const useGzip = /\bgzip\b/i.test(acceptEnc);
+    const useDeflate = !useGzip && /\bdeflate\b/i.test(acceptEnc);
+    if (!useGzip && !useDeflate) {
+      return next();
+    }
+
+    const originalSend = res.send.bind(res);
+    res.send = ((body?: any) => {
+      if (
+        res.headersSent ||
+        res.statusCode === 204 ||
+        res.statusCode === 304 ||
+        res.getHeader('Content-Encoding')
+      ) {
+        return originalSend(body);
+      }
+      if (body === undefined || body === null) {
+        return originalSend(body);
+      }
+
+      const rawCt = String(res.getHeader('Content-Type') || '').toLowerCase();
+      const isTextOrJson =
+        !rawCt ||
+        rawCt.includes('json') ||
+        rawCt.includes('text/') ||
+        rawCt.includes('javascript') ||
+        rawCt.includes('svg') ||
+        rawCt.includes('xml');
+      if (!isTextOrJson) {
+        return originalSend(body);
+      }
+
+      const buf = Buffer.isBuffer(body)
+        ? body
+        : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body), 'utf8');
+      if (buf.length < 1024) {
+        return originalSend(body);
+      }
+
+      try {
+        const compressed = useGzip
+          ? zlib.gzipSync(buf, { level: 4 })
+          : zlib.deflateSync(buf, { level: 4 });
+        res.setHeader('Content-Encoding', useGzip ? 'gzip' : 'deflate');
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.setHeader('Content-Length', String(compressed.length));
+        return originalSend(compressed);
+      } catch {
+        return originalSend(body);
+      }
+    }) as typeof res.send;
+
+    return next();
+  });
+
   app.use(express.json({ limit: '10mb' }));
   registerInstituteAuthRoutes(app);
 
@@ -981,16 +1058,44 @@ export function createApiApp(): express.Express {
     void ensureBatchesCatalog().catch(() => {});
   }, 800);
 
-  // 1. Batches catalog proxy & cache (full catalog, newest batches sorted first)
-  app.get('/api/batches', async (_req, res) => {
+  // 1. Batches catalog proxy & cache (full catalog, pre-gzipped buffer + ETag for instant load)
+  app.get('/api/batches', async (req, res) => {
+    const sendSerializedCatalog = (payload: any, cacheHeader: string) => {
+      if (!cachedBatchesJsonBuffer || !cachedBatchesGzipBuffer || cachedBatchesPayload !== payload) {
+        cachedBatchesPayload = payload;
+        updateBatchesSerializedCache(payload);
+      }
+      if (cachedBatchesEtag && req.headers['if-none-match'] === cachedBatchesEtag) {
+        res.setHeader('Cache-Control', cacheHeader);
+        res.setHeader('ETag', cachedBatchesEtag);
+        return res.status(304).end();
+      }
+      res.setHeader('Cache-Control', cacheHeader);
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      if (cachedBatchesEtag) res.setHeader('ETag', cachedBatchesEtag);
+      const acceptEnc = String(req.headers['accept-encoding'] || '');
+      if (/\bgzip\b/i.test(acceptEnc) && cachedBatchesGzipBuffer) {
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Content-Length', String(cachedBatchesGzipBuffer.length));
+        return res.status(200).end(cachedBatchesGzipBuffer);
+      }
+      if (cachedBatchesJsonBuffer) {
+        res.setHeader('Content-Length', String(cachedBatchesJsonBuffer.length));
+        return res.status(200).end(cachedBatchesJsonBuffer);
+      }
+      return res.json(payload);
+    };
+
     try {
       const catalog = await ensureBatchesCatalog();
-      res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
-      return res.json(catalog.rawPayload);
+      return sendSerializedCatalog(
+        catalog.rawPayload,
+        'public, max-age=60, s-maxage=300, stale-while-revalidate=600'
+      );
     } catch (err: any) {
       if (cachedBatchesPayload) {
-        res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=120');
-        return res.json(cachedBatchesPayload);
+        return sendSerializedCatalog(cachedBatchesPayload, 'public, max-age=30, s-maxage=120');
       }
       return res.status(500).json({ success: false, message: err?.message || 'Batches load error' });
     }
@@ -3349,23 +3454,34 @@ export function createApiApp(): express.Express {
       msgStr.includes('UNAVAILABLE') ||
       msgStr.includes('RESOURCE_EXHAUSTED') ||
       msgStr.toLowerCase().includes('high demand') ||
-      msgStr.toLowerCase().includes('overloaded')
+      msgStr.toLowerCase().includes('overloaded') ||
+      msgStr.toLowerCase().includes('timed out')
     );
   };
 
-  const GEMINI_FALLBACK_MODELS = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
+  const GEMINI_FALLBACK_MODELS = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'] as const;
 
   const sanitizeConfigForModel = (
     model: string,
     config?: Record<string, any>
   ): Record<string, any> | undefined => {
     if (!config) return undefined;
-    if (model === 'gemini-3.1-flash-lite' && config.thinkingConfig?.thinkingLevel === ThinkingLevel.XHIGH) {
+    const lvl = config.thinkingConfig?.thinkingLevel;
+    if (model === 'gemini-3.5-flash-lite' && lvl === ThinkingLevel.XHIGH) {
       return {
         ...config,
         thinkingConfig: {
           ...config.thinkingConfig,
           thinkingLevel: ThinkingLevel.HIGH,
+        },
+      };
+    }
+    if (model === 'gemini-4-hydrogen' && lvl === ThinkingLevel.MINIMAL) {
+      return {
+        ...config,
+        thinkingConfig: {
+          ...config.thinkingConfig,
+          thinkingLevel: ThinkingLevel.LOW,
         },
       };
     }
@@ -3375,29 +3491,40 @@ export function createApiApp(): express.Express {
   const generateContentWithFallback = async (params: {
     contents: any;
     config?: Record<string, any>;
+    preferredModels?: readonly string[];
+    timeoutMs?: number;
   }) => {
     const ai = getGeminiClient();
+    const models = params.preferredModels?.length ? params.preferredModels : GEMINI_FALLBACK_MODELS;
+    const callTimeoutMs = Math.max(5000, params.timeoutMs || 20000);
     let lastErr: any = null;
 
-    for (let mIdx = 0; mIdx < GEMINI_FALLBACK_MODELS.length; mIdx++) {
-      const model = GEMINI_FALLBACK_MODELS[mIdx];
+    for (let mIdx = 0; mIdx < models.length; mIdx++) {
+      const model = models[mIdx];
       const modelConfig = sanitizeConfigForModel(model, params.config);
-      const maxAttempts = 2;
-      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      for (let attempt = 0; attempt < 2; attempt++) {
         try {
-          return await ai.models.generateContent({
-            model,
-            contents: params.contents,
-            config: modelConfig,
-          });
+          return await Promise.race([
+            ai.models.generateContent({
+              model,
+              contents: params.contents,
+              config: modelConfig,
+            }),
+            new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error(`Model ${model} timed out after ${callTimeoutMs}ms`)), callTimeoutMs)
+            ),
+          ]);
         } catch (err: any) {
           lastErr = err;
-          if (!isTransientGeminiError(err)) {
+          const isRateLimit = Number(err?.status) === 429 || String(err?.message || '').includes('RESOURCE_EXHAUSTED');
+          if (isRateLimit && attempt === 0) {
+            await new Promise((r) => setTimeout(r, 550));
+            continue;
+          }
+          if (!isTransientGeminiError(err) && mIdx === models.length - 1) {
             throw err;
           }
-          if (attempt < maxAttempts - 1) {
-            await new Promise((r) => setTimeout(r, 650 * (attempt + 1)));
-          }
+          break;
         }
       }
     }
@@ -3646,8 +3773,10 @@ export function createApiApp(): express.Express {
         });
         const response = await generateContentWithFallback({
           contents: [{ role: 'user', parts }],
+          preferredModels: ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'],
+          timeoutMs: 12000,
           config: {
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
             responseMimeType: 'application/json',
             responseSchema: {
               type: Type.OBJECT,
@@ -3675,12 +3804,14 @@ export function createApiApp(): express.Express {
       }
 
       parts.push({
-        text: `Generate 5 ${examStyleLabel} on "${target}". ${langNote} Provide 4 distinct options per question, exact 0-based correctIndex (0..3), topic tag, and a concise solution explanation.`,
+        text: `Generate 5 ${examStyleLabel} on "${target}". ${langNote} Provide 4 distinct options per question, exact 0-based correctIndex (0..3), topic tag, and a concise 1-sentence solution explanation.`,
       });
       const response = await generateContentWithFallback({
         contents: [{ role: 'user', parts }],
+        preferredModels: ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'],
+        timeoutMs: 12000,
         config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -3975,8 +4106,25 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.join(__dirname, 'dist');
-    app.use(express.static(distDir));
+    app.use(
+      '/assets',
+      express.static(path.join(distDir, 'assets'), {
+        maxAge: '7d',
+        immutable: true,
+      })
+    );
+    app.use(
+      express.static(distDir, {
+        maxAge: '1h',
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      })
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

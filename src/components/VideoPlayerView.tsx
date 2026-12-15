@@ -124,6 +124,9 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
   const [scrubTime, setScrubTime] = useState<number | null>(null);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [isLocked, setIsLocked] = useState(false);
+  const [lockRevealHint, setLockRevealHint] = useState(false);
+  const lastTapRef = useRef<{ time: number; x: number } | null>(null);
+  const lockHintTimerRef = useRef<number | null>(null);
 
   // Fullscreen, Landscape & Scaling state
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -208,6 +211,9 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
       }
       if (xpToastTimerRef.current) {
         window.clearTimeout(xpToastTimerRef.current);
+      }
+      if (lockHintTimerRef.current) {
+        window.clearTimeout(lockHintTimerRef.current);
       }
       try {
         (screen.orientation as any)?.unlock?.();
@@ -1079,7 +1085,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
             }
           : undefined
       }
-      className={`fixed z-50 flex flex-col bg-black text-white overflow-hidden select-none ${
+      className={`fixed z-[75] flex flex-col bg-black text-white overflow-hidden select-none ${
         isCssRotatedLandscape ? 'origin-center' : 'inset-0 h-[100dvh] w-full'
       }`}
     >
@@ -1091,10 +1097,34 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
       >
         {/* Full-Bleed Black Viewport */}
         <div
-          onClick={() => {
+          onClick={(e) => {
             setShowSettingsMenu(false);
             setShowMoreMenu(false);
             if (streamData?.isYoutube || resolving || resolveError) return;
+            if (isLocked) {
+              setLockRevealHint(true);
+              if (lockHintTimerRef.current) window.clearTimeout(lockHintTimerRef.current);
+              lockHintTimerRef.current = window.setTimeout(() => setLockRevealHint(false), 2200);
+              return;
+            }
+            const rect = e.currentTarget.getBoundingClientRect();
+            const relX = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5;
+            const now = Date.now();
+            const prevTap = lastTapRef.current;
+            if (prevTap && now - prevTap.time < 280) {
+              lastTapRef.current = null;
+              if (relX < 0.35) {
+                seekBy(-10);
+                return;
+              }
+              if (relX > 0.65) {
+                seekBy(10);
+                return;
+              }
+              togglePlayPause();
+              return;
+            }
+            lastTapRef.current = { time: now, x: relX };
             setControlsVisible((prev) => {
               const next = !prev;
               if (next) scheduleAutoHide();
@@ -1467,6 +1497,21 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                 />
               )}
             </video>
+
+            {/* Transparent Gesture Surface over <video> so taps never get swallowed by mobile WebViews */}
+            {!isAudioOnly && (
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 z-[5] cursor-pointer touch-manipulation"
+              />
+            )}
+
+            {/* Lock feedback toast when locked screen is tapped */}
+            {isLocked && lockRevealHint && (
+              <div className="pointer-events-none absolute top-20 z-30 rounded-full border border-white/20 bg-black/80 px-4 py-1.5 text-xs font-semibold text-white shadow-lg">
+                Controls locked · Tap Unlock icon
+              </div>
+            )}
 
             {/* Center Play Overlay when paused & not buffering */}
             {!isLocked && !isPlaying && !isBuffering && !isAudioOnly && (

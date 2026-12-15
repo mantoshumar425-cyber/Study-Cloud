@@ -803,6 +803,7 @@ export interface PiSeriesDetailResponse {
   topics: Array<{ id: string; name: string; videos?: number }>;
   activeTopicId: string;
   episodes: PiEpisodeItem[];
+  dppEpisodes?: PiEpisodeItem[];
   notes: BatchNoteItem[];
 }
 

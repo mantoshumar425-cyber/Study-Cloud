@@ -66,20 +66,23 @@ export const BatchCard: React.FC<BatchCardProps> = ({
       onMouseEnter={schedulePrefetch}
       onMouseLeave={cancelPrefetch}
       onTouchStart={schedulePrefetch}
-      className="group relative flex flex-col overflow-hidden rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] shadow-[var(--card-shadow)] transition-all duration-200 hover:-translate-y-0.5 hover:border-[var(--primary-color)]/45 cursor-pointer"
+      className="group relative flex flex-col overflow-hidden rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] shadow-[var(--card-shadow)] transition-all duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-0.5 hover:border-[var(--primary-color)]/50 cursor-pointer"
     >
       {/* 16:9 Thumbnail Area */}
       <div className="relative aspect-[16/9] w-full overflow-hidden bg-[var(--bg-tertiary)] border-b border-[var(--card-border)]/70">
         {!imgError && batch.photo ? (
-          <img
-            src={batch.photo}
-            alt={batch.name}
-            loading="lazy"
-            decoding="async"
-            referrerPolicy="no-referrer"
-            onError={() => setImgError(true)}
-            className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
-          />
+          <>
+            <img
+              src={batch.photo}
+              alt={batch.name}
+              loading="lazy"
+              decoding="async"
+              referrerPolicy="no-referrer"
+              onError={() => setImgError(true)}
+              className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
+            />
+            <div className="pointer-events-none absolute inset-x-0 top-0 h-14 bg-gradient-to-b from-slate-950/35 to-transparent" />
+          </>
         ) : (
           <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[var(--bg-secondary)] to-[var(--bg-tertiary)] p-4 text-center">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] shadow-sm mb-2">
@@ -98,7 +101,7 @@ export const BatchCard: React.FC<BatchCardProps> = ({
           className={`absolute top-2.5 right-2.5 z-10 flex h-8 w-8 items-center justify-center rounded-full backdrop-blur-md transition-all active:scale-90 ${
             isFavorite
               ? 'bg-pink-600 text-white shadow-sm'
-              : 'bg-slate-950/55 text-white hover:bg-slate-950/80 hover:text-pink-300'
+              : 'bg-slate-950/60 text-white hover:bg-slate-950/85 hover:text-pink-300'
           }`}
           title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
           aria-label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}

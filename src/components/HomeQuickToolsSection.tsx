@@ -84,6 +84,11 @@ export const HomeQuickToolsSection: React.FC<HomeQuickToolsSectionProps> = ({
   const [selectedSeries, setSelectedSeries] = useState<PiSeriesItem | null>(null);
   const [seriesDetail, setSeriesDetail] = useState<PiSeriesDetailResponse | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [featuredImgError, setFeaturedImgError] = useState(false);
+
+  useEffect(() => {
+    setFeaturedImgError(false);
+  }, [featuredBatch?.batch_id, featuredBatch?.photo]);
 
   useEffect(() => {
     if (!materialOpen || exams.length > 0) return;
@@ -160,12 +165,13 @@ export const HomeQuickToolsSection: React.FC<HomeQuickToolsSectionProps> = ({
         <div className="lg:col-span-5 flex flex-col">
           <div className="pw-spotlight-card flex-1 flex flex-col overflow-hidden rounded-2xl">
             <div className="relative aspect-[16/9] w-full overflow-hidden bg-[var(--bg-tertiary)] border-b border-[var(--card-border)]/70">
-              {featuredBatch?.photo || heroImageSrc ? (
+              {(!featuredImgError && featuredBatch?.photo) || heroImageSrc ? (
                 <img
-                  src={featuredBatch?.photo || heroImageSrc}
+                  src={!featuredImgError && featuredBatch?.photo ? featuredBatch.photo : heroImageSrc}
                   alt={featuredBatch?.name || 'Study Cloud Featured Batch'}
                   referrerPolicy="no-referrer"
-                  className="h-full w-full object-cover"
+                  onError={() => setFeaturedImgError(true)}
+                  className="h-full w-full object-cover transition-transform duration-300 ease-out hover:scale-[1.02]"
                 />
               ) : (
                 <div className="flex h-full w-full items-center justify-center bg-[var(--bg-secondary)]">

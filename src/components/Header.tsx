@@ -3,6 +3,23 @@ import { Menu, LogIn } from 'lucide-react';
 import { NavTab } from '../types';
 import { STUDY_CLOUD_LOGO } from './Sidebar';
 import { useAuth } from '../contexts/AuthContext';
+import { prefetchPiHome } from '../services/batchService';
+
+const prefetchedChunks = new Set<string>();
+function prefetchTabResources(tab: NavTab): void {
+  if (prefetchedChunks.has(tab)) return;
+  prefetchedChunks.add(tab);
+  if (tab === 'pi') {
+    void import('./PiView').catch(() => {});
+    prefetchPiHome('iit-jee');
+  } else if (tab === 'dashboard') {
+    void import('./DashboardView').catch(() => {});
+  } else if (tab === 'test') {
+    void import('./TestView').catch(() => {});
+  } else if (tab === 'institutes') {
+    void import('./InstitutesHubView').catch(() => {});
+  }
+}
 
 interface HeaderProps {
   currentTab: NavTab;
@@ -42,7 +59,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <header className="sticky top-0 z-30 w-full border-b border-[var(--card-border)] bg-[var(--bg-primary)]/92 backdrop-blur-xl transition-colors">
-      <div className="mx-auto flex h-14 sm:h-16 max-w-7xl items-center justify-between gap-8 px-4 sm:px-6 lg:px-8">
+      <div className="mx-auto flex h-14 sm:h-16 max-w-7xl items-center justify-between gap-6 sm:gap-8 px-4 sm:px-6 lg:px-8">
         {/* Zone 1: Workspace Drawer Trigger + Single-Line Brand Mark */}
         <div className="flex items-center gap-3 shrink-0">
           <button
@@ -95,6 +112,8 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 key={item.id}
                 type="button"
+                onMouseEnter={() => prefetchTabResources(item.id)}
+                onFocus={() => prefetchTabResources(item.id)}
                 onClick={() => onTabChange(item.id)}
                 className={`whitespace-nowrap shrink-0 py-1.5 transition-colors border-b-2 ${
                   isActive

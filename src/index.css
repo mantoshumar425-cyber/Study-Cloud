@@ -3,21 +3,21 @@
 
 :root {
   --font-rounded: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-display: 'Outfit', 'Plus Jakarta Sans', system-ui, sans-serif;
+  --font-display: 'Bricolage Grotesque', 'Plus Jakarta Sans', system-ui, sans-serif;
   --app-font-size: 16px;
-  --primary-color: #4338ca;
-  --primary-color-rgb: 67, 56, 202;
-  --secondary-color: #3730a3;
-  --accent-color: #f59e0b;
-  --bg-primary: #fafafc;
-  --bg-secondary: #f3f4f8;
-  --bg-tertiary: #e9ebf2;
+  --primary-color: #3730a3;
+  --primary-color-rgb: 55, 48, 163;
+  --secondary-color: #312e81;
+  --accent-color: #d97706;
+  --bg-primary: #f7f7f5;
+  --bg-secondary: #efefe9;
+  --bg-tertiary: #e6e5de;
   --card-bg: #ffffff;
-  --card-border: #e4e6ef;
-  --text-primary: #0f172a;
-  --text-secondary: #475569;
-  --text-tertiary: #64748b;
-  --card-shadow: 0 1px 3px rgba(15, 23, 42, 0.04), 0 8px 24px -12px rgba(15, 23, 42, 0.08);
+  --card-border: #e5e5de;
+  --text-primary: #111827;
+  --text-secondary: #4b5563;
+  --text-tertiary: #6b7280;
+  --card-shadow: 0 1px 2px rgba(17, 24, 39, 0.04), 0 10px 24px -14px rgba(17, 24, 39, 0.08);
 }
 
 html {
@@ -34,7 +34,7 @@ body {
   text-rendering: optimizeLegibility;
   line-height: 1.55;
   min-height: 100vh;
-  transition: background-color 0.2s ease, color 0.2s ease;
+  transition: background-color 0.18s ease, color 0.18s ease;
   overflow-x: hidden;
 }
 
@@ -47,8 +47,14 @@ textarea {
 
 h1, h2, h3, h4, h5, h6, .font-display, .font-\[\'Sora\'\] {
   font-family: var(--font-display);
-  letter-spacing: -0.022em;
-  line-height: 1.22;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+}
+
+body.dark-mode h1,
+body.dark-mode h2,
+body.dark-mode h3 {
+  letter-spacing: -0.016em;
 }
 
 .font-mono, code, pre {
@@ -57,18 +63,19 @@ h1, h2, h3, h4, h5, h6, .font-display, .font-\[\'Sora\'\] {
 
 /* Themes */
 body.dark {
-  --primary-color: #6366f1;
-  --primary-color-rgb: 99, 102, 241;
-  --secondary-color: #4f46e5;
-  --bg-primary: #090a0f;
-  --bg-secondary: #10121a;
-  --bg-tertiary: #171a26;
-  --card-bg: #131622;
-  --card-border: rgba(255, 255, 255, 0.09);
-  --text-primary: #f8fafc;
-  --text-secondary: #94a3b8;
-  --text-tertiary: #64748b;
-  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 28px -14px rgba(0, 0, 0, 0.55);
+  --primary-color: #7c83ff;
+  --primary-color-rgb: 124, 131, 255;
+  --secondary-color: #6366f1;
+  --accent-color: #f5b400;
+  --bg-primary: #0a0b0f;
+  --bg-secondary: #101219;
+  --bg-tertiary: #171a24;
+  --card-bg: #12141c;
+  --card-border: rgba(255, 255, 255, 0.085);
+  --text-primary: #f9fafb;
+  --text-secondary: #9ca3af;
+  --text-tertiary: #6b7280;
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.45), 0 14px 30px -16px rgba(0, 0, 0, 0.65);
 }
 
 body.sandalwood {
@@ -177,37 +184,93 @@ body.cyberpunk-neon {
 }
 
 body.light {
-  --primary-color: #4338ca;
-  --primary-color-rgb: 67, 56, 202;
-  --secondary-color: #3730a3;
-  --bg-primary: #fafafc;
-  --bg-secondary: #f3f4f8;
-  --bg-tertiary: #e9ebf2;
+  --primary-color: #3730a3;
+  --primary-color-rgb: 55, 48, 163;
+  --secondary-color: #312e81;
+  --accent-color: #d97706;
+  --bg-primary: #f7f7f5;
+  --bg-secondary: #efefe9;
+  --bg-tertiary: #e6e5de;
   --card-bg: #ffffff;
-  --card-border: #e4e6ef;
-  --text-primary: #0f172a;
-  --text-secondary: #475569;
-  --text-tertiary: #64748b;
-  --card-shadow: 0 1px 3px rgba(15, 23, 42, 0.04), 0 8px 24px -12px rgba(15, 23, 42, 0.08);
+  --card-border: #e5e5de;
+  --text-primary: #111827;
+  --text-secondary: #4b5563;
+  --text-tertiary: #6b7280;
+  --card-shadow: 0 1px 2px rgba(17, 24, 39, 0.04), 0 10px 24px -14px rgba(17, 24, 39, 0.08);
 }
 
 /* Signature Hero & Structural Surface Bands */
 .pw-hero-backdrop {
   background-color: var(--bg-primary);
   background-image:
-    radial-gradient(ellipse 75% 60% at 88% 12%, rgba(var(--primary-color-rgb), 0.08) 0%, transparent 60%),
-    radial-gradient(ellipse 55% 50% at 10% 85%, rgba(245, 158, 11, 0.05) 0%, transparent 55%);
+    radial-gradient(ellipse 72% 58% at 86% 8%, rgba(var(--primary-color-rgb), 0.07) 0%, transparent 62%),
+    radial-gradient(ellipse 52% 48% at 12% 90%, rgba(217, 119, 6, 0.055) 0%, transparent 56%);
 }
 
 body.dark-mode .pw-hero-backdrop {
   background-color: var(--bg-primary);
   background-image:
-    radial-gradient(ellipse 75% 60% at 88% 12%, rgba(var(--primary-color-rgb), 0.12) 0%, transparent 60%),
-    radial-gradient(ellipse 55% 50% at 10% 85%, rgba(var(--primary-color-rgb), 0.05) 0%, transparent 55%);
+    radial-gradient(ellipse 72% 58% at 86% 8%, rgba(var(--primary-color-rgb), 0.13) 0%, transparent 62%),
+    radial-gradient(ellipse 52% 48% at 12% 90%, rgba(245, 180, 0, 0.05) 0%, transparent 56%);
 }
 
 .pw-section-band {
   background-color: var(--bg-secondary);
+}
+
+/* Instant Shimmer Skeleton Utility (StudyRatna-inspired crisp load feedback) */
+@keyframes sc-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.sc-skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--bg-tertiary) 25%,
+    color-mix(in srgb, var(--bg-tertiary) 65%, var(--card-bg)) 50%,
+    var(--bg-tertiary) 75%
+  );
+  background-size: 200% 100%;
+  animation: sc-shimmer 1.35s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sc-skeleton {
+    animation: none;
+  }
+}
+
+@keyframes sc-stripe-slide {
+  0% {
+    background-position: 0 0;
+  }
+  100% {
+    background-position: 28px 0;
+  }
+}
+
+.sc-progress-striped {
+  background-color: #2563eb;
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.24) 0px,
+    rgba(255, 255, 255, 0.24) 7px,
+    transparent 7px,
+    transparent 14px
+  );
+  background-size: 28px 28px;
+  animation: sc-stripe-slide 0.9s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sc-progress-striped {
+    animation: none;
+  }
 }
 
 .sc-card-cta {

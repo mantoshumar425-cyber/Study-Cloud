@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { Suspense, lazy, useState, useEffect, useMemo } from 'react';
 import {
   Search,
   GraduationCap,
@@ -30,7 +30,7 @@ import {
   FolderDown,
   SlidersHorizontal,
 } from 'lucide-react';
-import pwHeroStudyCloudImg from './assets/images/pw_hero_study_cloud_1796237636606.jpg';
+import studyCloudAtelierHeroImg from './assets/images/study_cloud_atelier_hero_1797277922890.jpg';
 import { AdventureState, BatchItem, WatchHistoryItem, ThemeId, NavTab, AppControls } from './types';
 import {
   clearBatchCatalogCache,
@@ -52,6 +52,7 @@ import {
   getAdventureMetrics,
   getAdventureState,
   resetAdventureProgress,
+  syncLeaderboardScore,
   toggleEnrolledBatch,
   toggleLectureCompleted,
 } from './services/adventureService';
@@ -60,44 +61,13 @@ import { Header } from './components/Header';
 import { BottomNav } from './components/BottomNav';
 import { PWAInstallBanner } from './components/PWAInstallBanner';
 import { BatchCard } from './components/BatchCard';
-import { BatchDetailsModal } from './components/BatchDetailsModal';
-import { VideoPlayerView, ActiveLectureInput } from './components/VideoPlayerView';
-import { ThemeModal } from './components/ThemeModal';
-import { AboutModal } from './components/AboutModal';
-import { AddBatchModal } from './components/AddBatchModal';
-import { FavoritesView } from './components/FavoritesView';
-import { WatchHistoryView } from './components/WatchHistoryView';
-import { SettingsView } from './components/SettingsView';
-import { KhazanaExplorer } from './components/KhazanaExplorer';
 import { Sidebar } from './components/Sidebar';
-import { PiView } from './components/PiView';
-import { CommunityView } from './components/CommunityView';
-import { TestView } from './components/TestView';
-import { LeaderboardView } from './components/LeaderboardView';
-import { LectureDownloadCenter } from './components/LectureDownloadCenter';
-import { DownloadsView } from './components/DownloadsView';
-import { ShareWebsiteModal } from './components/ShareWebsiteModal';
-import { PdfViewerModal } from './components/PdfViewerModal';
 import { FloatingStudyAi } from './components/FloatingStudyAi';
-import { StudyAiPanel } from './components/StudyAiPanel';
-import { DashboardView } from './components/DashboardView';
-import { DppView } from './components/DppView';
-import { DoubtSolvingView } from './components/DoubtSolvingView';
-import { NotificationsView } from './components/NotificationsView';
-import { ProfileView } from './components/ProfileView';
-import { StoreCartView } from './components/StoreCartView';
-import { AdminDashboardView } from './components/AdminDashboardView';
 import { AuthModal } from './components/AuthModal';
 import { HomeQuickToolsSection } from './components/HomeQuickToolsSection';
-import { InfinityAdGateModal } from './components/InfinityAdGateModal';
-import { BooksLibraryView } from './components/BooksLibraryView';
-import { InstitutesHubView } from './components/InstitutesHubView';
-import { NextToppersView } from './components/NextToppersView';
-import { PwMirrorView } from './components/PwMirrorView';
-import { SelectionWayView } from './components/SelectionWayView';
-import { InstitutePortalView } from './components/InstitutePortalView';
 import { InstituteLockGate } from './components/InstituteLockGate';
-import { LegalPoliciesView } from './components/LegalPoliciesView';
+import { VideoPlayerView, type ActiveLectureInput } from './components/VideoPlayerView';
+import { LectureDownloadCenter } from './components/LectureDownloadCenter';
 import {
   isInstituteUnlocked,
   subscribeInstituteLock,
@@ -114,7 +84,121 @@ import {
   OfflineLectureMeta,
   subscribeOfflineVault,
 } from './services/offlineLectureDb';
-import { syncLeaderboardScore } from './services/adventureService';
+
+// Route-level & heavy modal code splitting for world-class initial boot speed
+const BatchDetailsModal = lazy(() =>
+  import('./components/BatchDetailsModal').then((m) => ({ default: m.BatchDetailsModal }))
+);
+const ThemeModal = lazy(() =>
+  import('./components/ThemeModal').then((m) => ({ default: m.ThemeModal }))
+);
+const AboutModal = lazy(() =>
+  import('./components/AboutModal').then((m) => ({ default: m.AboutModal }))
+);
+const AddBatchModal = lazy(() =>
+  import('./components/AddBatchModal').then((m) => ({ default: m.AddBatchModal }))
+);
+const FavoritesView = lazy(() =>
+  import('./components/FavoritesView').then((m) => ({ default: m.FavoritesView }))
+);
+const WatchHistoryView = lazy(() =>
+  import('./components/WatchHistoryView').then((m) => ({ default: m.WatchHistoryView }))
+);
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+const KhazanaExplorer = lazy(() =>
+  import('./components/KhazanaExplorer').then((m) => ({ default: m.KhazanaExplorer }))
+);
+const PiView = lazy(() =>
+  import('./components/PiView').then((m) => ({ default: m.PiView }))
+);
+const CommunityView = lazy(() =>
+  import('./components/CommunityView').then((m) => ({ default: m.CommunityView }))
+);
+const TestView = lazy(() =>
+  import('./components/TestView').then((m) => ({ default: m.TestView }))
+);
+const LeaderboardView = lazy(() =>
+  import('./components/LeaderboardView').then((m) => ({ default: m.LeaderboardView }))
+);
+const DownloadsView = lazy(() =>
+  import('./components/DownloadsView').then((m) => ({ default: m.DownloadsView }))
+);
+const ShareWebsiteModal = lazy(() =>
+  import('./components/ShareWebsiteModal').then((m) => ({ default: m.ShareWebsiteModal }))
+);
+const PdfViewerModal = lazy(() =>
+  import('./components/PdfViewerModal').then((m) => ({ default: m.PdfViewerModal }))
+);
+const StudyAiPanel = lazy(() =>
+  import('./components/StudyAiPanel').then((m) => ({ default: m.StudyAiPanel }))
+);
+const DashboardView = lazy(() =>
+  import('./components/DashboardView').then((m) => ({ default: m.DashboardView }))
+);
+const DppView = lazy(() =>
+  import('./components/DppView').then((m) => ({ default: m.DppView }))
+);
+const DoubtSolvingView = lazy(() =>
+  import('./components/DoubtSolvingView').then((m) => ({ default: m.DoubtSolvingView }))
+);
+const NotificationsView = lazy(() =>
+  import('./components/NotificationsView').then((m) => ({ default: m.NotificationsView }))
+);
+const ProfileView = lazy(() =>
+  import('./components/ProfileView').then((m) => ({ default: m.ProfileView }))
+);
+const StoreCartView = lazy(() =>
+  import('./components/StoreCartView').then((m) => ({ default: m.StoreCartView }))
+);
+const AdminDashboardView = lazy(() =>
+  import('./components/AdminDashboardView').then((m) => ({ default: m.AdminDashboardView }))
+);
+const InfinityAdGateModal = lazy(() =>
+  import('./components/InfinityAdGateModal').then((m) => ({ default: m.InfinityAdGateModal }))
+);
+const BooksLibraryView = lazy(() =>
+  import('./components/BooksLibraryView').then((m) => ({ default: m.BooksLibraryView }))
+);
+const InstitutesHubView = lazy(() =>
+  import('./components/InstitutesHubView').then((m) => ({ default: m.InstitutesHubView }))
+);
+const NextToppersView = lazy(() =>
+  import('./components/NextToppersView').then((m) => ({ default: m.NextToppersView }))
+);
+const PwMirrorView = lazy(() =>
+  import('./components/PwMirrorView').then((m) => ({ default: m.PwMirrorView }))
+);
+const SelectionWayView = lazy(() =>
+  import('./components/SelectionWayView').then((m) => ({ default: m.SelectionWayView }))
+);
+const InstitutePortalView = lazy(() =>
+  import('./components/InstitutePortalView').then((m) => ({ default: m.InstitutePortalView }))
+);
+const LegalPoliciesView = lazy(() =>
+  import('./components/LegalPoliciesView').then((m) => ({ default: m.LegalPoliciesView }))
+);
+
+function ViewLoadingSkeleton() {
+  return (
+    <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-6 space-y-5">
+      <div className="h-28 rounded-2xl border border-[var(--card-border)] sc-skeleton" />
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+        {Array.from({ length: 6 }).map((_, idx) => (
+          <div
+            key={idx}
+            className="h-56 rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4 space-y-3"
+          >
+            <div className="h-28 rounded-xl sc-skeleton" />
+            <div className="h-4 w-3/4 rounded sc-skeleton" />
+            <div className="h-3 w-1/2 rounded sc-skeleton" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 const VALID_NAV_TABS: NavTab[] = [
   'dashboard',
@@ -669,6 +753,7 @@ export default function App() {
 
       {/* Main Content Area */}
       <main className="flex-1 pb-20 md:pb-8">
+        <Suspense fallback={<ViewLoadingSkeleton />}>
           {currentTab === 'dashboard' ? (
             /* VIEW 0: STUDENT DASHBOARD */
             <div className="w-full px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
@@ -1021,24 +1106,24 @@ export default function App() {
         ) : (
           /* VIEW 5: STUDY CLOUD RE-ARCHITECTED HOME & SPLIT CATALOG */
           <div className="w-full">
-            {/* Band 1: Centered Command Hero & Stream Switcher */}
-            <section className="pw-hero-backdrop border-b border-[var(--card-border)] py-8 sm:py-11">
+            {/* Band 1: Centered Atelier Command Hero & Stream Switcher */}
+            <section className="pw-hero-backdrop border-b border-[var(--card-border)] py-8 sm:py-12">
               <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 space-y-7">
                 {/* Centered Display Header */}
                 <div className="mx-auto max-w-3xl text-center space-y-3.5">
-                  <p className="text-xs sm:text-sm font-semibold text-[var(--primary-color)]">
-                    Study Cloud · Complete Free Learning Workspace
+                  <p className="text-xs sm:text-sm font-semibold tracking-wide text-[var(--primary-color)]">
+                    Study Cloud · Complete Free Academic Workspace
                   </p>
                   <h1
-                    className="font-display font-bold tracking-[-0.03em] text-[var(--text-primary)] leading-[1.08]"
-                    style={{ fontSize: 'clamp(2.05rem, 4vw, 3.25rem)', textWrap: 'balance' }}
+                    className="font-display font-extrabold tracking-[-0.03em] text-[var(--text-primary)] leading-[1.06]"
+                    style={{ fontSize: 'clamp(2.1rem, 4.2vw, 3.35rem)', textWrap: 'balance' }}
                   >
-                    Learn Faster Across{' '}
-                    <span className="text-[var(--primary-color)]">18,000+</span> Batches
+                    Master Every Exam Across{' '}
+                    <span className="text-[var(--primary-color)] tabular-nums">18,000+</span> Batches
                   </h1>
                   <p className="text-sm sm:text-base text-[var(--text-secondary)] max-w-2xl mx-auto leading-relaxed">
-                    Stream live and recorded classes for JEE, NEET, Class 9–12 Boards, Vidyapeeth &amp; UPSC with
-                    Khazana lectures, Pi OTT playlists, Daily DPPs, and CBT Mock Tests.
+                    Instant HD streaming for JEE, NEET, Class 9–12 Boards, Vidyapeeth &amp; UPSC with
+                    Khazana lectures, Pi OTT channels, Daily DPPs, and rapid CBT Mock Tests.
                   </p>
                 </div>
 
@@ -1332,7 +1417,7 @@ export default function App() {
                   downloadsCount={downloadsCount}
                   featuredBatch={featuredSpotlightBatch}
                   totalBatchesCount={allBatches.length}
-                  heroImageSrc={pwHeroStudyCloudImg}
+                  heroImageSrc={studyCloudAtelierHeroImg}
                   onSelectFeaturedBatch={(batch) => setSelectedBatch(batch)}
                   onResumeHistory={handleResumeHistoryItem}
                   onNavigateTab={navigateToTab}
@@ -1557,13 +1642,13 @@ export default function App() {
                         {Array.from({ length: 6 }).map((_, i) => (
                           <div
                             key={i}
-                            className="flex flex-col overflow-hidden rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] animate-pulse"
+                            className="flex flex-col overflow-hidden rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)]"
                           >
-                            <div className="aspect-[16/9] w-full bg-[var(--bg-tertiary)]" />
+                            <div className="aspect-[16/9] w-full sc-skeleton" />
                             <div className="p-4 space-y-2.5">
-                              <div className="h-3 w-1/2 rounded bg-[var(--bg-tertiary)]" />
-                              <div className="h-4 w-5/6 rounded bg-[var(--bg-tertiary)]" />
-                              <div className="h-9 w-full rounded-lg bg-[var(--bg-tertiary)]" />
+                              <div className="h-3 w-1/2 rounded sc-skeleton" />
+                              <div className="h-4 w-5/6 rounded sc-skeleton" />
+                              <div className="h-9 w-full rounded-xl sc-skeleton" />
                             </div>
                           </div>
                         ))}
@@ -1867,49 +1952,58 @@ export default function App() {
             </footer>
           </div>
         )}
+        </Suspense>
       </main>
 
-      {/* Batch Details Modal */}
+      {/* Batch Details Modal (Own Suspense with visible backdrop) */}
       {selectedBatch && (
-        <BatchDetailsModal
-          batch={selectedBatch}
-          isFavorite={favorites.includes(selectedBatch.batch_id)}
-          onToggleFavorite={handleToggleFavorite}
-          adventureState={adventureState}
-          isEnrolled={
-            adventureState.enrolledBatchIds.includes(selectedBatch.batch_id) ||
-            adventureState.customBatches.some((b) => b.batch_id === selectedBatch.batch_id)
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-primary)]/95">
+              <div className="h-9 w-9 rounded-full border-[3px] border-[var(--primary-color)]/20 border-t-[var(--primary-color)] animate-spin" />
+            </div>
           }
-          onToggleEnroll={(batchId) => setAdventureState(toggleEnrolledBatch(batchId))}
-          onToggleLectureComplete={(params) => setAdventureState(toggleLectureCompleted(params))}
-          onClose={() => setSelectedBatch(null)}
-          onPlayLecture={(lec) => {
-            setActiveLecture({
-              batchId: lec.batchId,
-              batchName: lec.batchName,
-              programId: lec.programId,
-              subjectId: lec.subjectId,
-              subjectName: lec.subjectName,
-              topicId: lec.topicId,
-              topicName: lec.topicName,
-              videoId: lec.videoId,
-              findKey: lec.findKey,
-              videoDetailsId: lec.videoDetailsId,
-              typeId: lec.typeId,
-              title: lec.title,
-              videoImg: lec.videoImg,
-              videoType: lec.videoType,
-              playType: lec.playType,
-              rawVideoUrl: lec.rawVideoUrl,
-            });
-            handleRefreshHistory();
-          }}
-          onSelectSubBatch={(subBatch) => setSelectedBatch(subBatch)}
-          onAdventureUpdate={() => setAdventureState(getAdventureState())}
-        />
+        >
+          <BatchDetailsModal
+            batch={selectedBatch}
+            isFavorite={favorites.includes(selectedBatch.batch_id)}
+            onToggleFavorite={handleToggleFavorite}
+            adventureState={adventureState}
+            isEnrolled={
+              adventureState.enrolledBatchIds.includes(selectedBatch.batch_id) ||
+              adventureState.customBatches.some((b) => b.batch_id === selectedBatch.batch_id)
+            }
+            onToggleEnroll={(batchId) => setAdventureState(toggleEnrolledBatch(batchId))}
+            onToggleLectureComplete={(params) => setAdventureState(toggleLectureCompleted(params))}
+            onClose={() => setSelectedBatch(null)}
+            onPlayLecture={(lec) => {
+              setActiveLecture({
+                batchId: lec.batchId,
+                batchName: lec.batchName,
+                programId: lec.programId,
+                subjectId: lec.subjectId,
+                subjectName: lec.subjectName,
+                topicId: lec.topicId,
+                topicName: lec.topicName,
+                videoId: lec.videoId,
+                findKey: lec.findKey,
+                videoDetailsId: lec.videoDetailsId,
+                typeId: lec.typeId,
+                title: lec.title,
+                videoImg: lec.videoImg,
+                videoType: lec.videoType,
+                playType: lec.playType,
+                rawVideoUrl: lec.rawVideoUrl,
+              });
+              handleRefreshHistory();
+            }}
+            onSelectSubBatch={(subBatch) => setSelectedBatch(subBatch)}
+            onAdventureUpdate={() => setAdventureState(getAdventureState())}
+          />
+        </Suspense>
       )}
 
-      {/* Full Video Player Screen */}
+      {/* Full Video Player Screen (Eager, z-[75] so tapping any lecture opens immediately) */}
       {activeLecture && (
         <VideoPlayerView
           lecture={activeLecture}
@@ -1922,51 +2016,47 @@ export default function App() {
         />
       )}
 
-      {/* Add Batch Modal */}
-      {isAddBatchModalOpen && (
-        <AddBatchModal
-          onClose={() => setIsAddBatchModalOpen(false)}
-          onAddBatch={(batch) => {
-            setAdventureState(addCustomBatch(batch));
-            setActiveCategory('mybatches');
-          }}
-        />
-      )}
-
-      {/* Theme Selector Modal */}
-      {isThemeModalOpen && (
-        <ThemeModal
-          currentTheme={currentTheme}
-          onSelectTheme={handleSelectTheme}
-          onClose={() => setIsThemeModalOpen(false)}
-        />
-      )}
-
-      {/* About Modal */}
-      {isAboutModalOpen && <AboutModal onClose={() => setIsAboutModalOpen(false)} />}
-
-      {/* Share & Promote Website Modal */}
-      {isShareModalOpen && <ShareWebsiteModal onClose={() => setIsShareModalOpen(false)} />}
-
-      {/* Global Lecture Download Center (Quality Picker + Progress Queue) */}
+      {/* Global In-Browser Lecture Download Center (Eager, z-[85]) */}
       <LectureDownloadCenter />
 
-      {/* Global In-App PDF Reader Modal */}
-      <PdfViewerModal />
+      {/* Lazy Secondary Modals */}
+      <Suspense fallback={null}>
+        {isAddBatchModalOpen && (
+          <AddBatchModal
+            onClose={() => setIsAddBatchModalOpen(false)}
+            onAddBatch={(batch) => {
+              setAdventureState(addCustomBatch(batch));
+              setActiveCategory('mybatches');
+            }}
+          />
+        )}
 
-      {/* Global Student Authentication Modal */}
-      <AuthModal />
+        {isThemeModalOpen && (
+          <ThemeModal
+            currentTheme={currentTheme}
+            onSelectTheme={handleSelectTheme}
+            onClose={() => setIsThemeModalOpen(false)}
+          />
+        )}
 
-      {/* Infinity Pro Ad Unlock Modal (Standalone Khazana Vault) */}
-      <InfinityAdGateModal
-        open={showKhazanaAdGate}
-        featureLabel="Khazana Vault (Infinity Pro)"
-        onClose={() => setShowKhazanaAdGate(false)}
-        onUnlocked={(expiresAt) => {
-          setInfinityUnlock({ unlocked: true, expiresAt });
-          setShowKhazanaAdGate(false);
-        }}
-      />
+        {isAboutModalOpen && <AboutModal onClose={() => setIsAboutModalOpen(false)} />}
+
+        {isShareModalOpen && <ShareWebsiteModal onClose={() => setIsShareModalOpen(false)} />}
+
+        <PdfViewerModal />
+
+        <AuthModal />
+
+        <InfinityAdGateModal
+          open={showKhazanaAdGate}
+          featureLabel="Khazana Vault (Infinity Pro)"
+          onClose={() => setShowKhazanaAdGate(false)}
+          onUnlocked={(expiresAt) => {
+            setInfinityUnlock({ unlocked: true, expiresAt });
+            setShowKhazanaAdGate(false);
+          }}
+        />
+      </Suspense>
 
       {/* Draggable Floating AI Icon (Switches AI mentor automatically per branch) */}
       {!activeLecture && <FloatingStudyAi currentTab={currentTab} />}

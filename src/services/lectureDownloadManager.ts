@@ -231,7 +231,7 @@ function loadInitialSaveTarget(): DownloadSaveTarget {
   } catch {
     // ignore storage errors
   }
-  return 'both';
+  return 'app';
 }
 
 function loadInitialMaxConcurrent(): 1 | 2 | 3 {
@@ -787,7 +787,7 @@ async function executeJob(jobId: string): Promise<void> {
       onProgress: (p) => {
         if (abortController.signal.aborted) return;
         const now = Date.now();
-        if (now - lastUiUpdateAt < 180 && p.percent < 94) return;
+        if (now - lastUiUpdateAt < 120 && p.percent < 95) return;
         lastUiUpdateAt = now;
         updateJob(jobId, (j) => ({
           ...j,
@@ -819,7 +819,7 @@ async function executeJob(jobId: string): Promise<void> {
       etaSecs: undefined,
     }));
 
-    const galleryBlobUrl = URL.createObjectURL(result.blob);
+    const galleryBlobUrl = wantsGallery ? URL.createObjectURL(result.blob) : undefined;
     transientJobBlobs.set(jobId, result.blob);
 
     let savedOfflineOk = false;

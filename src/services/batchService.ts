@@ -1057,6 +1057,19 @@ export interface PwBatchQuizItem {
   isDha?: boolean;
 }
 
+const pwQuizzesCache = new Map<
+  string,
+  {
+    subjects: Array<{ _id: string; subject: string; slug: string }>;
+    activeSubjectSlug: string;
+    topics: Array<{ _id: string; name: string; exercises: number }>;
+    quizzes: PwBatchQuizItem[];
+    officialTests: OfficialBatchTest[];
+    savedAt: number;
+  }
+>();
+const pwQuizzesFlight = new Map<string, Promise<any>>();
+
 export async function fetchPwBatchQuizzes(
   batchId: string,
   subjectSlug?: string,
@@ -1068,23 +1081,50 @@ export async function fetchPwBatchQuizzes(
   quizzes: PwBatchQuizItem[];
   officialTests: OfficialBatchTest[];
 }> {
+  const key = `${batchId}:${subjectSlug || ''}:${topicId || ''}`;
+  const cached = pwQuizzesCache.get(key);
+  if (cached && Date.now() - cached.savedAt < 3 * 60 * 1000) {
+    return cached;
+  }
+  const existing = pwQuizzesFlight.get(key);
+  if (existing) return existing;
+
   const qs = new URLSearchParams({ batchId });
   if (subjectSlug) qs.set('subjectSlug', subjectSlug);
   if (topicId) qs.set('topicId', topicId);
-  const res = await fetch(`/api/pw/quizzes?${qs.toString()}`, {
+  const work = fetch(`/api/pw/quizzes?${qs.toString()}`, {
     headers: getPwRequestHeaders(),
-  });
-  return safeReadJson(res, 'Failed to load batch tests & quizzes');
+  })
+    .then((res) =>
+      safeReadJson<{
+        subjects: Array<{ _id: string; subject: string; slug: string }>;
+        activeSubjectSlug: string;
+        topics: Array<{ _id: string; name: string; exercises: number }>;
+        quizzes: PwBatchQuizItem[];
+        officialTests: OfficialBatchTest[];
+      }>(res, 'Failed to load batch tests & quizzes')
+    )
+    .then((data) => {
+      pwQuizzesCache.set(key, { ...data, savedAt: Date.now() });
+      return data;
+    })
+    .finally(() => {
+      pwQuizzesFlight.delete(key);
+    });
+  pwQuizzesFlight.set(key, work);
+  return work;
 }
 
-export async function startPwQuiz(params: {
+export interface PwQuizStartParams {
   exerciseId?: string;
   batchName?: string;
   subjectName?: string;
   topicName?: string;
   title?: string;
   count?: number;
-}): Promise<{
+}
+
+export interface PwQuizStartResult {
   success: boolean;
   source?: string;
   questions: Array<{
@@ -1094,16 +1134,58 @@ export async function startPwQuiz(params: {
     explanation: string;
     topic?: string;
   }>;
-}> {
-  const res = await fetch('/api/pw/quiz-start', {
+}
+
+const pwQuizStartCache = new Map<string, { data: PwQuizStartResult; savedAt: number }>();
+const pwQuizStartFlight = new Map<string, Promise<PwQuizStartResult>>();
+
+function makeClientQuizKey(params: PwQuizStartParams): string {
+  return [
+    params.exerciseId || '',
+    (params.batchName || '').toLowerCase().trim(),
+    (params.subjectName || '').toLowerCase().trim(),
+    (params.topicName || '').toLowerCase().trim(),
+    (params.title || '').toLowerCase().trim(),
+    String(params.count || 8),
+  ].join('|');
+}
+
+export async function startPwQuiz(params: PwQuizStartParams): Promise<PwQuizStartResult> {
+  const key = makeClientQuizKey(params);
+  const cached = pwQuizStartCache.get(key);
+  if (cached && Date.now() - cached.savedAt < 15 * 60 * 1000 && cached.data.questions?.length > 0) {
+    return cached.data;
+  }
+  const existing = pwQuizStartFlight.get(key);
+  if (existing) return existing;
+
+  const work = fetch('/api/pw/quiz-start', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       ...getPwRequestHeaders(),
     },
     body: JSON.stringify(params),
-  });
-  return safeReadJson(res, 'Unable to start quiz');
+  })
+    .then((res) => safeReadJson<PwQuizStartResult>(res, 'Unable to start quiz'))
+    .then((data) => {
+      if (data?.questions?.length > 0) {
+        pwQuizStartCache.set(key, { data, savedAt: Date.now() });
+      }
+      return data;
+    })
+    .finally(() => {
+      pwQuizStartFlight.delete(key);
+    });
+
+  pwQuizStartFlight.set(key, work);
+  return work;
+}
+
+export function prefetchPwQuiz(params: PwQuizStartParams): void {
+  const key = makeClientQuizKey(params);
+  if (pwQuizStartCache.has(key) || pwQuizStartFlight.has(key)) return;
+  void startPwQuiz(params).catch(() => {});
 }
 
 // ---------- Khazana Explorer ----------
@@ -1268,8 +1350,15 @@ export function prefetchKhazanaTopicFirstContents(
 // ---------- PW Pi Pro OTT ----------
 const piHomeCache = new Map<string, PiHomeResponse>();
 
+export function clearPiHomeCache(): void {
+  piHomeCache.clear();
+}
+
 export async function fetchPiOttCategories(): Promise<PiCategory[]> {
-  const res = await fetch('/api/pi/categories', { headers: getPwRequestHeaders() });
+  const res = await fetch('/api/pi/categories', {
+    headers: getPwRequestHeaders(),
+    credentials: 'same-origin',
+  });
   const json = await safeReadJson<{ categories?: PiCategory[] }>(
     res,
     'Failed to load Pi OTT categories'
@@ -1290,6 +1379,7 @@ export async function fetchPiOttHome(
   if (q) qs.set('q', q);
   const res = await fetch(`/api/pi/home?${qs.toString()}`, {
     headers: getPwRequestHeaders(),
+    credentials: 'same-origin',
   });
   const json = await safeReadJson<PiHomeResponse>(res, 'Failed to load Pi OTT feed');
   if (!q) piHomeCache.set(cacheKey, json);
@@ -1310,6 +1400,7 @@ export async function fetchPiOttSeriesDetail(params: {
   if (params.topicId) qs.set('topicId', params.topicId);
   const res = await fetch(`/api/pi/series?${qs.toString()}`, {
     headers: getPwRequestHeaders(),
+    credentials: 'same-origin',
   });
   return safeReadJson<PiSeriesDetailResponse>(res, 'Failed to load Pi series details');
 }
@@ -1322,6 +1413,7 @@ export async function fetchPiOttTeacherProfile(
   if (programId) qs.set('programId', programId);
   const res = await fetch(`/api/pi/teacher?${qs.toString()}`, {
     headers: getPwRequestHeaders(),
+    credentials: 'same-origin',
   });
   return safeReadJson<PiTeacherProfileResponse>(res, 'Failed to load faculty profile');
 }

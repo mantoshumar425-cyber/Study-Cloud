@@ -4,7 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { spawn, ChildProcess } from 'child_process';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
   callStudyParchamPw,
   getStudyParchamBatchDetails,
@@ -32,6 +32,8 @@ export interface FeatureRouteDeps {
   generateContentWithFallback: (params: {
     contents: any;
     config?: Record<string, any>;
+    preferredModels?: readonly string[];
+    timeoutMs?: number;
   }) => Promise<any>;
   formatGeminiError: (err: any, personaLabel?: string) => { status: number; message: string };
   getCachedBatches: () => Promise<{ batches: any[]; vidyapeeth: any[] }>;
@@ -255,6 +257,13 @@ const PI_CATEGORIES = [
 
 const piServerHomeCache = new Map<string, { data: any; savedAt: number }>();
 const PI_HOME_CACHE_TTL_MS = 3 * 60 * 1000;
+const pwQuizzesServerCache = new Map<string, { data: any; savedAt: number }>();
+const pwQuizzesInFlight = new Map<string, Promise<any>>();
+const PW_QUIZZES_CACHE_TTL_MS = 3 * 60 * 1000;
+const quizPackServerCache = new Map<string, { source: string; questions: any[]; savedAt: number }>();
+const quizPackInFlight = new Map<string, Promise<{ source: string; questions: any[] }>>();
+const QUIZ_PACK_MEMORY_TTL_MS = 30 * 60 * 1000;
+const QUIZ_PACK_VAULT_TTL_MS = 12 * 60 * 60 * 1000;
 
 function stripHtmlAndDecode(raw: string): string {
   if (!raw) return '';
@@ -403,15 +412,17 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
   }) {
     const safeCount = Math.min(20, Math.max(3, Number(opts.count) || 5));
     const prompt = [
-      `Create ${safeCount} authentic, exam-accurate multiple-choice questions for ${opts.exam || 'IIT-JEE / NEET'} in subject ${opts.subject || 'Science'}.`,
-      `Topic / Syllabus focus: ${opts.topic || 'Core Concepts'}.`,
-      'Each question must have exactly 4 distinct options, exactly 1 correctIndex (0..3), a concise conceptual explanation, and the sub-topic tag.',
-      'Ensure accurate physics/chemistry/math/biology formulas and calculations.',
+      `Create ${safeCount} crisp, exam-accurate MCQs for ${opts.exam || 'IIT-JEE / NEET'} (${opts.subject || 'Science'}).`,
+      `Topic: ${opts.topic || 'Core Concepts'}.`,
+      'Keep question stems concise, provide 4 distinct options, exact correctIndex (0..3), 1-sentence explanation, and short topic tag.',
     ].join('\n');
 
     const response = await generateContentWithFallback({
       contents: prompt,
+      preferredModels: ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'],
+      timeoutMs: 12000,
       config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.ARRAY,
@@ -445,12 +456,84 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
     }));
   }
 
+  function makeQuizCacheKey(opts: {
+    exerciseId?: string;
+    subject: string;
+    exam: string;
+    topic: string;
+    count: number;
+  }): string {
+    const raw = [
+      String(opts.exerciseId || '').trim(),
+      opts.exam.trim().toLowerCase(),
+      opts.subject.trim().toLowerCase(),
+      opts.topic.trim().toLowerCase(),
+      String(Math.min(20, Math.max(3, Number(opts.count) || 5))),
+    ].join('|');
+    return `quiz_pack:${crypto.createHash('sha1').update(raw).digest('hex')}`;
+  }
+
+  async function getOrGenerateQuizPack(opts: {
+    exerciseId?: string;
+    subject: string;
+    exam: string;
+    topic: string;
+    count: number;
+    skipCache?: boolean;
+  }): Promise<{ source: string; questions: any[] }> {
+    const cacheKey = makeQuizCacheKey(opts);
+    if (!opts.skipCache) {
+      const mem = quizPackServerCache.get(cacheKey);
+      if (mem && Date.now() - mem.savedAt < QUIZ_PACK_MEMORY_TTL_MS && mem.questions.length > 0) {
+        return { source: mem.source, questions: mem.questions };
+      }
+      const vault = readVaultJson<{ source: string; questions: any[] }>(cacheKey, QUIZ_PACK_VAULT_TTL_MS);
+      if (vault?.data?.questions && Array.isArray(vault.data.questions) && vault.data.questions.length > 0) {
+        quizPackServerCache.set(cacheKey, {
+          source: vault.data.source || 'ai-aligned',
+          questions: vault.data.questions,
+          savedAt: Date.now(),
+        });
+        return { source: vault.data.source || 'ai-aligned', questions: vault.data.questions };
+      }
+    }
+
+    const existing = !opts.skipCache ? quizPackInFlight.get(cacheKey) : undefined;
+    if (existing) return existing;
+
+    const work = (async () => {
+      const questions = await generateMcqQuestionsViaGemini({
+        subject: opts.subject,
+        exam: opts.exam,
+        topic: opts.topic,
+        count: opts.count,
+      });
+      const pack = { source: 'ai-aligned', questions };
+      quizPackServerCache.set(cacheKey, { ...pack, savedAt: Date.now() });
+      writeVaultJson(cacheKey, pack);
+      return pack;
+    })().finally(() => {
+      quizPackInFlight.delete(cacheKey);
+    });
+
+    if (!opts.skipCache) {
+      quizPackInFlight.set(cacheKey, work);
+    }
+    return work;
+  }
+
   // 1. AI Mock Test Generator
   app.post('/api/ai/generate-test', async (req, res) => {
     try {
-      const { subject = 'Physics', exam = 'IIT-JEE', topic = 'General Concepts', count = 5 } = req.body || {};
-      const questions = await generateMcqQuestionsViaGemini({ subject, exam, topic, count: Number(count) || 5 });
-      return res.json({ success: true, questions });
+      const { subject = 'Physics', exam = 'IIT-JEE', topic = 'General Concepts', count = 5, fresh = false } = req.body || {};
+      const pack = await getOrGenerateQuizPack({
+        subject: String(subject),
+        exam: String(exam),
+        topic: String(topic),
+        count: Number(count) || 5,
+        skipCache: Boolean(fresh),
+      });
+      return res.json({ success: true, questions: pack.questions });
     } catch (err: any) {
       const formatted = formatGeminiError(err, 'AI Practice Test');
       return res.status(formatted.status).json({
@@ -555,7 +638,7 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
     }
   });
 
-  // 3. PW Batch Tests & DPP/DHA Quizzes (via StudyParcham + PenPencil)
+  // 3. PW Batch Tests & DPP/DHA Quizzes (via StudyParcham + PenPencil, cached)
   app.get('/api/pw/quizzes', async (req, res) => {
     const batchId = String(req.query.batchId || '').trim();
     const requestedSubjectSlug = String(req.query.subjectSlug || '').trim();
@@ -564,14 +647,31 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
       return res.status(400).json({ success: false, message: 'batchId is required' });
     }
 
-    try {
+    const cacheKey = `${batchId}:${requestedSubjectSlug}:${requestedTopicId}`;
+    const memHit = pwQuizzesServerCache.get(cacheKey);
+    if (memHit && Date.now() - memHit.savedAt < PW_QUIZZES_CACHE_TTL_MS) {
+      res.setHeader('X-Quiz-Cache', 'HIT');
+      return res.json(memHit.data);
+    }
+
+    const existingFlight = pwQuizzesInFlight.get(cacheKey);
+    if (existingFlight) {
+      try {
+        const data = await existingFlight;
+        return res.json(data);
+      } catch (err: any) {
+        return res.status(500).json({ success: false, message: err?.message || 'Failed to load batch quizzes' });
+      }
+    }
+
+    const work = (async () => {
       const [details, testsRes] = await Promise.all([
         getStudyParchamBatchDetails(batchId).then(async (d) => {
           if (d) return d;
           const pub = await fetchPublicPenPencilRaw(`/v3/batches/${encodeURIComponent(batchId)}/details?type=EXPLORE_LEAD`);
           return pub.ok ? pub.data?.data : null;
         }),
-        callStudyParchamPw('pw_test_lst', { batchId, limit: 100 }),
+        callStudyParchamPw('pw_test_lst', { batchId, limit: 100 }, 'GET', null, 5500),
       ]);
 
       const rawSubjects: any[] = Array.isArray(details?.subjects) ? details.subjects : [];
@@ -633,13 +733,19 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
       const seenQuizIds = new Set<string>();
 
       if (activeSubject) {
-        const topicsRes = await callStudyParchamPw('pw_sub_topics', {
-          batchId,
-          subjectId: activeSubject._id,
-          page: 1,
-          tagType: 'UNITS',
-          limit: 50,
-        });
+        const topicsRes = await callStudyParchamPw(
+          'pw_sub_topics',
+          {
+            batchId,
+            subjectId: activeSubject._id,
+            page: 1,
+            tagType: 'UNITS',
+            limit: 50,
+          },
+          'GET',
+          null,
+          4500
+        );
         const rawTopics: any[] = topicsRes.ok && Array.isArray(topicsRes.data) ? topicsRes.data : [];
         const seenTopics = new Set<string>();
         topics = rawTopics
@@ -658,17 +764,23 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
 
         const targetTopics = requestedTopicId
           ? topics.filter((t) => t._id === requestedTopicId)
-          : topics.filter((t) => t.exercises > 0).slice(0, 12);
+          : topics.filter((t) => t.exercises > 0).slice(0, 8);
 
         await Promise.all(
           targetTopics.map(async (topic) => {
-            const dppRes = await callStudyParchamPw('pw_dpp_lst', {
-              page: 1,
-              batchId,
-              subjectId: activeSubject._id,
-              chapterId: topic._id,
-              limit: 20,
-            });
+            const dppRes = await callStudyParchamPw(
+              'pw_dpp_lst',
+              {
+                page: 1,
+                batchId,
+                subjectId: activeSubject._id,
+                chapterId: topic._id,
+                limit: 20,
+              },
+              'GET',
+              null,
+              3500
+            );
             const dppList: any[] = dppRes.ok && Array.isArray(dppRes.data) ? dppRes.data : [];
             for (const item of dppList) {
               const testObj = item?.dppQuizDetails?.test || item?.exerciseDetails || item;
@@ -695,14 +807,24 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
         );
       }
 
-      return res.json({
+      const payload = {
         success: true,
         subjects,
         activeSubjectSlug: activeSubject?.slug || '',
         topics,
         quizzes,
         officialTests,
-      });
+      };
+      pwQuizzesServerCache.set(cacheKey, { data: payload, savedAt: Date.now() });
+      return payload;
+    })().finally(() => {
+      pwQuizzesInFlight.delete(cacheKey);
+    });
+
+    pwQuizzesInFlight.set(cacheKey, work);
+    try {
+      const payload = await work;
+      return res.json(payload);
     } catch (err: any) {
       return res.status(500).json({ success: false, message: err?.message || 'Failed to load batch quizzes' });
     }
@@ -719,21 +841,25 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
         count = 8,
       } = req.body || {};
 
+      const safeCount = Math.min(12, Math.max(5, Number(count) || 8));
       const userToken = getUserToken(req);
 
-      // 1. Try real PenPencil exercise questions if userToken is available & exerciseId exists
+      // 1. Try real PenPencil exercise questions if userToken is available & exerciseId exists (capped at 2.2s)
       if (exerciseId && userToken) {
-        const exRes = await fetchPenPencilWithToken(
-          PENPENCIL_API_BASE,
-          `/v1/exercises/${encodeURIComponent(String(exerciseId))}/start`,
-          userToken
-        );
-        const rawQs: any[] = Array.isArray(exRes.data?.data?.questions)
+        const exRes = await Promise.race([
+          fetchPenPencilWithToken(
+            PENPENCIL_API_BASE,
+            `/v1/exercises/${encodeURIComponent(String(exerciseId))}/start`,
+            userToken
+          ),
+          new Promise<any>((resolve) => setTimeout(() => resolve({ ok: false }), 2200)),
+        ]);
+        const rawQs: any[] = Array.isArray(exRes?.data?.data?.questions)
           ? exRes.data.data.questions
-          : Array.isArray(exRes.data?.questions)
+          : Array.isArray(exRes?.data?.questions)
           ? exRes.data.questions
           : [];
-        if (exRes.ok && rawQs.length > 0) {
+        if (exRes?.ok && rawQs.length > 0) {
           const normalized = rawQs.slice(0, 25).map((q: any) => {
             const qText = stripHtmlAndDecode(String(q?.texts?.en || q?.question || q?.title || 'Question'));
             const opts: string[] = Array.isArray(q?.options)
@@ -756,14 +882,15 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
         }
       }
 
-      // 2. Generate exam-aligned CBT questions for this exact syllabus/topic using Gemini
-      const questions = await generateMcqQuestionsViaGemini({
-        subject: subjectName,
-        exam: batchName,
+      // 2. Fast cached/in-memory/vault exam-aligned CBT questions (with ThinkingLevel.LOW cold fallback)
+      const pack = await getOrGenerateQuizPack({
+        exerciseId: exerciseId ? String(exerciseId) : undefined,
+        subject: String(subjectName),
+        exam: String(batchName),
         topic: `${title} — ${topicName}`,
-        count: Math.min(12, Math.max(5, Number(count) || 8)),
+        count: safeCount,
       });
-      return res.json({ success: true, source: 'ai-aligned', questions });
+      return res.json({ success: true, source: pack.source, questions: pack.questions });
     } catch (err: any) {
       const formatted = formatGeminiError(err, 'DPP Quiz Engine');
       return res.status(formatted.status).json({
@@ -1194,19 +1321,41 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
           ? /upsc|ias|sankalp|prarambh/i
           : /10|udaan/i;
 
-      let matchingBatches = batches.filter((b: any) => examRe.test(`${b.name || ''} ${b.exam || ''} ${b.class || ''}`));
+      const nowMs = Date.now();
+      const activeWindowMs = nowMs + 14 * 24 * 60 * 60 * 1000;
+      let matchingBatches = batches.filter((b: any) =>
+        examRe.test(`${b.name || ''} ${b.exam || ''} ${b.class || ''}`)
+      );
       if (q) {
         matchingBatches = matchingBatches.filter((b: any) =>
           `${b.name || ''} ${b.exam || ''} ${b.byName || ''}`.toLowerCase().includes(q)
         );
       }
+
       const seenBatchIds = new Set<string>();
-      matchingBatches = matchingBatches.filter((b: any) => {
-        const bid = String(b?.batch_id || '');
-        if (!bid || seenBatchIds.has(bid)) return false;
-        seenBatchIds.add(bid);
-        return true;
-      });
+      matchingBatches = matchingBatches
+        .filter((b: any) => {
+          const bid = String(b?.batch_id || '');
+          if (!bid || seenBatchIds.has(bid)) return false;
+          seenBatchIds.add(bid);
+          return true;
+        })
+        .sort((a: any, b: any) => {
+          const ta = a?.start_date ? Date.parse(a.start_date) : 0;
+          const tb = b?.start_date ? Date.parse(b.start_date) : 0;
+          const aStarted = Number.isFinite(ta) && ta > 0 && ta <= activeWindowMs ? 1 : 0;
+          const bStarted = Number.isFinite(tb) && tb > 0 && tb <= activeWindowMs ? 1 : 0;
+          if (aStarted !== bStarted) return bStarted - aStarted;
+
+          const aFutureShell = /\b202[789]\b/.test(String(a?.name || '')) && !aStarted ? 1 : 0;
+          const bFutureShell = /\b202[789]\b/.test(String(b?.name || '')) && !bStarted ? 1 : 0;
+          if (aFutureShell !== bFutureShell) return aFutureShell - bFutureShell;
+
+          const aPhoto = a?.photo ? 1 : 0;
+          const bPhoto = b?.photo ? 1 : 0;
+          if (aPhoto !== bPhoto) return bPhoto - aPhoto;
+          return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
+        });
 
       const teachers: any[] = [];
       const teacherSeen = new Set<string>();
@@ -1279,81 +1428,130 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
         year: b.start_date ? String(b.start_date).slice(0, 4) : '2026',
       });
 
-      const top10Series = matchingBatches.slice(0, 10).map((b: any, i: number) => toSeries(b, `#${i + 1} TRENDING`));
-      const latestSeries = matchingBatches.slice(0, 12).map((b: any) => toSeries(b, 'LATEST'));
+      const curatedMatches = CURATED_KHAZANA_PROGRAMS.filter(
+        (kp) =>
+          kp.programId === cat.programId ||
+          examRe.test(`${kp.title} ${kp.exam} ${kp.classLevel} ${kp.batchName}`)
+      )
+        .filter((kp) =>
+          !q || `${kp.title} ${kp.subtitle} ${kp.batchName}`.toLowerCase().includes(q)
+        )
+        .map((kp, i) => ({
+          id: kp.programId,
+          type: 'batch' as const,
+          programId: kp.programId,
+          batchId: kp.batchId,
+          subjectName: kp.exam || cat.name,
+          title: kp.batchName,
+          subtitle: kp.subtitle,
+          teacherName: 'Star PW Faculty',
+          poster: kp.photo || cat.icon,
+          backdrop: kp.photo || cat.icon,
+          tag: i === 0 ? '#1 TRENDING' : 'VERIFIED VAULT',
+          year: '2026',
+        }));
+
+      const curatedIds = new Set(curatedMatches.map((m) => m.programId));
+      const extraActiveSeries = matchingBatches
+        .filter((b: any) => !curatedIds.has(String(b.batch_id)))
+        .map((b: any, i: number) => toSeries(b, `#${curatedMatches.length + i + 1} TRENDING`));
+
+      const top10Series = [...curatedMatches, ...extraActiveSeries].slice(0, 10);
+      const latestSeries = [
+        ...matchingBatches.slice(0, 10).map((b: any) => toSeries(b, 'LATEST')),
+        ...curatedMatches,
+      ]
+        .filter((item, idx, arr) => arr.findIndex((x) => x.id === item.id) === idx)
+        .slice(0, 12);
       const heroSlides = (conceptPlaylists.length > 0 ? conceptPlaylists : top10Series).slice(0, 5);
 
-      // Fetch up to 6 1-tap playable Quick Concept Shots from the first matching concept playlist (capped at 1800ms)
+      // Fetch up to 8 1-tap playable Quick Concept Shots across top 2 matching concept playlists
       let quickShots: any[] = [];
-      const leadPlaylist = conceptPlaylists[0];
-      if (leadPlaylist?.subjectId && !q) {
+      const leadPlaylists = conceptPlaylists.filter((pl) => pl.subjectId).slice(0, 2);
+      if (leadPlaylists.length > 0 && !q) {
         quickShots = await Promise.race([
           (async () => {
             try {
-              const tRes = await callStudyParchamPw(
-                'pw_sub_topics',
-                {
-                  batchId: cat.programId,
-                  subjectId: leadPlaylist.subjectId,
-                  page: 1,
-                  tagType: 'UNITS',
-                  limit: 12,
-                },
-                'GET',
-                null,
-                1600
+              const perPlaylist = await Promise.all(
+                leadPlaylists.map(async (pl) => {
+                  try {
+                    const tRes = await callStudyParchamPw(
+                      'pw_sub_topics',
+                      {
+                        batchId: cat.programId,
+                        subjectId: pl.subjectId,
+                        page: 1,
+                        tagType: 'UNITS',
+                        limit: 12,
+                      },
+                      'GET',
+                      null,
+                      1700
+                    );
+                    const tList: any[] = tRes.ok && Array.isArray(tRes.data) ? tRes.data : [];
+                    const activeTopic = tList.find((t) => (t?.videos || 0) > 0) || tList[0];
+                    if (!activeTopic?._id) return [];
+                    const vRes = await callStudyParchamPw(
+                      'pw_v2_list',
+                      {
+                        batchId: cat.programId,
+                        subjectId: pl.subjectId,
+                        tagId: String(activeTopic._id),
+                        contentType: 'videos',
+                        page: 1,
+                        limit: 4,
+                      },
+                      'GET',
+                      null,
+                      1700
+                    );
+                    const out: any[] = [];
+                    for (const vid of vRes.ok && Array.isArray(vRes.data) ? vRes.data.slice(0, 4) : []) {
+                      if (!vid?._id) continue;
+                      out.push({
+                        id: String(vid._id),
+                        title: vid.topic || vid.videoDetails?.name || 'Concept Episode',
+                        duration: vid.videoDetails?.duration || '',
+                        thumb: vid.videoDetails?.image || pl.poster || '',
+                        programId: cat.programId,
+                        batchId: cat.programId,
+                        subjectId: pl.subjectId,
+                        topicId: String(activeTopic._id),
+                        topicName: `${pl.subjectName} · ${activeTopic.name || 'Concept'}`,
+                        findKey: vid.videoDetails?.findKey,
+                        videoDetailsId: vid.videoDetails?._id || vid.videoDetails?.id,
+                        videoType: vid.urlType || 'new',
+                        rawVideoUrl: vid.url || vid.videoDetails?.videoUrl || vid.videoDetails?.embedCode || '',
+                      });
+                    }
+                    return out;
+                  } catch {
+                    return [];
+                  }
+                })
               );
-              const tList: any[] = tRes.ok && Array.isArray(tRes.data) ? tRes.data : [];
-              const activeTopic = tList.find((t) => (t?.videos || 0) > 0) || tList[0];
-              if (!activeTopic?._id) return [];
-              const vRes = await callStudyParchamPw(
-                'pw_v2_list',
-                {
-                  batchId: cat.programId,
-                  subjectId: leadPlaylist.subjectId,
-                  tagId: String(activeTopic._id),
-                  contentType: 'videos',
-                  page: 1,
-                  limit: 6,
-                },
-                'GET',
-                null,
-                1600
-              );
-              const out: any[] = [];
-              for (const vid of vRes.ok && Array.isArray(vRes.data) ? vRes.data.slice(0, 6) : []) {
-                if (!vid?._id) continue;
-                out.push({
-                  id: String(vid._id),
-                  title: vid.topic || vid.videoDetails?.name || 'Concept Episode',
-                  duration: vid.videoDetails?.duration || '',
-                  thumb: vid.videoDetails?.image || leadPlaylist.poster || '',
-                  programId: cat.programId,
-                  batchId: cat.programId,
-                  subjectId: leadPlaylist.subjectId,
-                  topicId: String(activeTopic._id),
-                  topicName: `${leadPlaylist.subjectName} · ${activeTopic.name || 'Concept'}`,
-                  findKey: vid.videoDetails?.findKey,
-                  videoDetailsId: vid.videoDetails?._id || vid.videoDetails?.id,
-                  videoType: vid.urlType || 'new',
-                  rawVideoUrl: vid.url || vid.videoDetails?.videoUrl || vid.videoDetails?.embedCode || '',
-                });
-              }
-              if (out[0]) {
+              const merged = perPlaylist.flat();
+              const seenShot = new Set<string>();
+              const dedupedShots = merged.filter((s) => {
+                if (!s?.id || seenShot.has(s.id)) return false;
+                seenShot.add(s.id);
+                return true;
+              });
+              if (dedupedShots[0]) {
                 void resolveStudyParchamVideoStream({
                   batchId: cat.programId,
-                  subjectId: leadPlaylist.subjectId,
-                  videoId: out[0].id,
-                  findKey: out[0].findKey,
-                  videoDetailsId: out[0].videoDetailsId,
+                  subjectId: dedupedShots[0].subjectId,
+                  videoId: dedupedShots[0].id,
+                  findKey: dedupedShots[0].findKey,
+                  videoDetailsId: dedupedShots[0].videoDetailsId,
                 }).catch(() => {});
               }
-              return out;
+              return dedupedShots.slice(0, 8);
             } catch {
               return [];
             }
           })(),
-          new Promise<any[]>((resolve) => setTimeout(() => resolve([]), 1800)),
+          new Promise<any[]>((resolve) => setTimeout(() => resolve([]), 2200)),
         ]);
       }
 
@@ -1383,6 +1581,18 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
         quizCards,
       };
       piServerHomeCache.set(cacheKey, { data: payload, savedAt: Date.now() });
+
+      // Silently pre-warm top Quiz of the Day pack in background so clicking Attempt is instant
+      if (quizCards[0] && process.env.GEMINI_API_KEY) {
+        const leadCard = quizCards[0];
+        void getOrGenerateQuizPack({
+          subject: leadCard.subject,
+          exam: cat.name || 'PW Pi Pro',
+          topic: `${leadCard.title} — ${leadCard.title}`,
+          count: leadCard.questionsCount || 8,
+        }).catch(() => {});
+      }
+
       res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=120, stale-while-revalidate=300');
       return res.json(payload);
     } catch (err: any) {
@@ -1395,11 +1605,23 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
     const programId = String(req.query.programId || rawSeriesId.split(':')[0] || '').trim();
     const requestedSubjectId = String(req.query.subjectId || rawSeriesId.split(':')[1] || '').trim();
     const requestedTopicId = String(req.query.topicId || '').trim();
+    const userToken = getUserToken(req);
 
     if (!programId) return res.status(400).json({ success: false, message: 'seriesId is required' });
 
     try {
-      const details = await getStudyParchamBatchDetails(programId);
+      let details = await getStudyParchamBatchDetails(programId);
+      if ((!details || !Array.isArray(details?.subjects) || details.subjects.length === 0) && userToken) {
+        const ppDet = await fetchPenPencilWithToken(
+          PENPENCIL_API_BASE,
+          `/v3/batches/${encodeURIComponent(programId)}/details`,
+          userToken
+        ).catch(() => null);
+        if (ppDet?.ok && ppDet.data?.data) {
+          details = ppDet.data.data;
+        }
+      }
+
       const rawSubjects: any[] = Array.isArray(details?.subjects) ? details.subjects : [];
       const seenPiSubjects = new Set<string>();
       const subjects = rawSubjects
@@ -1410,25 +1632,54 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
           seenPiSubjects.add(sid);
           return true;
         })
-        .map((s) => ({ id: String(s._id), name: String(s.subject || 'Subject') }));
+        .map((s) => ({
+          id: String(s._id),
+          slug: String(s.slug || s._id),
+          name: String(s.subject || 'Subject'),
+        }));
 
       const activeSubj =
-        subjects.find((s) => s.id === requestedSubjectId) || subjects[0] || null;
+        subjects.find((s) => s.id === requestedSubjectId || s.slug === requestedSubjectId) || subjects[0] || null;
 
       let topics: Array<{ id: string; name: string; videos?: number }> = [];
       let activeTopicId = requestedTopicId;
       const episodes: any[] = [];
+      const dppEpisodes: any[] = [];
       let notes: any[] = [];
 
       if (activeSubj) {
+        let tList: any[] = [];
         const tRes = await callStudyParchamPw('pw_sub_topics', {
           batchId: programId,
           subjectId: activeSubj.id,
           page: 1,
           tagType: 'UNITS',
-          limit: 40,
+          limit: 50,
         });
-        const tList: any[] = tRes.ok && Array.isArray(tRes.data) ? tRes.data : [];
+        if (tRes.ok && Array.isArray(tRes.data) && tRes.data.length > 0) {
+          tList = tRes.data;
+        } else {
+          const tResAlt = await callStudyParchamPw('pw_sub_topics', {
+            batchId: programId,
+            subjectId: activeSubj.id,
+            page: 1,
+            limit: 50,
+          });
+          if (tResAlt.ok && Array.isArray(tResAlt.data) && tResAlt.data.length > 0) {
+            tList = tResAlt.data;
+          }
+        }
+
+        if (tList.length === 0) {
+          const ppTopics = await fetchVidcloudApiRaw(
+            `/v2/batches/${encodeURIComponent(programId)}/subject/${encodeURIComponent(activeSubj.slug || activeSubj.id)}/topics?page=1`,
+            userToken
+          ).catch(() => null);
+          if (ppTopics?.ok && Array.isArray(ppTopics.data?.data)) {
+            tList = ppTopics.data.data;
+          }
+        }
+
         const seenPiTopics = new Set<string>();
         topics = tList
           .filter((t) => {
@@ -1451,7 +1702,7 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
         activeTopicId = chosenTopic?.id || '';
 
         if (activeTopicId) {
-          const [vRes, nRes] = await Promise.all([
+          const [vRes, dppRes, nRes] = await Promise.all([
             callStudyParchamPw('pw_v2_list', {
               batchId: programId,
               subjectId: activeSubj.id,
@@ -1464,14 +1715,35 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
               batchId: programId,
               subjectId: activeSubj.id,
               tagId: activeTopicId,
+              contentType: 'DppVideos',
+              page: 1,
+              limit: 20,
+            }),
+            callStudyParchamPw('pw_v2_list', {
+              batchId: programId,
+              subjectId: activeSubj.id,
+              tagId: activeTopicId,
               contentType: 'notes',
               page: 1,
               limit: 20,
             }),
           ]);
 
+          let rawVideos: any[] = vRes.ok && Array.isArray(vRes.data) ? vRes.data : [];
+          if (rawVideos.length === 0) {
+            const ppVids = await fetchVidcloudApiRaw(
+              `/v2/batches/${encodeURIComponent(programId)}/subject/${encodeURIComponent(
+                activeSubj.slug || activeSubj.id
+              )}/contents?tag=${encodeURIComponent(activeTopicId)}&contentType=videos&page=1`,
+              userToken
+            ).catch(() => null);
+            if (ppVids?.ok && Array.isArray(ppVids.data?.data)) {
+              rawVideos = ppVids.data.data;
+            }
+          }
+
           const seenEpisodes = new Set<string>();
-          for (const vid of vRes.ok && Array.isArray(vRes.data) ? vRes.data : []) {
+          for (const vid of rawVideos) {
             const epId = String(vid._id || `ep-${episodes.length}`);
             if (seenEpisodes.has(epId)) continue;
             seenEpisodes.add(epId);
@@ -1485,6 +1757,28 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
               subjectId: activeSubj.id,
               topicId: activeTopicId,
               topicName: chosenTopic?.name || activeSubj.name,
+              findKey: vid.videoDetails?.findKey,
+              videoDetailsId: vid.videoDetails?._id || vid.videoDetails?.id,
+              videoType: vid.urlType || 'new',
+              rawVideoUrl: vid.url || vid.videoDetails?.videoUrl || vid.videoDetails?.embedCode || '',
+            });
+          }
+
+          const seenDpp = new Set<string>();
+          for (const vid of dppRes.ok && Array.isArray(dppRes.data) ? dppRes.data : []) {
+            const dId = String(vid._id || `dpp-${dppEpisodes.length}`);
+            if (seenDpp.has(dId)) continue;
+            seenDpp.add(dId);
+            dppEpisodes.push({
+              id: dId,
+              title: vid.topic || vid.videoDetails?.name || 'DPP Solution Video',
+              duration: vid.videoDetails?.duration || '',
+              thumb: vid.videoDetails?.image || '',
+              programId,
+              batchId: programId,
+              subjectId: activeSubj.id,
+              topicId: activeTopicId,
+              topicName: `${chosenTopic?.name || activeSubj.name} · DPP`,
               findKey: vid.videoDetails?.findKey,
               videoDetailsId: vid.videoDetails?._id || vid.videoDetails?.id,
               videoType: vid.urlType || 'new',
@@ -1515,11 +1809,12 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
         title: details?.name || 'PW Pi Series',
         programId,
         subjectId: activeSubj?.id,
-        subjects,
+        subjects: subjects.map(({ id, name }) => ({ id, name })),
         activeSubjectId: activeSubj?.id,
         topics,
         activeTopicId,
         episodes,
+        dppEpisodes,
         notes,
       });
     } catch (err: any) {
