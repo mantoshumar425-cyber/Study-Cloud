@@ -1478,11 +1478,11 @@ export const BatchCourseFolderExplorer: React.FC<BatchCourseFolderExplorerProps>
                   void onSelectSubject(subj);
                 }
               }}
-              className="group flex w-full cursor-pointer items-center gap-3.5 rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-3.5 sm:p-4 text-left shadow-sm transition hover:border-[var(--primary-color)]/60"
+              className="group flex w-full cursor-pointer items-center gap-3.5 rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-3.5 sm:p-4 text-left shadow-[var(--card-shadow)] transition hover:border-[var(--primary-color)]/60 hover:shadow-md"
             >
               <SubjectIconBadge subjectName={subj.subject} imageUrl={imgUrl} size="md" />
               <div className="min-w-0 flex-1">
-                <h4 className="font-['Sora'] text-sm sm:text-base font-extrabold text-[var(--text-primary)] truncate group-hover:text-[var(--primary-color)] transition">
+                <h4 className="font-display text-sm sm:text-base font-bold text-[var(--text-primary)] truncate group-hover:text-[var(--primary-color)] transition">
                   {subj.subject}
                 </h4>
                 <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-[var(--text-secondary)] tabular-nums">
@@ -1496,7 +1496,7 @@ export const BatchCourseFolderExplorer: React.FC<BatchCourseFolderExplorerProps>
                   {completedInSubject > 0 && (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span className="font-bold text-emerald-400">
+                      <span className="font-bold text-emerald-600 dark:text-emerald-400">
                         {completedInSubject} Done
                       </span>
                     </>
@@ -1511,7 +1511,7 @@ export const BatchCourseFolderExplorer: React.FC<BatchCourseFolderExplorerProps>
                     e.stopPropagation();
                     openPdfViewer(syllabusUrl, `${subj.subject} Syllabus.pdf`);
                   }}
-                  className="hidden sm:inline-flex items-center gap-1 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-2.5 py-1.5 text-[11px] font-bold text-[var(--text-secondary)] hover:border-emerald-500 hover:text-emerald-400 transition whitespace-nowrap shrink-0"
+                  className="hidden sm:inline-flex items-center gap-1 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-2.5 py-1.5 text-[11px] font-bold text-[var(--text-secondary)] hover:border-emerald-500 hover:text-emerald-600 dark:hover:text-emerald-400 transition whitespace-nowrap shrink-0"
                   title="Open Subject Syllabus PDF"
                 >
                   <FileText className="h-3.5 w-3.5" />
@@ -1519,7 +1519,7 @@ export const BatchCourseFolderExplorer: React.FC<BatchCourseFolderExplorerProps>
                 </button>
               )}
 
-              <ChevronRight className="h-5 w-5 shrink-0 text-[var(--text-secondary)] group-hover:translate-x-0.5 group-hover:text-[var(--primary-color)] transition" />
+              <ChevronRight className="h-5 w-5 shrink-0 text-[var(--text-tertiary)] group-hover:translate-x-0.5 group-hover:text-[var(--primary-color)] transition" />
             </div>
           );
         })}

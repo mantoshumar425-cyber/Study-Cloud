@@ -2843,6 +2843,10 @@ export function createApiApp(): express.Express {
 
       res.setHeader('Access-Control-Allow-Origin', '*');
       res.setHeader('Access-Control-Allow-Headers', '*');
+      res.setHeader(
+        'Access-Control-Expose-Headers',
+        'Content-Length, Content-Range, Accept-Ranges, Content-Type'
+      );
 
       if (!upstream.ok && upstream.status !== 206) {
         return res.status(upstream.status).send(`Upstream returned ${upstream.status}`);
@@ -3019,22 +3023,81 @@ export function createApiApp(): express.Express {
       const pdfReferer = isStudyCloudPortalRef(refTag, cleanTarget)
         ? resolveStreamReferer(refTag, cleanTarget)
         : 'https://www.pw.live/';
+      const upstreamHeaders: Record<string, string> = {
+        'User-Agent': USER_AGENT,
+        Referer: pdfReferer,
+        Accept: 'application/pdf,image/*,*/*;q=0.8',
+      };
+      const incomingRange = typeof req.headers.range === 'string' ? req.headers.range.trim() : '';
+      if (incomingRange) {
+        upstreamHeaders.Range = incomingRange;
+      }
+
       const { response: upstream } = await safeProxyFetch(
         cleanTarget,
-        {
-          'User-Agent': USER_AGENT,
-          Referer: pdfReferer,
-          Accept: 'application/pdf,image/*,*/*;q=0.8',
-        },
+        upstreamHeaders,
         25000
       );
 
-      if (!upstream.ok) {
+      if (!upstream.ok && upstream.status !== 206) {
         return res.status(upstream.status).send(`File upstream returned ${upstream.status}`);
       }
 
-      const buf = Buffer.from(await upstream.arrayBuffer());
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader(
+        'Access-Control-Expose-Headers',
+        'Content-Length, Content-Range, Accept-Ranges, Content-Type, Content-Disposition'
+      );
+
       const headerCt = (upstream.headers.get('content-type') || '').toLowerCase();
+      const contentLenHeader = upstream.headers.get('content-length');
+      const contentLenNum = Number(contentLenHeader || 0);
+      const contentRangeHeader = upstream.headers.get('content-range');
+      const acceptRangesHeader = upstream.headers.get('accept-ranges');
+
+      // Stream partial Range responses or large files (>3MB) directly so Vercel Serverless never buffers >4.5MB in RAM
+      if (
+        upstream.status === 206 ||
+        (upstream.body && contentLenNum > 3 * 1024 * 1024)
+      ) {
+        const inferredCt = headerCt.includes('application/pdf')
+          ? 'application/pdf'
+          : headerCt && !headerCt.includes('octet-stream') && !headerCt.includes('text/html')
+          ? headerCt.split(';')[0].trim()
+          : 'application/pdf';
+        const hasKnownExt = /\.(pdf|png|jpe?g|webp|gif|svg)$/i.test(safeName);
+        const fileName = hasKnownExt ? safeName : `${safeName}.pdf`;
+
+        res.status(upstream.status);
+        res.setHeader('Content-Type', inferredCt);
+        if (contentLenHeader) res.setHeader('Content-Length', contentLenHeader);
+        if (contentRangeHeader) res.setHeader('Content-Range', contentRangeHeader);
+        res.setHeader('Accept-Ranges', acceptRangesHeader || 'bytes');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader(
+          'Content-Disposition',
+          `${download ? 'attachment' : 'inline'}; filename="${fileName.replace(/"/g, '')}"`
+        );
+        if (upstream.status === 200) {
+          res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=3600');
+        }
+        if (upstream.body) {
+          const nodeStream = Readable.fromWeb(upstream.body as any);
+          res.on('close', () => {
+            if (!nodeStream.destroyed) nodeStream.destroy();
+          });
+          nodeStream.on('error', () => {
+            if (!res.headersSent) res.status(502);
+            res.end();
+          });
+          nodeStream.pipe(res);
+          return;
+        }
+        const chunkBuf = Buffer.from(await upstream.arrayBuffer());
+        return res.send(chunkBuf);
+      }
+
+      const buf = Buffer.from(await upstream.arrayBuffer());
 
       // Magic-byte sniffing so mislabeled CDN files render properly
       const isPdfMagic = buf.length >= 5 && buf.subarray(0, 5).toString('ascii') === '%PDF-';
@@ -3082,8 +3145,8 @@ export function createApiApp(): express.Express {
 
       res.setHeader('Content-Type', resolvedCt);
       res.setHeader('Content-Length', String(buf.length));
+      if (acceptRangesHeader) res.setHeader('Accept-Ranges', acceptRangesHeader);
       res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Type');
       res.setHeader(
         'Content-Disposition',
         `${download ? 'attachment' : 'inline'}; filename="${fileName.replace(/"/g, '')}"`
@@ -3091,7 +3154,10 @@ export function createApiApp(): express.Express {
       res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=3600');
       return res.send(buf);
     } catch (err: any) {
-      return res.status(502).send(`File proxy error: ${err?.message || 'Unknown'}`);
+      if (!res.headersSent) {
+        return res.status(502).send(`File proxy error: ${err?.message || 'Unknown'}`);
+      }
+      res.end();
     }
   });
 

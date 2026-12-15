@@ -13,7 +13,10 @@ import {
   DownloadRetryTarget,
   upsertDownloadHistory,
 } from './downloadHistoryDb';
-import { downloadLectureInBrowser } from './clientLectureDownloader';
+import {
+  downloadLectureInBrowser,
+  inspectUrlInBrowserFallback,
+} from './clientLectureDownloader';
 import { instituteFetch } from './instituteLockService';
 
 export type DownloadSaveTarget = 'both' | 'app' | 'gallery';
@@ -610,12 +613,39 @@ async function resolveAndInspectTarget(
     qs.set('ref', 'nt');
   }
 
-  const res = await instituteFetch(`/api/lecture-download/inspect?${qs.toString()}`);
-  const json = await safeReadJson<any>(res, 'Could not inspect video qualities');
-  if (!json.success) {
-    throw new Error(json.message || 'Could not inspect video qualities.');
+  const resolvedRef = qs.get('ref') || undefined;
+  try {
+    const res = await instituteFetch(`/api/lecture-download/inspect?${qs.toString()}`);
+    const json = await safeReadJson<any>(res, 'Could not inspect video qualities');
+    if (json?.success) {
+      return { isYoutube: false as const, stream, json };
+    }
+    if (res.status === 401 || json?.code === 'INSTITUTE_LOCKED') {
+      throw new Error(json?.message || 'Institutes are password locked.');
+    }
+    // Fall back to direct browser inspection if server inspect returned an error
+    const fallback = await inspectUrlInBrowserFallback({
+      url: hlsUrl,
+      isDirectMp4: Boolean(stream.isDirectMp4),
+      ref: resolvedRef,
+    });
+    return { isYoutube: false as const, stream, json: fallback };
+  } catch (err: any) {
+    const msg = String(err?.message || '');
+    if (/INSTITUTE_LOCKED|password locked|401/i.test(msg)) {
+      throw err;
+    }
+    try {
+      const fallback = await inspectUrlInBrowserFallback({
+        url: hlsUrl,
+        isDirectMp4: Boolean(stream.isDirectMp4),
+        ref: resolvedRef,
+      });
+      return { isYoutube: false as const, stream, json: fallback };
+    } catch {
+      throw err;
+    }
   }
-  return { isYoutube: false as const, stream, json };
 }
 
 function selectPreferredOption(

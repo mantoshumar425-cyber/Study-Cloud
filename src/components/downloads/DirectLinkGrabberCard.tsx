@@ -16,6 +16,7 @@ import {
   enqueueDirectDownloadOption,
   LectureDownloadOption,
 } from '../../services/lectureDownloadManager';
+import { inspectUrlInBrowserFallback } from '../../services/clientLectureDownloader';
 import { instituteFetch } from '../../services/instituteLockService';
 
 interface DirectLinkGrabberCardProps {
@@ -100,22 +101,49 @@ export const DirectLinkGrabberCard: React.FC<DirectLinkGrabberCardProps> = ({
     setQueuedFeedback(null);
 
     try {
-      const res = await instituteFetch('/api/lecture-download/inspect-url', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      let json: any = null;
+      let serverStatus = 0;
+      try {
+        const res = await instituteFetch('/api/lecture-download/inspect-url', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            url: cleanUrl,
+            ref: refHint,
+          }),
+        });
+        serverStatus = res.status;
+        const rawText = await res.text().catch(() => '');
+        json =
+          rawText && !rawText.trim().startsWith('<') ? JSON.parse(rawText) : null;
+        if (!res.ok || !json?.success) {
+          if (json?.isYoutube) {
+            setIsYoutube(true);
+            setYoutubeUrl(json.youtubeUrl || cleanUrl);
+            return;
+          }
+          if (res.status === 401 || json?.code === 'INSTITUTE_LOCKED') {
+            throw new Error(json?.message || `Link inspect failed (${res.status})`);
+          }
+          json = null;
+        }
+      } catch (serverErr: any) {
+        if (serverStatus === 401 || /INSTITUTE_LOCKED|password/i.test(String(serverErr?.message || ''))) {
+          throw serverErr;
+        }
+        json = null;
+      }
+
+      if (!json) {
+        json = await inspectUrlInBrowserFallback({
           url: cleanUrl,
-          ref: refHint,
-        }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json?.success) {
+          ref: refHint || undefined,
+        });
         if (json?.isYoutube) {
           setIsYoutube(true);
           setYoutubeUrl(json.youtubeUrl || cleanUrl);
           return;
         }
-        throw new Error(json?.message || `Link inspect failed (${res.status})`);
       }
 
       setDurationSecs(Number(json.durationSecs || 0));

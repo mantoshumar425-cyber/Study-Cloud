@@ -23,7 +23,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
   const isDrawerTabActive = !['batches', 'dashboard', 'pi', 'test'].includes(currentTab);
 
   return (
-    <nav className="fixed bottom-0 left-0 right-0 z-30 border-t border-[var(--card-border)] bg-[var(--bg-primary)]/95 backdrop-blur-lg md:hidden pb-safe">
+    <nav className="fixed bottom-0 left-0 right-0 z-30 border-t border-[var(--card-border)]/80 bg-[var(--bg-primary)]/95 backdrop-blur-lg md:hidden pb-safe">
       <div className="flex h-14 items-center justify-around px-1">
         {tabs.map((tab) => {
           const Icon = tab.icon;
@@ -33,7 +33,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
               key={tab.id}
               type="button"
               onClick={() => onTabChange(tab.id)}
-              className={`relative flex flex-col items-center justify-center gap-0.5 px-3 py-1 transition-colors whitespace-nowrap ${
+              className={`relative flex flex-col items-center justify-center gap-0.5 py-1 px-3 transition-colors whitespace-nowrap ${
                 isActive
                   ? 'text-[var(--primary-color)] font-semibold'
                   : 'text-[var(--text-secondary)] font-medium hover:text-[var(--text-primary)]'
@@ -51,7 +51,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
         <button
           type="button"
           onClick={onOpenSlidebar}
-          className={`relative flex flex-col items-center justify-center gap-0.5 px-3 py-1 transition-colors whitespace-nowrap ${
+          className={`relative flex flex-col items-center justify-center gap-0.5 py-1 px-3 transition-colors whitespace-nowrap ${
             isDrawerTabActive
               ? 'text-[var(--primary-color)] font-semibold'
               : 'text-[var(--text-secondary)] font-medium hover:text-[var(--text-primary)]'

@@ -119,6 +119,8 @@ export const KhazanaExplorer: React.FC<KhazanaExplorerProps> = ({
 
   // Program selection state (Standalone Hub)
   const [programs, setPrograms] = useState<KhazanaProgramSummary[]>([]);
+  const [searchedPrograms, setSearchedPrograms] = useState<KhazanaProgramSummary[] | null>(null);
+  const [searchingPrograms, setSearchingPrograms] = useState(false);
   const [loadingPrograms, setLoadingPrograms] = useState(!isEmbedded);
   const [programsError, setProgramsError] = useState<string | null>(null);
   const [programSearch, setProgramSearch] = useState('');
@@ -216,7 +218,7 @@ export const KhazanaExplorer: React.FC<KhazanaExplorerProps> = ({
     };
   }, []);
 
-  // Load curated Khazana programs list in standalone mode + idle-warm top 3 programs
+  // Load curated + StudyStark Khazana programs list in standalone mode + idle-warm top 3 programs
   useEffect(() => {
     if (isEmbedded) return;
     let cancelled = false;
@@ -243,6 +245,35 @@ export const KhazanaExplorer: React.FC<KhazanaExplorerProps> = ({
       if (idleTimer !== null) window.clearTimeout(idleTimer);
     };
   }, [isEmbedded]);
+
+  // Live debounced search across all 19,000+ StudyStark batches inside Khazana Vault
+  useEffect(() => {
+    if (isEmbedded) return;
+    const trimmed = programSearch.trim();
+    if (!trimmed) {
+      setSearchedPrograms(null);
+      setSearchingPrograms(false);
+      return;
+    }
+    let cancelled = false;
+    setSearchingPrograms(true);
+    const timer = window.setTimeout(() => {
+      fetchKhazanaPrograms(trimmed)
+        .then((list) => {
+          if (!cancelled) setSearchedPrograms(list);
+        })
+        .catch(() => {
+          if (!cancelled) setSearchedPrograms(null);
+        })
+        .finally(() => {
+          if (!cancelled) setSearchingPrograms(false);
+        });
+    }, 220);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isEmbedded, programSearch]);
 
   // Sync embedded program prop changes
   useEffect(() => {
@@ -339,17 +370,20 @@ export const KhazanaExplorer: React.FC<KhazanaExplorerProps> = ({
   }, [activeProgram?.programId]);
 
   const filteredPrograms = useMemo(() => {
-    return programs.filter((p) => {
+    const baseList = programSearch.trim() && searchedPrograms ? searchedPrograms : programs;
+    return baseList.filter((p) => {
       const matchesExam =
         selectedExamFilter === 'all' ||
-        p.exam.toLowerCase().includes(selectedExamFilter.toLowerCase());
+        p.exam.toLowerCase().includes(selectedExamFilter.toLowerCase()) ||
+        p.title.toLowerCase().includes(selectedExamFilter.toLowerCase());
       if (!matchesExam) return false;
       if (!programSearch.trim()) return true;
+      if (searchedPrograms) return true;
       const q = programSearch.toLowerCase().trim();
       const hay = `${p.title} ${p.subtitle} ${p.exam} ${p.classLevel} ${p.batchName}`.toLowerCase();
       return q.split(/\s+/).every((t) => hay.includes(t));
     });
-  }, [programs, selectedExamFilter, programSearch]);
+  }, [programs, searchedPrograms, selectedExamFilter, programSearch]);
 
   const filteredTeachers = useMemo(() => {
     if (!teacherSearch.trim()) return teachers;
@@ -735,35 +769,35 @@ export const KhazanaExplorer: React.FC<KhazanaExplorerProps> = ({
 
   // RENDER STEP 0: Standalone Khazana Program Directory
   if (level === 'programs' && !isEmbedded) {
-    const examFilters = ['all', 'IIT-JEE', 'NEET', 'Boards', 'Foundation', 'UPSC'];
+    const examFilters = ['all', 'IIT-JEE', 'NEET', 'Boards', 'Foundation', 'UPSC', 'SSC', 'CA'];
     return (
       <div className="space-y-6">
         {/* Khazana Vault Header Banner */}
         <div className="relative overflow-hidden rounded-3xl border border-[var(--card-border)] bg-[var(--card-bg)] p-5 sm:p-7 shadow-sm">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
             <div className="space-y-2">
-              <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-amber-400">
+              <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-amber-500 dark:text-amber-400">
                 <Gem className="h-4 w-4" />
-                <span>Khazana Archive · Faculty & Concept Vault</span>
+                <span>StudyStark Khazana Vault · Free Star Faculty Archive</span>
               </div>
               <h1 className="font-['Sora'] text-2xl sm:text-3xl md:text-4xl font-extrabold text-[var(--text-primary)]">
-                Khazana Recorded Courses & Faculty Library
+                Khazana Recorded Courses &amp; Faculty Library
               </h1>
               <p className="text-sm sm:text-base text-[var(--text-secondary)] max-w-2xl">
                 Access complete subject-wise and teacher-wise recorded chapter playlists across
-                IIT-JEE, NEET, Boards, Foundation, and UPSC.
+                IIT-JEE, NEET, Boards, Foundation, UPSC, SSC, and CA — ya kisi bhi StudyStark batch ko search karein.
               </p>
             </div>
             <div className="flex items-center gap-3 rounded-2xl border border-[var(--card-border)] bg-[var(--bg-secondary)] px-5 py-3.5 shrink-0">
-              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400">
+              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-amber-500/15 text-amber-500 dark:text-amber-400">
                 <Sparkles className="h-5 w-5" />
               </div>
               <div>
                 <div className="font-mono tabular-nums text-lg font-extrabold text-[var(--text-primary)]">
-                  {programs.length || '10'} Programs
+                  {filteredPrograms.length || programs.length || '36'} Archives
                 </div>
                 <div className="text-xs text-[var(--text-secondary)]">
-                  Star Faculty Archives
+                  Star Faculty · 19k+ Batches Searchable
                 </div>
               </div>
             </div>
@@ -778,17 +812,19 @@ export const KhazanaExplorer: React.FC<KhazanaExplorerProps> = ({
               type="text"
               value={programSearch}
               onChange={(e) => setProgramSearch(e.target.value)}
-              placeholder="Search Khazana by exam, class (11th, 12th, Dropper), or batch..."
-              className="w-full rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] py-3.5 pl-12 pr-14 text-sm sm:text-base text-[var(--text-primary)] placeholder-[var(--text-secondary)] focus:border-[var(--primary-color)] focus:outline-none"
+              placeholder="Search any StudyStark Khazana or batch (Lakshya, Yakeen, Prayas, SSC, CA, Manzil)..."
+              className="w-full rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] py-3.5 pl-12 pr-20 text-sm sm:text-base text-[var(--text-primary)] placeholder-[var(--text-secondary)] focus:border-[var(--primary-color)] focus:outline-none"
             />
-            {programSearch && (
+            {searchingPrograms ? (
+              <Loader2 className="absolute right-4 top-1/2 -translate-y-1/2 h-4 w-4 animate-spin text-[var(--primary-color)]" />
+            ) : programSearch ? (
               <button
                 onClick={() => setProgramSearch('')}
                 className="absolute right-4 top-1/2 -translate-y-1/2 text-xs font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               >
                 Clear
               </button>
-            )}
+            ) : null}
           </div>
 
           <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">

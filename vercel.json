@@ -46,6 +46,15 @@
           "value": "no-store, max-age=0"
         }
       ]
+    },
+    {
+      "source": "/api/lecture-download/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store, max-age=0"
+        }
+      ]
     }
   ],
   "rewrites": [

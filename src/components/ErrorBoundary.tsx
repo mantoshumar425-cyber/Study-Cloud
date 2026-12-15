@@ -6,6 +6,34 @@ interface ErrorBoundaryState {
   message: string;
 }
 
+const CHUNK_RELOAD_KEY = 'sc_chunk_reload_at';
+
+function isDynamicImportError(error: Error): boolean {
+  const msg = String(error?.message || error || '');
+  return (
+    msg.includes('Failed to fetch dynamically imported module') ||
+    msg.includes('Importing a module script failed') ||
+    msg.includes('Loading chunk') ||
+    msg.includes('ChunkLoadError')
+  );
+}
+
+async function clearStaleCachesAndReload(): Promise<void> {
+  try {
+    if (typeof caches !== 'undefined') {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    }
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((r) => r.unregister()));
+    }
+  } catch {
+    // ignore cleanup errors
+  }
+  window.location.reload();
+}
+
 export class ErrorBoundary extends React.Component<
   { children: React.ReactNode },
   ErrorBoundaryState
@@ -30,6 +58,17 @@ export class ErrorBoundary extends React.Component<
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
     console.error('Study Cloud ErrorBoundary caught:', error, info);
+    if (isDynamicImportError(error) && typeof window !== 'undefined') {
+      try {
+        const lastReload = Number(window.sessionStorage.getItem(CHUNK_RELOAD_KEY) || 0);
+        if (!lastReload || Date.now() - lastReload > 15000) {
+          window.sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
+          void clearStaleCachesAndReload();
+        }
+      } catch {
+        // ignore storage restriction
+      }
+    }
   }
 
   render() {
@@ -48,7 +87,7 @@ export class ErrorBoundary extends React.Component<
               type="button"
               onClick={() => {
                 this.setState({ hasError: false, message: '' });
-                window.location.reload();
+                void clearStaleCachesAndReload();
               }}
               className="inline-flex items-center gap-2 rounded-xl bg-[#16A34A] hover:bg-[#22C55E] px-4 py-2 text-xs font-bold text-white transition"
             >

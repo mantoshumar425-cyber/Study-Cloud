@@ -145,6 +145,66 @@ const CURATED_KHAZANA_PROGRAMS = [
     batchName: 'UPSC Prarambh 2026',
     photo: 'https://d2bps9p1kiy4ka.cloudfront.net/5eb393ee95fab7468a79d189/d2293f37-8588-4803-8197-9d478623dd76.jpeg',
   },
+  {
+    programId: '69e8bd615efc6d938c01ee8b',
+    batchId: '69e8bd615efc6d938c01ee8b',
+    title: 'Lakshya JEE Power Khazana',
+    subtitle: '2-Year JEE Target 2027 Power Batch Recorded Faculty Vault',
+    exam: 'IIT-JEE',
+    classLevel: '12',
+    batchName: 'Lakshya Power Batch JEE Target 2027',
+    photo: 'https://static.pw.live/5eb393ee95fab7468a79d189/ADMIN/de06beef-a1fb-4056-9323-edd3cf10c518.png',
+  },
+  {
+    programId: '69e8b8e50afd1f16433310ab',
+    batchId: '69e8b8e50afd1f16433310ab',
+    title: 'Arjuna NEET Power Khazana',
+    subtitle: 'Class 11 NEET Power Batch Recorded Star Faculty Lectures',
+    exam: 'NEET',
+    classLevel: '11',
+    batchName: 'Power Batch : 11th Khazana NEET',
+    photo: 'https://static.pw.live/5eb393ee95fab7468a79d189/ADMIN/faaf5401-7378-41fc-89bf-14e8cad4d25c.png',
+  },
+  {
+    programId: '6881f5ec021fa11ef316143b',
+    batchId: '6881f5ec021fa11ef316143b',
+    title: 'SSC CGL Khazana Vault',
+    subtitle: 'Complete Maths, Reasoning, English & GK Recorded Archive',
+    exam: 'SSC',
+    classLevel: 'Graduation',
+    batchName: 'SSC CGL Khazana',
+    photo: '',
+  },
+  {
+    programId: '68db7d79abf94850cebec98d',
+    batchId: '68db7d79abf94850cebec98d',
+    title: 'SSC CHSL Khazana Booster',
+    subtitle: 'Recorded Tier 1 & Tier 2 Booster Archive with Notes',
+    exam: 'SSC',
+    classLevel: '12',
+    batchName: 'SSC CHSL Khazana Booster',
+    photo: '',
+  },
+  {
+    programId: '6970a2f313f87bdb24cd4934',
+    batchId: '6970a2f313f87bdb24cd4934',
+    title: 'CA Foundation Khazana 2026',
+    subtitle: 'Accounting, Business Laws, Quant & Economics Recorded Vault',
+    exam: 'CA',
+    classLevel: 'Foundation',
+    batchName: 'CA Foundation Khazana 2026',
+    photo: '',
+  },
+  {
+    programId: '68ec896b807049bc648ac2cc',
+    batchId: '68ec896b807049bc648ac2cc',
+    title: 'CA Inter Group 1 Khazana',
+    subtitle: 'Adv Accounting, Corporate Laws & Taxation Recorded Vault',
+    exam: 'CA',
+    classLevel: 'Inter',
+    batchName: 'CA Inter Sep 2026 Group 1 Khazana',
+    photo: '',
+  },
 ];
 
 const PI_CATEGORIES = [
@@ -921,8 +981,84 @@ export function registerFeatureRoutes(app: express.Express, deps: FeatureRouteDe
     return { match, batchId, details };
   }
 
-  app.get('/api/khazana/programs', (_req, res) => {
-    return res.json({ success: true, programs: CURATED_KHAZANA_PROGRAMS });
+  app.get('/api/khazana/programs', async (req, res) => {
+    const query = String(req.query.q || '').trim().toLowerCase();
+    const tokens = query ? query.split(/\s+/).filter(Boolean) : [];
+    const seen = new Set<string>();
+    const results: any[] = [];
+
+    const addProgram = (item: any) => {
+      const id = String(item?.programId || item?.batchId || '').trim();
+      if (!id || seen.has(id)) return;
+      seen.add(id);
+      results.push(item);
+    };
+
+    try {
+      const { batches, vidyapeeth } = await getCachedBatches().catch(() => ({ batches: [], vidyapeeth: [] }));
+      const allBatches = [...(batches || []), ...(vidyapeeth || [])];
+      const photoById = new Map<string, string>();
+      for (const b of allBatches) {
+        const id = String(b?.batch_id || b?._id || '').trim();
+        if (id && b?.photo) photoById.set(id, String(b.photo));
+      }
+
+      for (const prog of CURATED_KHAZANA_PROGRAMS) {
+        const hydrated = {
+          ...prog,
+          photo: prog.photo || photoById.get(prog.batchId) || '',
+        };
+        if (tokens.length > 0) {
+          const hay = `${hydrated.title} ${hydrated.subtitle} ${hydrated.exam} ${hydrated.classLevel} ${hydrated.batchName}`.toLowerCase();
+          if (!tokens.every((t) => hay.includes(t))) continue;
+        }
+        addProgram(hydrated);
+      }
+
+      if (tokens.length > 0) {
+        for (const b of allBatches) {
+          if (results.length >= 60) break;
+          const id = String(b?.batch_id || b?._id || '').trim();
+          if (!id || seen.has(id)) continue;
+          const hay = `${b?.name || ''} ${b?.byName || ''} ${b?.exam || ''} ${b?.class || ''}`.toLowerCase();
+          if (!tokens.every((t) => hay.includes(t))) continue;
+          addProgram({
+            programId: id,
+            batchId: id,
+            title: String(b?.name || 'StudyStark Khazana'),
+            subtitle: String(b?.byName || 'StudyStark Recorded Faculty & Subject Archive'),
+            exam: String(b?.exam || 'PW'),
+            classLevel: String(b?.class || 'All'),
+            batchName: String(b?.name || 'Batch Archive'),
+            photo: String(b?.photo || ''),
+          });
+        }
+      } else {
+        for (const b of allBatches) {
+          if (results.length >= 36) break;
+          const id = String(b?.batch_id || b?._id || '').trim();
+          if (!id || seen.has(id)) continue;
+          const name = String(b?.name || '');
+          if (!/khazana|lakshya|arjuna|prayas|yakeen|parishram|manzil|udaan|neev|sankalp/i.test(name)) continue;
+          addProgram({
+            programId: id,
+            batchId: id,
+            title: name,
+            subtitle: String(b?.byName || 'StudyStark Recorded Faculty & Subject Archive'),
+            exam: String(b?.exam || 'PW'),
+            classLevel: String(b?.class || 'All'),
+            batchName: name,
+            photo: String(b?.photo || ''),
+          });
+        }
+      }
+    } catch {
+      for (const prog of CURATED_KHAZANA_PROGRAMS) {
+        addProgram(prog);
+      }
+    }
+
+    return res.json({ success: true, programs: results });
   });
 
   app.get('/api/khazana/overview', async (req, res) => {

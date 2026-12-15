@@ -66,7 +66,7 @@ export const BatchCard: React.FC<BatchCardProps> = ({
       onMouseEnter={schedulePrefetch}
       onMouseLeave={cancelPrefetch}
       onTouchStart={schedulePrefetch}
-      className="group relative flex flex-col overflow-hidden rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] shadow-[var(--card-shadow)] transition-all duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-0.5 hover:border-[var(--primary-color)]/50 cursor-pointer"
+      className="group relative flex flex-col overflow-hidden rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] shadow-[var(--card-shadow)] transition-all duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-0.5 hover:border-[var(--primary-color)]/50 hover:shadow-md cursor-pointer"
     >
       {/* 16:9 Thumbnail Area */}
       <div className="relative aspect-[16/9] w-full overflow-hidden bg-[var(--bg-tertiary)] border-b border-[var(--card-border)]/70">

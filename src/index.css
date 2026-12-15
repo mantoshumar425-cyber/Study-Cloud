@@ -7,6 +7,7 @@
   --app-font-size: 16px;
   --primary-color: #3730a3;
   --primary-color-rgb: 55, 48, 163;
+  --primary-light: rgba(55, 48, 163, 0.12);
   --secondary-color: #312e81;
   --accent-color: #d97706;
   --bg-primary: #f7f7f5;
@@ -61,10 +62,11 @@ body.dark-mode h3 {
   font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
-/* Themes */
+/* Themes: Obsidian Dark & Warm Studio Light */
 body.dark {
   --primary-color: #7c83ff;
   --primary-color-rgb: 124, 131, 255;
+  --primary-light: rgba(124, 131, 255, 0.14);
   --secondary-color: #6366f1;
   --accent-color: #f5b400;
   --bg-primary: #0a0b0f;
@@ -81,6 +83,7 @@ body.dark {
 body.sandalwood {
   --primary-color: #d97706;
   --primary-color-rgb: 217, 119, 6;
+  --primary-light: rgba(217, 119, 6, 0.16);
   --secondary-color: #b45309;
   --bg-primary: #1a1410;
   --bg-secondary: #231c17;
@@ -96,6 +99,7 @@ body.sandalwood {
 body.forest-emerald {
   --primary-color: #10b981;
   --primary-color-rgb: 16, 185, 129;
+  --primary-light: rgba(16, 185, 129, 0.16);
   --secondary-color: #059669;
   --bg-primary: #061610;
   --bg-secondary: #0b2219;
@@ -111,6 +115,7 @@ body.forest-emerald {
 body.ocean-deep {
   --primary-color: #0ea5e9;
   --primary-color-rgb: 14, 165, 233;
+  --primary-light: rgba(14, 165, 233, 0.16);
   --secondary-color: #0284c7;
   --bg-primary: #04101c;
   --bg-secondary: #081a2b;
@@ -126,6 +131,7 @@ body.ocean-deep {
 body.sakura-blossom {
   --primary-color: #ec4899;
   --primary-color-rgb: 236, 72, 153;
+  --primary-light: rgba(236, 72, 153, 0.16);
   --secondary-color: #db2777;
   --bg-primary: #170812;
   --bg-secondary: #220e1c;
@@ -141,6 +147,7 @@ body.sakura-blossom {
 body.dracula-midnight {
   --primary-color: #bd93f9;
   --primary-color-rgb: 189, 147, 249;
+  --primary-light: rgba(189, 147, 249, 0.16);
   --secondary-color: #9f6ef5;
   --bg-primary: #1a1b24;
   --bg-secondary: #232530;
@@ -156,6 +163,7 @@ body.dracula-midnight {
 body.lavender-mist {
   --primary-color: #a855f7;
   --primary-color-rgb: 168, 85, 247;
+  --primary-light: rgba(168, 85, 247, 0.16);
   --secondary-color: #9333ea;
   --bg-primary: #110a1c;
   --bg-secondary: #191028;
@@ -171,6 +179,7 @@ body.lavender-mist {
 body.cyberpunk-neon {
   --primary-color: #00f0ff;
   --primary-color-rgb: 0, 240, 255;
+  --primary-light: rgba(0, 240, 255, 0.14);
   --secondary-color: #06b6d4;
   --bg-primary: #090a0f;
   --bg-secondary: #11131d;
@@ -186,6 +195,7 @@ body.cyberpunk-neon {
 body.light {
   --primary-color: #3730a3;
   --primary-color-rgb: 55, 48, 163;
+  --primary-light: rgba(55, 48, 163, 0.12);
   --secondary-color: #312e81;
   --accent-color: #d97706;
   --bg-primary: #f7f7f5;
@@ -199,19 +209,19 @@ body.light {
   --card-shadow: 0 1px 2px rgba(17, 24, 39, 0.04), 0 10px 24px -14px rgba(17, 24, 39, 0.08);
 }
 
-/* Signature Hero & Structural Surface Bands */
+/* Studio Hero & Section Backdrops */
 .pw-hero-backdrop {
   background-color: var(--bg-primary);
   background-image:
-    radial-gradient(ellipse 72% 58% at 86% 8%, rgba(var(--primary-color-rgb), 0.07) 0%, transparent 62%),
-    radial-gradient(ellipse 52% 48% at 12% 90%, rgba(217, 119, 6, 0.055) 0%, transparent 56%);
+    radial-gradient(ellipse 68% 52% at 88% 10%, rgba(var(--primary-color-rgb), 0.07) 0%, transparent 60%),
+    radial-gradient(ellipse 46% 42% at 8% 88%, rgba(var(--primary-color-rgb), 0.045) 0%, transparent 55%);
 }
 
 body.dark-mode .pw-hero-backdrop {
   background-color: var(--bg-primary);
   background-image:
-    radial-gradient(ellipse 72% 58% at 86% 8%, rgba(var(--primary-color-rgb), 0.13) 0%, transparent 62%),
-    radial-gradient(ellipse 52% 48% at 12% 90%, rgba(245, 180, 0, 0.05) 0%, transparent 56%);
+    radial-gradient(ellipse 68% 52% at 88% 10%, rgba(var(--primary-color-rgb), 0.13) 0%, transparent 60%),
+    radial-gradient(ellipse 46% 42% at 8% 88%, rgba(217, 119, 6, 0.07) 0%, transparent 55%);
 }
 
 .pw-section-band {

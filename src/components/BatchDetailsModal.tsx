@@ -597,10 +597,10 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex h-[100dvh] w-full flex-col overflow-hidden bg-[var(--bg-primary)] text-[var(--text-primary)]">
-      {/* 1. PW-Style Compact Top Header Bar */}
-      <div className="shrink-0 border-b border-[var(--card-border)] bg-[var(--card-bg)]">
-        <div className="flex h-14 items-center justify-between gap-2 px-3 sm:px-6">
-          <div className="flex items-center gap-2 min-w-0 flex-1">
+      {/* 1. Crisp Batch Workspace Header + Tab Strip */}
+      <div className="shrink-0 bg-[var(--card-bg)] border-b border-[var(--card-border)]">
+        <div className="flex h-14 sm:h-16 items-center justify-between gap-2 px-3 sm:px-6 border-b border-[var(--card-border)]/70 bg-[var(--card-bg)] text-[var(--text-primary)]">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <button
               type="button"
               onClick={handleBackNavigation}
@@ -610,15 +610,24 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
               <ChevronLeft className="h-5 w-5" />
             </button>
 
-            <h2 className="font-['Sora'] text-sm sm:text-base font-extrabold text-[var(--text-primary)] truncate">
-              {folderNav.selectedTopic
-                ? folderNav.selectedTopic.name
-                : folderNav.selectedSubject
-                  ? folderNav.selectedSubject.subject
-                  : showNoticesView
-                    ? 'Notices & Announcements'
-                    : batch.name}
-            </h2>
+            <div className="min-w-0 flex-1">
+              <h2 className="font-display text-sm sm:text-base font-bold truncate text-[var(--text-primary)]">
+                {folderNav.selectedTopic
+                  ? folderNav.selectedTopic.name
+                  : folderNav.selectedSubject
+                    ? folderNav.selectedSubject.subject
+                    : showNoticesView
+                      ? 'Notices & Announcements'
+                      : batch.name}
+              </h2>
+              {atRootLevel && (batch.exam || batch.class) && (
+                <p className="text-[11px] font-medium text-[var(--text-secondary)] truncate">
+                  {[batch.exam, batch.class ? `Class ${batch.class}` : '', batch.language]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              )}
+            </div>
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
@@ -626,7 +635,7 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
               <button
                 type="button"
                 onClick={() => onToggleEnroll(batch.batch_id)}
-                className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 text-[11px] font-extrabold text-emerald-500 hover:bg-emerald-500/25 transition whitespace-nowrap"
+                className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/35 px-2.5 py-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/25 transition whitespace-nowrap"
                 title="Enrolled in this batch (tap to unenroll)"
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />
@@ -634,8 +643,8 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
               </button>
             )}
 
-            <div className="flex items-center gap-1.5 px-2 py-1 text-xs font-extrabold text-[var(--text-primary)] tabular-nums">
-              <Gem className="h-3.5 w-3.5 text-indigo-400" />
+            <div className="flex items-center gap-1.5 px-2 py-1 text-xs font-bold tabular-nums text-[var(--text-primary)]">
+              <Gem className="h-3.5 w-3.5 text-[var(--primary-color)]" />
               <span className="font-mono">
                 {batchMetrics.xp > 0 ? batchMetrics.xp : overallMetrics.xp} XP
               </span>
@@ -644,7 +653,7 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
             <button
               type="button"
               onClick={handleShare}
-              className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)] hover:text-emerald-400 transition"
+              className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)] hover:text-emerald-500 transition"
               title="Share Batch Link"
             >
               <Share2 className="h-4 w-4" />
@@ -656,7 +665,7 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
               className={`flex h-9 w-9 items-center justify-center rounded-full transition ${
                 isFavorite
                   ? 'bg-pink-500/15 text-pink-500'
-                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)] hover:text-pink-400'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)] hover:text-pink-500'
               }`}
               title={isFavorite ? 'Remove Favorite' : 'Add to Favorites'}
             >
@@ -678,7 +687,7 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
             >
               <Bell className="h-4 w-4" />
               {announcements.length > 0 && (
-                <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--primary-color)] px-1 font-mono text-[10px] font-extrabold text-white">
+                <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--primary-color)] px-1 font-mono text-[10px] font-bold text-white">
                   {announcements.length > 9 ? '9+' : announcements.length}
                 </span>
               )}
@@ -687,7 +696,7 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="hidden sm:flex h-9 w-9 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-red-500/15 hover:text-red-400 transition"
+              className="hidden sm:flex h-9 w-9 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-red-500/15 hover:text-red-500 transition"
               title="Close Batch"
             >
               <X className="h-4 w-4" />

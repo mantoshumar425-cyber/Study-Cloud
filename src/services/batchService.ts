@@ -1191,8 +1191,9 @@ export function prefetchPwQuiz(params: PwQuizStartParams): void {
 // ---------- Khazana Explorer ----------
 const khazanaOverviewCache = new Map<string, any>();
 
-export async function fetchKhazanaPrograms(): Promise<KhazanaProgramSummary[]> {
-  const res = await fetch('/api/khazana/programs', { headers: getPwRequestHeaders() });
+export async function fetchKhazanaPrograms(query?: string): Promise<KhazanaProgramSummary[]> {
+  const qs = query?.trim() ? `?q=${encodeURIComponent(query.trim())}` : '';
+  const res = await fetch(`/api/khazana/programs${qs}`, { headers: getPwRequestHeaders() });
   const json = await safeReadJson<{ programs?: KhazanaProgramSummary[] }>(
     res,
     'Failed to load Khazana programs'

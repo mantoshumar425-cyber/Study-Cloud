@@ -58,14 +58,14 @@ export const Header: React.FC<HeaderProps> = ({
     .toUpperCase();
 
   return (
-    <header className="sticky top-0 z-30 w-full border-b border-[var(--card-border)] bg-[var(--bg-primary)]/92 backdrop-blur-xl transition-colors">
-      <div className="mx-auto flex h-14 sm:h-16 max-w-7xl items-center justify-between gap-6 sm:gap-8 px-4 sm:px-6 lg:px-8">
+    <header className="sticky top-0 z-30 w-full border-b border-[var(--card-border)]/80 bg-[var(--bg-primary)]/92 backdrop-blur-xl transition-colors">
+      <div className="mx-auto flex h-14 sm:h-16 max-w-7xl items-center justify-between gap-4 sm:gap-8 px-4 sm:px-6 lg:px-8">
         {/* Zone 1: Workspace Drawer Trigger + Single-Line Brand Mark */}
         <div className="flex items-center gap-3 shrink-0">
           <button
             type="button"
             onClick={onOpenMobileSidebar}
-            className="relative flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--card-border)] bg-[var(--card-bg)] text-[var(--text-primary)] hover:border-[var(--primary-color)]/60 transition shrink-0"
+            className="relative flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--card-border)] bg-[var(--card-bg)] text-[var(--text-primary)] hover:border-[var(--primary-color)]/60 hover:text-[var(--primary-color)] transition shrink-0"
             title="Open All Workspace Tools & Portals"
             aria-label="Open Workspace Menu"
           >
@@ -96,7 +96,7 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         {/* Zone 2: Clean 5-Link Primary Navigation */}
-        <nav className="hidden md:flex items-center gap-7 text-[13.5px] font-medium">
+        <nav className="hidden md:flex items-center gap-6 text-[13.5px] font-medium">
           {primaryNavLinks.map((item) => {
             const isActive =
               item.id === 'institutes'
@@ -115,13 +115,19 @@ export const Header: React.FC<HeaderProps> = ({
                 onMouseEnter={() => prefetchTabResources(item.id)}
                 onFocus={() => prefetchTabResources(item.id)}
                 onClick={() => onTabChange(item.id)}
-                className={`whitespace-nowrap shrink-0 py-1.5 transition-colors border-b-2 ${
+                className={`relative whitespace-nowrap shrink-0 py-1.5 transition-colors ${
                   isActive
-                    ? 'border-[var(--primary-color)] text-[var(--primary-color)] font-semibold'
-                    : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    ? 'text-[var(--primary-color)] font-semibold'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 {item.label}
+                {isActive && (
+                  <span
+                    className="absolute inset-x-0 -bottom-[17px] h-[2px] rounded-full bg-[var(--primary-color)]"
+                    aria-hidden="true"
+                  />
+                )}
               </button>
             );
           })}
@@ -151,7 +157,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               onClick={openAuthModal}
-              className="sc-card-cta flex h-9 items-center gap-1.5 rounded-lg px-4 text-xs font-semibold shadow-sm transition whitespace-nowrap shrink-0"
+              className="sc-card-cta flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold shadow-sm transition whitespace-nowrap shrink-0"
               title="Login / Register on Study Cloud"
             >
               <LogIn className="h-3.5 w-3.5" />

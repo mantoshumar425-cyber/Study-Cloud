@@ -68,6 +68,7 @@ import { HomeQuickToolsSection } from './components/HomeQuickToolsSection';
 import { InstituteLockGate } from './components/InstituteLockGate';
 import { VideoPlayerView, type ActiveLectureInput } from './components/VideoPlayerView';
 import { LectureDownloadCenter } from './components/LectureDownloadCenter';
+import { InfinityAdGateModal } from './components/InfinityAdGateModal';
 import {
   isInstituteUnlocked,
   subscribeInstituteLock,
@@ -85,98 +86,113 @@ import {
   subscribeOfflineVault,
 } from './services/offlineLectureDb';
 
+// Resilient dynamic import wrapper: retries transient network/server-restart module fetches before propagating
+function lazyWithRetry<T extends React.ComponentType<any>>(
+  factory: () => Promise<{ default: T }>
+) {
+  return lazy(async () => {
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        return await factory();
+      } catch (err) {
+        lastError = err;
+        await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
+      }
+    }
+    throw lastError;
+  });
+}
+
 // Route-level & heavy modal code splitting for world-class initial boot speed
-const BatchDetailsModal = lazy(() =>
+const BatchDetailsModal = lazyWithRetry(() =>
   import('./components/BatchDetailsModal').then((m) => ({ default: m.BatchDetailsModal }))
 );
-const ThemeModal = lazy(() =>
+const ThemeModal = lazyWithRetry(() =>
   import('./components/ThemeModal').then((m) => ({ default: m.ThemeModal }))
 );
-const AboutModal = lazy(() =>
+const AboutModal = lazyWithRetry(() =>
   import('./components/AboutModal').then((m) => ({ default: m.AboutModal }))
 );
-const AddBatchModal = lazy(() =>
+const AddBatchModal = lazyWithRetry(() =>
   import('./components/AddBatchModal').then((m) => ({ default: m.AddBatchModal }))
 );
-const FavoritesView = lazy(() =>
+const FavoritesView = lazyWithRetry(() =>
   import('./components/FavoritesView').then((m) => ({ default: m.FavoritesView }))
 );
-const WatchHistoryView = lazy(() =>
+const WatchHistoryView = lazyWithRetry(() =>
   import('./components/WatchHistoryView').then((m) => ({ default: m.WatchHistoryView }))
 );
-const SettingsView = lazy(() =>
+const SettingsView = lazyWithRetry(() =>
   import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
 );
-const KhazanaExplorer = lazy(() =>
+const KhazanaExplorer = lazyWithRetry(() =>
   import('./components/KhazanaExplorer').then((m) => ({ default: m.KhazanaExplorer }))
 );
-const PiView = lazy(() =>
+const PiView = lazyWithRetry(() =>
   import('./components/PiView').then((m) => ({ default: m.PiView }))
 );
-const CommunityView = lazy(() =>
+const CommunityView = lazyWithRetry(() =>
   import('./components/CommunityView').then((m) => ({ default: m.CommunityView }))
 );
-const TestView = lazy(() =>
+const TestView = lazyWithRetry(() =>
   import('./components/TestView').then((m) => ({ default: m.TestView }))
 );
-const LeaderboardView = lazy(() =>
+const LeaderboardView = lazyWithRetry(() =>
   import('./components/LeaderboardView').then((m) => ({ default: m.LeaderboardView }))
 );
-const DownloadsView = lazy(() =>
+const DownloadsView = lazyWithRetry(() =>
   import('./components/DownloadsView').then((m) => ({ default: m.DownloadsView }))
 );
-const ShareWebsiteModal = lazy(() =>
+const ShareWebsiteModal = lazyWithRetry(() =>
   import('./components/ShareWebsiteModal').then((m) => ({ default: m.ShareWebsiteModal }))
 );
-const PdfViewerModal = lazy(() =>
+const PdfViewerModal = lazyWithRetry(() =>
   import('./components/PdfViewerModal').then((m) => ({ default: m.PdfViewerModal }))
 );
-const StudyAiPanel = lazy(() =>
+const StudyAiPanel = lazyWithRetry(() =>
   import('./components/StudyAiPanel').then((m) => ({ default: m.StudyAiPanel }))
 );
-const DashboardView = lazy(() =>
+const DashboardView = lazyWithRetry(() =>
   import('./components/DashboardView').then((m) => ({ default: m.DashboardView }))
 );
-const DppView = lazy(() =>
+const DppView = lazyWithRetry(() =>
   import('./components/DppView').then((m) => ({ default: m.DppView }))
 );
-const DoubtSolvingView = lazy(() =>
+const DoubtSolvingView = lazyWithRetry(() =>
   import('./components/DoubtSolvingView').then((m) => ({ default: m.DoubtSolvingView }))
 );
-const NotificationsView = lazy(() =>
+const NotificationsView = lazyWithRetry(() =>
   import('./components/NotificationsView').then((m) => ({ default: m.NotificationsView }))
 );
-const ProfileView = lazy(() =>
+const ProfileView = lazyWithRetry(() =>
   import('./components/ProfileView').then((m) => ({ default: m.ProfileView }))
 );
-const StoreCartView = lazy(() =>
+const StoreCartView = lazyWithRetry(() =>
   import('./components/StoreCartView').then((m) => ({ default: m.StoreCartView }))
 );
-const AdminDashboardView = lazy(() =>
+const AdminDashboardView = lazyWithRetry(() =>
   import('./components/AdminDashboardView').then((m) => ({ default: m.AdminDashboardView }))
 );
-const InfinityAdGateModal = lazy(() =>
-  import('./components/InfinityAdGateModal').then((m) => ({ default: m.InfinityAdGateModal }))
-);
-const BooksLibraryView = lazy(() =>
+const BooksLibraryView = lazyWithRetry(() =>
   import('./components/BooksLibraryView').then((m) => ({ default: m.BooksLibraryView }))
 );
-const InstitutesHubView = lazy(() =>
+const InstitutesHubView = lazyWithRetry(() =>
   import('./components/InstitutesHubView').then((m) => ({ default: m.InstitutesHubView }))
 );
-const NextToppersView = lazy(() =>
+const NextToppersView = lazyWithRetry(() =>
   import('./components/NextToppersView').then((m) => ({ default: m.NextToppersView }))
 );
-const PwMirrorView = lazy(() =>
+const PwMirrorView = lazyWithRetry(() =>
   import('./components/PwMirrorView').then((m) => ({ default: m.PwMirrorView }))
 );
-const SelectionWayView = lazy(() =>
+const SelectionWayView = lazyWithRetry(() =>
   import('./components/SelectionWayView').then((m) => ({ default: m.SelectionWayView }))
 );
-const InstitutePortalView = lazy(() =>
+const InstitutePortalView = lazyWithRetry(() =>
   import('./components/InstitutePortalView').then((m) => ({ default: m.InstitutePortalView }))
 );
-const LegalPoliciesView = lazy(() =>
+const LegalPoliciesView = lazyWithRetry(() =>
   import('./components/LegalPoliciesView').then((m) => ({ default: m.LegalPoliciesView }))
 );
 
@@ -982,61 +998,33 @@ export default function App() {
               />
             </div>
           ) : currentTab === 'khazana' ? (
-            /* VIEW 1D: KHAZANA LECTURE VAULT (INFINITY PRO AD UNLOCK) */
+            /* VIEW 1D: STUDYSTARK KHAZANA LECTURE VAULT (DIRECT ACCESS) */
             <div className="w-full px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
-              {!infinityUnlock.unlocked ? (
-                <div className="mx-auto max-w-2xl rounded-3xl border border-[#5A4BDA]/30 bg-[var(--card-bg)] p-6 sm:p-8 text-center shadow-lg space-y-5">
-                  <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-[#5A4BDA] to-amber-500 text-white shadow-md">
-                    <Crown className="h-8 w-8" />
-                  </div>
-                  <div className="space-y-2">
-                    <div className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500/15 px-3 py-1 text-xs font-extrabold text-amber-500">
-                      <Lock className="h-3.5 w-3.5" />
-                      <span>Infinity Pro Feature · Watch 1 Ad to Unlock</span>
-                    </div>
-                    <h2 className="font-['Sora'] text-xl sm:text-2xl font-extrabold text-[var(--text-primary)]">
-                      Unlock Khazana Recorded Faculty Archive
-                    </h2>
-                    <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed max-w-lg mx-auto">
-                      Khazana ke sabhi star faculty lectures aur chapter notes unlock karne ke liye ek chhota sponsor ad dekhein. Ek baar ad dekhne par 24 hours ke liye Infinity Pro free unlock ho jayega!
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowKhazanaAdGate(true)}
-                    className="inline-flex items-center justify-center gap-2 rounded-2xl bg-[#5A4BDA] hover:bg-[#4B3CC4] px-6 py-3.5 text-sm font-extrabold text-white shadow-lg transition whitespace-nowrap"
-                  >
-                    <Play className="h-4 w-4 fill-current" />
-                    <span>Watch Ad &amp; Unlock Khazana Free</span>
-                  </button>
-                </div>
-              ) : (
-                <KhazanaExplorer
-                  adventureState={adventureState}
-                  onToggleLectureComplete={(params) => setAdventureState(toggleLectureCompleted(params))}
-                  onPlayLecture={(lec) => {
-                    setActiveLecture({
-                      batchId: lec.batchId,
-                      batchName: lec.batchName,
-                      programId: lec.programId,
-                      subjectId: lec.subjectId,
-                      subjectName: lec.subjectName,
-                      topicId: lec.topicId,
-                      topicName: lec.topicName,
-                      videoId: lec.videoId,
-                      findKey: lec.findKey,
-                      videoDetailsId: lec.videoDetailsId,
-                      typeId: lec.typeId,
-                      title: lec.title,
-                      videoImg: lec.videoImg,
-                      videoType: lec.videoType,
-                      playType: lec.playType,
-                      rawVideoUrl: lec.rawVideoUrl,
-                    });
-                    handleRefreshHistory();
-                  }}
-                />
-              )}
+              <KhazanaExplorer
+                adventureState={adventureState}
+                onToggleLectureComplete={(params) => setAdventureState(toggleLectureCompleted(params))}
+                onPlayLecture={(lec) => {
+                  setActiveLecture({
+                    batchId: lec.batchId,
+                    batchName: lec.batchName,
+                    programId: lec.programId,
+                    subjectId: lec.subjectId,
+                    subjectName: lec.subjectName,
+                    topicId: lec.topicId,
+                    topicName: lec.topicName,
+                    videoId: lec.videoId,
+                    findKey: lec.findKey,
+                    videoDetailsId: lec.videoDetailsId,
+                    typeId: lec.typeId,
+                    title: lec.title,
+                    videoImg: lec.videoImg,
+                    videoType: lec.videoType,
+                    playType: lec.playType,
+                    rawVideoUrl: lec.rawVideoUrl,
+                  });
+                  handleRefreshHistory();
+                }}
+              />
             </div>
           ) : currentTab === 'downloads' ? (
           /* VIEW 1E: IN-APP OFFLINE DOWNLOADS VAULT */
@@ -1104,32 +1092,31 @@ export default function App() {
             />
           </div>
         ) : (
-          /* VIEW 5: STUDY CLOUD RE-ARCHITECTED HOME & SPLIT CATALOG */
+          /* VIEW 5: CLEAN STUDIO HOME */
           <div className="w-full">
-            {/* Band 1: Centered Atelier Command Hero & Stream Switcher */}
-            <section className="pw-hero-backdrop border-b border-[var(--card-border)] py-8 sm:py-12">
-              <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 space-y-7">
-                {/* Centered Display Header */}
-                <div className="mx-auto max-w-3xl text-center space-y-3.5">
-                  <p className="text-xs sm:text-sm font-semibold tracking-wide text-[var(--primary-color)]">
-                    Study Cloud · Complete Free Academic Workspace
+            {/* Band 1: Clean Studio Hero + Centered Search & Goal Bar */}
+            <section className="pw-hero-backdrop border-b border-[var(--card-border)]/70 py-8 sm:py-11">
+              <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 space-y-6">
+                <div className="mx-auto max-w-3xl text-center space-y-3">
+                  <p className="text-xs font-semibold tracking-wide text-[var(--primary-color)] uppercase">
+                    Study Cloud · Free Academic Portal
                   </p>
                   <h1
-                    className="font-display font-extrabold tracking-[-0.03em] text-[var(--text-primary)] leading-[1.06]"
-                    style={{ fontSize: 'clamp(2.1rem, 4.2vw, 3.35rem)', textWrap: 'balance' }}
+                    className="font-display font-bold tracking-[-0.03em] text-[var(--text-primary)] leading-[1.08]"
+                    style={{ fontSize: 'clamp(1.85rem, 3.6vw, 2.85rem)', textWrap: 'balance' }}
                   >
                     Master Every Exam Across{' '}
                     <span className="text-[var(--primary-color)] tabular-nums">18,000+</span> Batches
                   </h1>
-                  <p className="text-sm sm:text-base text-[var(--text-secondary)] max-w-2xl mx-auto leading-relaxed">
-                    Instant HD streaming for JEE, NEET, Class 9–12 Boards, Vidyapeeth &amp; UPSC with
-                    Khazana lectures, Pi OTT channels, Daily DPPs, and rapid CBT Mock Tests.
+                  <p className="text-sm sm:text-[15px] text-[var(--text-secondary)] max-w-2xl mx-auto leading-relaxed">
+                    Stream JEE, NEET, Class 9–12 Boards, Vidyapeeth &amp; UPSC lectures with
+                    Khazana archive, Pi OTT channels, Daily DPPs, and rapid CBT Mock Tests.
                   </p>
                 </div>
 
-                {/* Centered Command Search + Class/Medium Selector */}
-                <div className="mx-auto max-w-3xl space-y-2.5">
-                  <div className="relative z-30 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                {/* Unified Search + Target Class / Medium Strip */}
+                <div className="relative z-30 mx-auto max-w-4xl">
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
                     <div className="relative flex-1">
                       <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--text-tertiary)]" />
                       <input
@@ -1148,7 +1135,7 @@ export default function App() {
                           setDisplayCount(36);
                         }}
                         placeholder="Search batches, exams (JEE, NEET, UPSC), teachers, or class..."
-                        className="h-12 w-full rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] pl-10 pr-10 text-xs sm:text-sm font-medium text-[var(--text-primary)] placeholder-[var(--text-tertiary)] shadow-sm focus:border-[var(--primary-color)] focus:outline-none focus:ring-2 focus:ring-[var(--primary-color)]/20 transition"
+                        className="h-11 sm:h-12 w-full rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] pl-10 pr-10 text-xs sm:text-sm font-medium text-[var(--text-primary)] placeholder-[var(--text-tertiary)] shadow-sm focus:border-[var(--primary-color)] focus:outline-none focus:ring-2 focus:ring-[var(--primary-color)]/15 transition"
                       />
                       {searchQuery && (
                         <button
@@ -1186,7 +1173,7 @@ export default function App() {
                                     className="h-9 w-12 shrink-0 rounded-md object-cover bg-[var(--bg-tertiary)]"
                                   />
                                 ) : (
-                                  <div className="flex h-9 w-12 shrink-0 items-center justify-center rounded-md bg-[var(--primary-color)]/10 text-[var(--primary-color)]">
+                                  <div className="flex h-9 w-12 shrink-0 items-center justify-center rounded-md bg-[var(--primary-color)]/12 text-[var(--primary-color)]">
                                     <GraduationCap className="h-4 w-4" />
                                   </div>
                                 )}
@@ -1214,7 +1201,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setIsGoalPickerOpen((prev) => !prev)}
-                      className="flex h-12 items-center justify-between sm:justify-center gap-2 rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] px-4 text-xs font-semibold text-[var(--text-primary)] shadow-sm hover:border-[var(--primary-color)]/60 transition whitespace-nowrap shrink-0"
+                      className="flex h-11 sm:h-12 items-center justify-between sm:justify-center gap-2 rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] px-3.5 text-xs font-semibold text-[var(--text-primary)] shadow-sm hover:border-[var(--primary-color)]/60 transition whitespace-nowrap shrink-0"
                     >
                       <Users className="h-4 w-4 text-[var(--primary-color)] shrink-0" />
                       <span className="max-w-[180px] truncate">{activeGoalLabel}</span>
@@ -1227,7 +1214,7 @@ export default function App() {
                   </div>
 
                   {isGoalPickerOpen && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] p-3 shadow-sm">
+                    <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] p-3 shadow-sm">
                       <select
                         aria-label="Class or target"
                         value={selectedClass}
@@ -1262,8 +1249,8 @@ export default function App() {
                   )}
                 </div>
 
-                {/* Centered Scrollable Stream Switcher Rail */}
-                <div className="flex items-center justify-start lg:justify-center gap-2 overflow-x-auto pb-1 scrollbar-hide">
+                {/* Clean Stream Tabs Strip */}
+                <div className="flex items-center gap-2 overflow-x-auto pb-0.5 scrollbar-hide">
                   {categories.map((cat) => {
                     const isActive = activeCategory === cat.id;
                     const Icon = cat.icon || GraduationCap;
@@ -1281,7 +1268,7 @@ export default function App() {
                         className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition whitespace-nowrap shrink-0 ${
                           isActive
                             ? 'border-[var(--primary-color)] bg-[var(--primary-color)] text-white shadow-sm'
-                            : 'border-[var(--card-border)] bg-[var(--card-bg)] text-[var(--text-secondary)] hover:border-[var(--primary-color)]/60 hover:text-[var(--text-primary)]'
+                            : 'border-[var(--card-border)] bg-[var(--card-bg)] text-[var(--text-secondary)] hover:border-[var(--primary-color)]/60 hover:text-[var(--primary-color)]'
                         }`}
                       >
                         <Icon className="h-3.5 w-3.5 shrink-0" />
@@ -1300,110 +1287,75 @@ export default function App() {
                   })}
                 </div>
 
-                {/* Compact Workspace Utility Strip */}
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      document
-                        .getElementById('batches-catalog')
-                        ?.scrollIntoView({ behavior: 'smooth' });
-                    }}
-                    className="sc-card-cta inline-flex h-9 items-center gap-1.5 rounded-lg px-4 text-xs font-semibold shadow-sm transition whitespace-nowrap"
-                  >
-                    <span>Browse Catalog</span>
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => navigateToTab('ai-guru')}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--primary-color)]/30 bg-[var(--primary-color)]/10 px-3.5 text-xs font-semibold text-[var(--primary-color)] hover:bg-[var(--primary-color)] hover:text-white transition whitespace-nowrap"
-                  >
-                    <Bot className="h-3.5 w-3.5" />
-                    <span>AI Guru</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => navigateToTab('leaderboard')}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--card-border)] bg-[var(--card-bg)] px-3 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--primary-color)]/60 transition whitespace-nowrap tabular-nums"
-                  >
-                    <Trophy className="h-3.5 w-3.5 text-amber-500" />
-                    <span>{adventureMetrics.xp} XP</span>
-                    <span aria-hidden="true" className="text-[var(--text-tertiary)]">·</span>
-                    <Flame className="h-3.5 w-3.5 text-orange-500" />
-                    <span>{adventureMetrics.currentStreak}d</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => navigateToTab('downloads')}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--card-border)] bg-[var(--card-bg)] px-3 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--primary-color)]/60 transition whitespace-nowrap tabular-nums"
-                  >
-                    <FolderDown className="h-3.5 w-3.5 text-[var(--primary-color)]" />
-                    <span>Offline ({downloadsCount})</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => navigateToTab('notifications')}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--card-border)] bg-[var(--card-bg)] px-3 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--primary-color)]/60 transition whitespace-nowrap tabular-nums"
-                  >
-                    <Bell className="h-3.5 w-3.5 text-[var(--primary-color)]" />
-                    <span>Alerts{unreadNotifications > 0 ? ` (${unreadNotifications})` : ''}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsThemeModalOpen(true)}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--card-border)] bg-[var(--card-bg)] px-3 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--primary-color)]/60 transition whitespace-nowrap"
-                  >
-                    <Palette className="h-3.5 w-3.5 text-[var(--primary-color)]" />
-                    <span>Theme</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await clearBatchCatalogCache();
-                      await loadBatches();
-                    }}
-                    disabled={isLoadingBatches}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--card-border)] bg-[var(--card-bg)] px-3 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--primary-color)]/60 transition whitespace-nowrap disabled:opacity-60"
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 text-[var(--primary-color)] ${isLoadingBatches ? 'animate-spin' : ''}`} />
-                    <span>{isLoadingBatches ? 'Syncing...' : 'Sync'}</span>
-                  </button>
-                </div>
+                {/* Compact Workspace Controls & Quick Actions Strip */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--card-border)]/70">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => navigateToTab('leaderboard')}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--card-border)] bg-[var(--card-bg)] px-3 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--primary-color)]/60 transition whitespace-nowrap tabular-nums"
+                    >
+                      <Trophy className="h-3.5 w-3.5 text-amber-500" />
+                      <span>{adventureMetrics.xp} XP</span>
+                      <span aria-hidden="true" className="text-[var(--text-tertiary)]">·</span>
+                      <Flame className="h-3.5 w-3.5 text-orange-500" />
+                      <span>{adventureMetrics.currentStreak}d</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigateToTab('downloads')}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--card-border)] bg-[var(--card-bg)] px-3 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--primary-color)]/60 transition whitespace-nowrap tabular-nums"
+                    >
+                      <FolderDown className="h-3.5 w-3.5 text-[var(--primary-color)]" />
+                      <span>Downloads ({downloadsCount})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigateToTab('notifications')}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--card-border)] bg-[var(--card-bg)] px-3 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--primary-color)]/60 transition whitespace-nowrap tabular-nums"
+                    >
+                      <Bell className="h-3.5 w-3.5 text-[var(--primary-color)]" />
+                      <span>Notices{unreadNotifications > 0 ? ` (${unreadNotifications})` : ''}</span>
+                    </button>
+                  </div>
 
-                {/* Hairline 4-Column Platform Metrics Bar */}
-                <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-[var(--card-border)] rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] shadow-[var(--card-shadow)]">
-                  <div className="px-5 py-3.5 text-center sm:text-left">
-                    <div className="font-display text-xl sm:text-2xl font-bold text-[var(--primary-color)] tabular-nums">
-                      18,000+
-                    </div>
-                    <div className="text-xs font-medium text-[var(--text-secondary)]">
-                      Live &amp; Recorded Batches
-                    </div>
-                  </div>
-                  <div className="px-5 py-3.5 text-center sm:text-left">
-                    <div className="font-display text-xl sm:text-2xl font-bold text-[var(--text-primary)] tabular-nums">
-                      4,760+
-                    </div>
-                    <div className="text-xs font-medium text-[var(--text-secondary)]">
-                      Free Books, Modules &amp; PYQs
-                    </div>
-                  </div>
-                  <div className="px-5 py-3.5 text-center sm:text-left">
-                    <div className="font-display text-xl sm:text-2xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
-                      100% Free
-                    </div>
-                    <div className="text-xs font-medium text-[var(--text-secondary)]">
-                      PDF Notes, DPPs &amp; CBT Tests
-                    </div>
-                  </div>
-                  <div className="px-5 py-3.5 text-center sm:text-left">
-                    <div className="font-display text-xl sm:text-2xl font-bold text-[var(--text-primary)] tabular-nums">
-                      24×7 AI
-                    </div>
-                    <div className="text-xs font-medium text-[var(--text-secondary)]">
-                      Instant Doubt Solving Support
-                    </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsThemeModalOpen(true)}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--card-border)] bg-[var(--card-bg)] px-3 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--primary-color)]/60 transition whitespace-nowrap"
+                    >
+                      <Palette className="h-3.5 w-3.5 text-[var(--primary-color)]" />
+                      <span>Theme</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await clearBatchCatalogCache();
+                        await loadBatches();
+                      }}
+                      disabled={isLoadingBatches}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--card-border)] bg-[var(--card-bg)] px-3 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--primary-color)]/60 transition whitespace-nowrap disabled:opacity-60"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 text-[var(--primary-color)] ${isLoadingBatches ? 'animate-spin' : ''}`} />
+                      <span>{isLoadingBatches ? 'Syncing...' : 'Sync'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigateToTab('khazana')}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--card-border)] bg-[var(--card-bg)] px-3 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--primary-color)]/60 transition whitespace-nowrap"
+                    >
+                      <Gem className="h-3.5 w-3.5 text-amber-500" />
+                      <span>Khazana</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigateToTab('ai-guru')}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--primary-color)] px-3 text-xs font-semibold text-white shadow-sm hover:opacity-95 transition whitespace-nowrap"
+                    >
+                      <Bot className="h-3.5 w-3.5" />
+                      <span>AI Guru</span>
+                    </button>
                   </div>
                 </div>
               </div>
@@ -1732,42 +1684,42 @@ export default function App() {
                     {
                       tab: 'dpp' as NavTab,
                       icon: BookOpenCheck,
-                      tint: 'bg-[var(--primary-color)]/10 text-[var(--primary-color)]',
+                      tint: 'bg-[var(--primary-color)]/12 text-[var(--primary-color)]',
                       title: 'Daily DPP Sheets',
                       desc: 'Objective & subjective practice sheets with instant checks.',
                     },
                     {
                       tab: 'books' as NavTab,
                       icon: LibraryBig,
-                      tint: 'bg-sky-500/10 text-sky-600 dark:text-sky-400',
+                      tint: 'bg-sky-50 text-sky-600 dark:bg-sky-500/15 dark:text-sky-400',
                       title: 'Free Books & Modules',
                       desc: '4,760+ NCERTs, modules & chapter PYQ banks.',
                     },
                     {
                       tab: 'institutes' as NavTab,
                       icon: Building2,
-                      tint: 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400',
+                      tint: 'bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-400',
                       title: 'Institutes Learning Hub',
                       desc: 'Next Toppers, RWA, Selection Way, Unacademy & more.',
                     },
                     {
                       tab: 'test' as NavTab,
                       icon: ClipboardCheck,
-                      tint: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
+                      tint: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400',
                       title: 'CBT Mock Test Series',
                       desc: 'Timed NTA-pattern chapter tests & AI scorecards.',
                     },
                     {
                       tab: 'khazana' as NavTab,
                       icon: Gem,
-                      tint: 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
+                      tint: 'bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400',
                       title: 'Khazana Faculty Archive',
                       desc: 'Chapter-wise recorded series by senior faculty mentors.',
                     },
                     {
                       tab: 'pi' as NavTab,
                       icon: Sigma,
-                      tint: 'bg-[var(--primary-color)]/10 text-[var(--primary-color)]',
+                      tint: 'bg-[var(--primary-color)]/12 text-[var(--primary-color)]',
                       title: 'Pi Pro OTT Vault',
                       desc: 'Concept shorts, curated playlists & topic explainers.',
                     },
@@ -1778,13 +1730,13 @@ export default function App() {
                         key={item.tab}
                         type="button"
                         onClick={() => navigateToTab(item.tab)}
-                        className="group flex items-center gap-4 rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4 text-left shadow-[var(--card-shadow)] hover:border-[var(--primary-color)]/50 transition"
+                        className="group flex items-center gap-4 rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4 sm:p-5 text-left shadow-[var(--card-shadow)] hover:border-[var(--primary-color)]/60 hover:shadow-md transition"
                       >
                         <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${item.tint}`}>
                           <Icon className="h-5 w-5" />
                         </div>
                         <div className="min-w-0 flex-1">
-                          <h3 className="font-display text-sm sm:text-base font-bold text-[var(--text-primary)] truncate">
+                          <h3 className="font-display text-sm sm:text-base font-bold text-[var(--text-primary)] group-hover:text-[var(--primary-color)] transition truncate">
                             {item.title}
                           </h3>
                           <p className="mt-0.5 text-xs text-[var(--text-secondary)] line-clamp-1">
@@ -2019,6 +1971,19 @@ export default function App() {
       {/* Global In-Browser Lecture Download Center (Eager, z-[85]) */}
       <LectureDownloadCenter />
 
+      {/* Infinity Pro Ad Gate Modal (Eager, mounts only when opened) */}
+      {showKhazanaAdGate && (
+        <InfinityAdGateModal
+          open={showKhazanaAdGate}
+          featureLabel="Khazana Vault (Infinity Pro)"
+          onClose={() => setShowKhazanaAdGate(false)}
+          onUnlocked={(expiresAt) => {
+            setInfinityUnlock({ unlocked: true, expiresAt });
+            setShowKhazanaAdGate(false);
+          }}
+        />
+      )}
+
       {/* Lazy Secondary Modals */}
       <Suspense fallback={null}>
         {isAddBatchModalOpen && (
@@ -2046,16 +2011,6 @@ export default function App() {
         <PdfViewerModal />
 
         <AuthModal />
-
-        <InfinityAdGateModal
-          open={showKhazanaAdGate}
-          featureLabel="Khazana Vault (Infinity Pro)"
-          onClose={() => setShowKhazanaAdGate(false)}
-          onUnlocked={(expiresAt) => {
-            setInfinityUnlock({ unlocked: true, expiresAt });
-            setShowKhazanaAdGate(false);
-          }}
-        />
       </Suspense>
 
       {/* Draggable Floating AI Icon (Switches AI mentor automatically per branch) */}

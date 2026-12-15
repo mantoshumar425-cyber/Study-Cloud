@@ -70,7 +70,7 @@ export const BatchInfinityTab: React.FC<BatchInfinityTabProps> = ({
   infinityExpiresAt,
   onRequestUnlock,
 }) => {
-  if (infinitySubView === 'khazana' && infinityUnlocked) {
+  if (infinitySubView === 'khazana') {
     return (
       <div className="space-y-4">
         <button
@@ -181,7 +181,7 @@ export const BatchInfinityTab: React.FC<BatchInfinityTabProps> = ({
           </span>
         </div>
       ) : (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl border border-[#5A4BDA]/35 bg-gradient-to-r from-[#312E81] via-[#5A4BDA] to-[#4338CA] p-4 sm:p-5 text-white shadow-lg">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl border border-indigo-500/35 bg-gradient-to-r from-[#312E81] via-[#3730A3] to-[#4338CA] p-4 sm:p-5 text-white shadow-lg">
           <div className="space-y-1 min-w-0">
             <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-amber-300">
               <Crown className="h-3.5 w-3.5" />
@@ -205,30 +205,28 @@ export const BatchInfinityTab: React.FC<BatchInfinityTabProps> = ({
         </div>
       )}
 
-      {/* 3 Stacked Feature Rows (Khazana, Complimentary Batches, Test Pass) */}
+      {/* 3 Stacked Infinity Offerings (Khazana, Complimentary Batches, Test Pass) */}
       <div className="space-y-3">
         <button
           type="button"
-          onClick={() => handleGatedAction('Khazana Lectures', () => onChangeSubView('khazana'))}
-          className="group flex w-full items-center gap-4 rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4 text-left shadow-sm transition hover:border-[var(--primary-color)]/60"
+          onClick={() => onChangeSubView('khazana')}
+          className="group flex w-full items-center gap-4 rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4 sm:p-5 text-left shadow-[var(--card-shadow)] transition hover:border-[var(--primary-color)]/60 hover:shadow-md"
         >
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-sky-500/25 bg-sky-500/10 text-sky-400">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600 dark:bg-sky-500/15 dark:text-sky-400">
             <Sparkles className="h-6 w-6" />
           </div>
           <div className="min-w-0 flex-1">
-            <h4 className="font-['Sora'] text-sm sm:text-base font-extrabold text-[var(--text-primary)] group-hover:text-[var(--primary-color)] transition">
+            <h4 className="font-display text-sm sm:text-base font-bold text-[var(--text-primary)] group-hover:text-[var(--primary-color)] transition">
               Khazana
             </h4>
             <p className="mt-0.5 text-xs text-[var(--text-secondary)] line-clamp-1">
-              Access to multiple lectures of PW faculty in recorded form
+              Access to multiple lectures of faculty in recorded form
             </p>
           </div>
-          {!infinityUnlocked && (
-            <span className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 px-2.5 py-1 text-[10px] font-extrabold text-amber-500 shrink-0 whitespace-nowrap">
-              <Lock className="h-3 w-3" /> Ad Unlock
-            </span>
-          )}
-          <ChevronRight className="h-5 w-5 shrink-0 text-[var(--text-secondary)] group-hover:translate-x-0.5 transition" />
+          <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 shrink-0 whitespace-nowrap">
+            Free Open
+          </span>
+          <ChevronRight className="h-5 w-5 shrink-0 text-[var(--text-tertiary)] group-hover:text-[var(--primary-color)] group-hover:translate-x-0.5 transition" />
         </button>
 
         <button
@@ -236,13 +234,13 @@ export const BatchInfinityTab: React.FC<BatchInfinityTabProps> = ({
           onClick={() =>
             handleGatedAction('Complimentary Batches', () => onChangeSubView('complimentary'))
           }
-          className="group flex w-full items-center gap-4 rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4 text-left shadow-sm transition hover:border-[var(--primary-color)]/60"
+          className="group flex w-full items-center gap-4 rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4 sm:p-5 text-left shadow-[var(--card-shadow)] transition hover:border-[var(--primary-color)]/60 hover:shadow-md"
         >
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-indigo-500/25 bg-indigo-500/10 text-indigo-400">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[var(--primary-color)]/12 text-[var(--primary-color)]">
             <Layers className="h-6 w-6" />
           </div>
           <div className="min-w-0 flex-1">
-            <h4 className="font-['Sora'] text-sm sm:text-base font-extrabold text-[var(--text-primary)] group-hover:text-[var(--primary-color)] transition">
+            <h4 className="font-display text-sm sm:text-base font-bold text-[var(--text-primary)] group-hover:text-[var(--primary-color)] transition">
               Complimentary Batches
             </h4>
             <p className="mt-0.5 text-xs text-[var(--text-secondary)] line-clamp-1">
@@ -252,23 +250,23 @@ export const BatchInfinityTab: React.FC<BatchInfinityTabProps> = ({
             </p>
           </div>
           {!infinityUnlocked && (
-            <span className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 px-2.5 py-1 text-[10px] font-extrabold text-amber-500 shrink-0 whitespace-nowrap">
+            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-600 dark:text-amber-400 shrink-0 whitespace-nowrap">
               <Lock className="h-3 w-3" /> Ad Unlock
             </span>
           )}
-          <ChevronRight className="h-5 w-5 shrink-0 text-[var(--text-secondary)] group-hover:translate-x-0.5 transition" />
+          <ChevronRight className="h-5 w-5 shrink-0 text-[var(--text-tertiary)] group-hover:text-[var(--primary-color)] group-hover:translate-x-0.5 transition" />
         </button>
 
         <button
           type="button"
           onClick={() => handleGatedAction('Infinity Test Pass', onOpenTestsTab)}
-          className="group flex w-full items-center gap-4 rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4 text-left shadow-sm transition hover:border-[var(--primary-color)]/60"
+          className="group flex w-full items-center gap-4 rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4 sm:p-5 text-left shadow-[var(--card-shadow)] transition hover:border-[var(--primary-color)]/60 hover:shadow-md"
         >
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-emerald-500/25 bg-emerald-500/10 text-emerald-400">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400">
             <ClipboardList className="h-6 w-6" />
           </div>
           <div className="min-w-0 flex-1">
-            <h4 className="font-['Sora'] text-sm sm:text-base font-extrabold text-[var(--text-primary)] group-hover:text-[var(--primary-color)] transition">
+            <h4 className="font-display text-sm sm:text-base font-bold text-[var(--text-primary)] group-hover:text-[var(--primary-color)] transition">
               Test Pass
             </h4>
             <p className="mt-0.5 text-xs text-[var(--text-secondary)] line-clamp-1">
@@ -276,11 +274,11 @@ export const BatchInfinityTab: React.FC<BatchInfinityTabProps> = ({
             </p>
           </div>
           {!infinityUnlocked && (
-            <span className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 px-2.5 py-1 text-[10px] font-extrabold text-amber-500 shrink-0 whitespace-nowrap">
+            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-600 dark:text-amber-400 shrink-0 whitespace-nowrap">
               <Lock className="h-3 w-3" /> Ad Unlock
             </span>
           )}
-          <ChevronRight className="h-5 w-5 shrink-0 text-[var(--text-secondary)] group-hover:translate-x-0.5 transition" />
+          <ChevronRight className="h-5 w-5 shrink-0 text-[var(--text-tertiary)] group-hover:text-[var(--primary-color)] group-hover:translate-x-0.5 transition" />
         </button>
       </div>
 
