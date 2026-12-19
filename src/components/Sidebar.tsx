@@ -38,10 +38,21 @@ import {
   Copyright,
   Info,
   RotateCw,
+  AlarmClock,
+  Gift,
+  Moon,
+  Sun,
+  LogOut,
+  FileText,
 } from 'lucide-react';
 import { NavTab, ThemeId } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 import { INSTITUTE_PORTALS } from '../data/institutePortals';
+import {
+  formatCountdown,
+  getStudyAlarmSnapshot,
+  subscribeStudyAlarm,
+} from '../services/studyAlarmService';
 import {
   getUnlockedPortalUrl,
   isInstituteUnlocked,
@@ -58,6 +69,7 @@ interface SidebarProps {
   onOpenAbout: () => void;
   onOpenShare?: () => void;
   onRefresh?: () => void;
+  onToggleDarkMode?: () => void;
   isRefreshing?: boolean;
   currentTheme: ThemeId;
   favoritesCount: number;
@@ -81,6 +93,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenAbout,
   onOpenShare,
   onRefresh,
+  onToggleDarkMode,
   isRefreshing = false,
   currentTheme,
   favoritesCount,
@@ -90,13 +103,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isMobileOpen,
   onCloseMobile,
 }) => {
-  const { isAdmin } = useAuth();
+  const { user, profile, isAdmin, otpSessionActive, logout, openAuthModal } = useAuth();
+  const isSignedIn = Boolean(user || otpSessionActive);
+  const displayName = profile?.displayName || user?.displayName || 'Student';
+  const isDarkTheme = currentTheme !== 'light' && currentTheme !== 'sandalwood' && currentTheme !== 'lavender-mist' && currentTheme !== 'sakura-blossom';
   const [institutesExpanded, setInstitutesExpanded] = useState(false);
   const [instUnlocked, setInstUnlocked] = useState(() => isInstituteUnlocked());
+  const [alarmSnap, setAlarmSnap] = useState(() => getStudyAlarmSnapshot());
 
   React.useEffect(() => {
     return subscribeInstituteLock(() => {
       setInstUnlocked(isInstituteUnlocked());
+    });
+  }, []);
+
+  React.useEffect(() => {
+    return subscribeStudyAlarm(() => {
+      setAlarmSnap(getStudyAlarmSnapshot());
     });
   }, []);
 
@@ -114,13 +137,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
     label: string;
     icon: React.ComponentType<{ className?: string }>;
   }> = [
+    { id: 'study', label: 'My Study Zone', icon: Compass },
     { id: 'batches', label: 'Explore Batches', icon: BookOpen },
     { id: 'dashboard', label: 'Student Dashboard', icon: LayoutDashboard },
+    { id: 'study-timer', label: 'Study Timer & Alarm', icon: AlarmClock },
     { id: 'ai-guru', label: 'AI Guru Mentor', icon: Bot },
     { id: 'pw-mirror', label: 'PW Backup Mirror', icon: Layers },
     { id: 'khazana', label: 'Khazana Vault', icon: Gem },
     { id: 'pi', label: 'Pi Pro OTT', icon: Sigma },
     { id: 'dpp', label: 'Daily DPP', icon: BookOpenCheck },
+    { id: 'pdf-bank', label: 'PDF Bank', icon: FileText },
     { id: 'books', label: 'Free Books', icon: LibraryBig },
     { id: 'test', label: 'CBT Test Series', icon: ClipboardCheck },
     { id: 'doubts', label: 'Doubt Center', icon: HelpCircle },
@@ -145,6 +171,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     icon: React.ComponentType<{ className?: string }>;
     count?: number;
   }> = [
+    { id: 'refer-earn', label: 'Refer & Share', icon: Gift },
     { id: 'notifications', label: 'Notifications', icon: Bell, count: unreadNotifications },
     { id: 'profile', label: 'My Profile', icon: User },
     { id: 'downloads', label: 'Download Junction', icon: Download, count: downloadsCount },
@@ -170,33 +197,82 @@ export const Sidebar: React.FC<SidebarProps> = ({
       />
 
       <aside className="relative z-10 flex h-full w-[310px] sm:w-[340px] max-w-[90vw] flex-col border-r border-[var(--card-border)] bg-[var(--bg-primary)] text-[var(--text-primary)] shadow-2xl select-none">
-        {/* Drawer Header */}
-        <div className="flex h-16 shrink-0 items-center justify-between border-b border-[var(--card-border)] px-4">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <img
-              src={STUDY_CLOUD_LOGO}
-              alt="Study Cloud"
-              className="h-8 w-8 shrink-0 rounded-lg object-cover ring-1 ring-[var(--card-border)]"
-            />
-            <div className="min-w-0">
-              <div className="font-display text-sm font-bold text-[var(--text-primary)] truncate">
-                Study Cloud Directory
+        {/* Drawer User Greeting Header */}
+        <div className="flex shrink-0 items-center justify-between border-b border-[var(--card-border)] px-4 py-4">
+          <button
+            type="button"
+            onClick={() => {
+              if (isSignedIn) {
+                handleNav('profile');
+              } else {
+                openAuthModal();
+                onCloseMobile();
+              }
+            }}
+            className="flex items-center gap-3 min-w-0 text-left group"
+          >
+            {user?.photoURL ? (
+              <img
+                src={user.photoURL}
+                alt={displayName}
+                referrerPolicy="no-referrer"
+                className="h-11 w-11 shrink-0 rounded-full object-cover ring-2 ring-[var(--primary-color)]/40"
+              />
+            ) : (
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--primary-color)]/15 font-display text-base font-bold text-[var(--primary-color)] ring-1 ring-[var(--primary-color)]/30">
+                {isSignedIn ? displayName[0]?.toUpperCase() || 'S' : <User className="h-5 w-5" />}
               </div>
-              <div className="text-[11px] text-[var(--text-tertiary)] truncate">
-                All Streams, Portals &amp; Tools
+            )}
+            <div className="min-w-0">
+              <div className="font-display text-base font-bold text-[var(--text-primary)] truncate">
+                {isSignedIn ? `Hi, ${displayName}` : 'Hi, Student'}
+              </div>
+              <div className="inline-flex items-center gap-0.5 text-xs font-semibold text-[var(--primary-color)] group-hover:underline">
+                <span>{isSignedIn ? 'View profile' : 'Login / Sign up'}</span>
+                <ChevronRight className="h-3.5 w-3.5" />
               </div>
             </div>
-          </div>
+          </button>
 
           <button
             type="button"
             onClick={onCloseMobile}
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition"
             aria-label="Close workspace directory"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
+
+        {/* Inline Dark Mode Toggle Switch */}
+        {onToggleDarkMode && (
+          <div className="flex shrink-0 items-center justify-between border-b border-[var(--card-border)] px-4 py-2.5 bg-[var(--bg-primary)]">
+            <div className="flex items-center gap-2.5 text-[13px] font-semibold text-[var(--text-primary)]">
+              {isDarkTheme ? (
+                <Moon className="h-4 w-4 text-indigo-400" />
+              ) : (
+                <Sun className="h-4 w-4 text-amber-500" />
+              )}
+              <span>Dark Mode</span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isDarkTheme}
+              aria-label="Toggle dark mode"
+              onClick={onToggleDarkMode}
+              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+                isDarkTheme ? 'bg-[var(--primary-color)]' : 'bg-slate-300 dark:bg-slate-700'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                  isDarkTheme ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+        )}
 
         {/* Quick Action Row */}
         <div className="grid grid-cols-4 gap-2 border-b border-[var(--card-border)] bg-[var(--bg-secondary)]/55 px-4 py-3">
@@ -285,6 +361,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       }`}
                     />
                     <span className="min-w-0 flex-1 whitespace-nowrap truncate">{item.label}</span>
+                    {item.id === 'study-timer' && alarmSnap.timer.isRunning && (
+                      <span className="font-mono tabular-nums text-[11px] font-bold text-[var(--primary-color)]">
+                        {formatCountdown(alarmSnap.timer.remainingSeconds)}
+                      </span>
+                    )}
+                    {item.id === 'study-timer' &&
+                      !alarmSnap.timer.isRunning &&
+                      alarmSnap.alarms.some((a) => a.enabled) && (
+                        <span className="h-2 w-2 shrink-0 rounded-full bg-amber-500" title="Alarm active" />
+                      )}
                     {isLockedItem && <Lock className="h-3.5 w-3.5 shrink-0 text-amber-500" />}
                   </button>
                 );
@@ -528,8 +614,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         </div>
 
-        {/* Bottom Adventure Summary */}
-        <div className="shrink-0 border-t border-[var(--card-border)] p-3 bg-[var(--bg-secondary)]/55">
+        {/* Bottom Adventure Summary & Footer */}
+        <div className="shrink-0 border-t border-[var(--card-border)] p-3 bg-[var(--bg-secondary)]/55 space-y-2">
           <button
             type="button"
             onClick={() => handleNav('leaderboard')}
@@ -554,6 +640,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </span>
             </div>
           </button>
+
+          {isSignedIn && (
+            <button
+              type="button"
+              onClick={() => {
+                onCloseMobile();
+                void logout();
+              }}
+              className="flex h-9 w-full items-center justify-center gap-2 rounded-xl border border-red-500/25 bg-red-500/8 text-xs font-bold text-red-600 dark:text-red-400 hover:bg-red-500/15 transition"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>Logout</span>
+            </button>
+          )}
+
+          <div className="text-center text-[10px] font-medium text-[var(--text-tertiary)] pt-0.5">
+            Study Cloud · Made with ♥ in India
+          </div>
         </div>
       </aside>
     </div>

@@ -194,6 +194,15 @@ export function toggleEnrolledBatch(batchId: string): AdventureState {
   return state;
 }
 
+export function enrollBatch(batchId: string): AdventureState {
+  const state = getAdventureState();
+  if (!state.enrolledBatchIds.includes(batchId)) {
+    state.enrolledBatchIds = [batchId, ...state.enrolledBatchIds];
+    saveAdventureState(state);
+  }
+  return state;
+}
+
 export function addCustomBatch(batch: BatchItem): AdventureState {
   const state = getAdventureState();
   const filteredCustom = state.customBatches.filter((b) => b.batch_id !== batch.batch_id);

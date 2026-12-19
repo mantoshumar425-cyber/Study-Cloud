@@ -389,6 +389,11 @@ export type FontStyleId =
   | 'mono';
 
 export type NavTab =
+  | 'study'
+  | 'weekly-schedule'
+  | 'refer-earn'
+  | 'batch-description'
+  | 'pdf-bank'
   | 'dashboard'
   | 'ai-guru'
   | 'batches'
@@ -412,6 +417,7 @@ export type NavTab =
   | 'inst-sachin-academy'
   | 'inst-unacademy'
   | 'dpp'
+  | 'study-timer'
   | 'community'
   | 'test'
   | 'doubts'

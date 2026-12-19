@@ -45,11 +45,11 @@ export const Header: React.FC<HeaderProps> = ({
   const { user, profile, openAuthModal } = useAuth();
 
   const primaryNavLinks: Array<{ id: NavTab; label: string }> = [
-    { id: 'batches', label: 'Explore' },
-    { id: 'dashboard', label: 'Dashboard' },
+    { id: 'study', label: 'Study' },
+    { id: 'batches', label: 'Batches' },
+    { id: 'downloads', label: 'Offline' },
     { id: 'pi', label: 'Pi OTT' },
     { id: 'test', label: 'Tests' },
-    { id: 'institutes', label: 'Institutes' },
   ];
 
   const initials = (profile?.displayName || user?.displayName || 'S')
@@ -80,7 +80,7 @@ export const Header: React.FC<HeaderProps> = ({
 
           <button
             type="button"
-            onClick={() => onTabChange('batches')}
+            onClick={() => onTabChange('study')}
             className="flex items-center gap-2.5 text-left transition hover:opacity-85 focus:outline-none whitespace-nowrap shrink-0"
             title="Study Cloud Home"
           >

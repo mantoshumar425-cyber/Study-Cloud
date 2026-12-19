@@ -55,6 +55,7 @@ import {
   resetAdventureProgress,
   syncLeaderboardScore,
   toggleEnrolledBatch,
+  enrollBatch,
   toggleLectureCompleted,
 } from './services/adventureService';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
@@ -70,6 +71,14 @@ import { InstituteLockGate } from './components/InstituteLockGate';
 import { VideoPlayerView, type ActiveLectureInput } from './components/VideoPlayerView';
 import { LectureDownloadCenter } from './components/LectureDownloadCenter';
 import { InfinityAdGateModal } from './components/InfinityAdGateModal';
+import { StudyAlarmRingingBanner, StudyTimerView } from './components/StudyTimerView';
+import { StudyZoneView } from './components/StudyZoneView';
+import { BatchSwitcherSheet } from './components/BatchSwitcherSheet';
+import { WeeklyScheduleView } from './components/WeeklyScheduleView';
+import { ReferAndEarnView } from './components/ReferAndEarnView';
+import { BatchDescriptionView } from './components/BatchDescriptionView';
+import { PdfBankView } from './components/PdfBankView';
+import { startStudyAlarmEngine } from './services/studyAlarmService';
 import {
   isInstituteUnlocked,
   subscribeInstituteLock,
@@ -218,9 +227,15 @@ function ViewLoadingSkeleton() {
 }
 
 const VALID_NAV_TABS: NavTab[] = [
+  'study',
+  'weekly-schedule',
+  'refer-earn',
+  'batch-description',
+  'pdf-bank',
   'dashboard',
   'ai-guru',
   'batches',
+  'study-timer',
   'next-toppers',
   'next-toppers-ai',
   'next-toppers-downloads',
@@ -259,14 +274,14 @@ const VALID_NAV_TABS: NavTab[] = [
 ];
 
 function getInitialNavTab(): NavTab {
-  if (typeof window === 'undefined') return 'batches';
+  if (typeof window === 'undefined') return 'study';
   try {
     const t = new URLSearchParams(window.location.search).get('tab') as NavTab | null;
     if (t && VALID_NAV_TABS.includes(t)) return t;
   } catch {
     // ignore
   }
-  return 'batches';
+  return 'study';
 }
 
 export default function App() {
@@ -306,6 +321,14 @@ export default function App() {
   const [infinityUnlock, setInfinityUnlock] = useState(() => getLocalInfinityUnlock());
   const [showKhazanaAdGate, setShowKhazanaAdGate] = useState(false);
   const [verifyBannerMsg, setVerifyBannerMsg] = useState<string | null>(null);
+  const [isBatchSwitcherOpen, setIsBatchSwitcherOpen] = useState(false);
+  const [activeBatchId, setActiveBatchId] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem('studycloud_active_batch_id_v1');
+    } catch {
+      return null;
+    }
+  });
 
   // Pagination for large 18k batch catalog
   const [displayCount, setDisplayCount] = useState(36);
@@ -358,11 +381,12 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Initialize theme, fixed typography, favorites, history, offline vault count, and controls
+  // Initialize theme, fixed typography, favorites, history, offline vault count, and study alarm engine
   useEffect(() => {
     const savedTheme = getStoredTheme();
     setCurrentTheme(savedTheme);
     setStoredTheme(savedTheme);
+    startStudyAlarmEngine();
 
     // Enforce locked clean typography across sessions
     document.documentElement.style.fontSize = '16px';
@@ -739,6 +763,25 @@ export default function App() {
     );
   }, [filteredBatches, allBatches]);
 
+  const activeStudyBatch = useMemo(() => {
+    const pool = [...myBatches, ...favoriteBatchItems, ...allBatches];
+    if (activeBatchId) {
+      const exact = pool.find((b) => b.batch_id === activeBatchId);
+      if (exact) return exact;
+    }
+    return myBatches[0] || favoriteBatchItems[0] || allBatches[0] || null;
+  }, [activeBatchId, myBatches, favoriteBatchItems, allBatches]);
+
+  const handleConfirmStudyBatch = (batch: BatchItem) => {
+    setActiveBatchId(batch.batch_id);
+    try {
+      localStorage.setItem('studycloud_active_batch_id_v1', batch.batch_id);
+    } catch {
+      // ignore
+    }
+    setAdventureState(enrollBatch(batch.batch_id));
+  };
+
   return (
     <div className="min-h-screen flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] transition-colors">
       {/* Universal Slide-Over Workspace Directory Drawer */}
@@ -751,6 +794,14 @@ export default function App() {
         onRefresh={async () => {
           await clearBatchCatalogCache();
           await loadBatches();
+        }}
+        onToggleDarkMode={() => {
+          const isDark =
+            currentTheme !== 'light' &&
+            currentTheme !== 'sandalwood' &&
+            currentTheme !== 'lavender-mist' &&
+            currentTheme !== 'sakura-blossom';
+          handleSelectTheme(isDark ? 'light' : 'dark');
         }}
         isRefreshing={isLoadingBatches}
         currentTheme={currentTheme}
@@ -821,7 +872,80 @@ export default function App() {
       {/* Main Content Area */}
       <main className="flex-1 pb-20 md:pb-8">
         <Suspense fallback={<ViewLoadingSkeleton />}>
-          {currentTab === 'dashboard' ? (
+          {currentTab === 'study' ? (
+            /* VIEW -1: ENROLLED STUDY ZONE HOME */
+            <StudyZoneView
+              activeBatch={activeStudyBatch}
+              enrolledBatches={myBatches}
+              starredIds={favorites}
+              watchHistory={watchHistory}
+              xp={adventureMetrics.xp}
+              streak={adventureMetrics.currentStreak}
+              watchedMinutes={Math.floor((adventureMetrics.watchedSeconds || 0) / 60)}
+              unreadNotifications={unreadNotifications}
+              downloadsCount={downloadsCount}
+              onOpenSwitcher={() => setIsBatchSwitcherOpen(true)}
+              onOpenBatch={(batch) => setSelectedBatch(batch)}
+              onToggleStar={handleToggleFavorite}
+              onNavigateTab={navigateToTab}
+              onResumeHistory={handleResumeHistoryItem}
+            />
+          ) : currentTab === 'refer-earn' ? (
+            /* VIEW -0.4: REFER & SHARE SCREEN */
+            <ReferAndEarnView
+              onBack={() => navigateToTab('study')}
+              batchName={activeStudyBatch?.name}
+            />
+          ) : currentTab === 'batch-description' ? (
+            /* VIEW -0.3: BATCH DESCRIPTION SCREEN */
+            <BatchDescriptionView
+              batch={activeStudyBatch}
+              isStarred={Boolean(activeStudyBatch && favorites.includes(activeStudyBatch.batch_id))}
+              isEnrolled={Boolean(
+                activeStudyBatch && adventureState.enrolledBatchIds.includes(activeStudyBatch.batch_id)
+              )}
+              onBack={() => navigateToTab('study')}
+              onOpenClasses={(batch) => setSelectedBatch(batch)}
+              onToggleStar={handleToggleFavorite}
+              onEnroll={(batchId) => setAdventureState(enrollBatch(batchId))}
+            />
+          ) : currentTab === 'pdf-bank' ? (
+            /* VIEW -0.2: PDF BANK SCREEN */
+            <PdfBankView
+              onBack={() => navigateToTab('study')}
+              onNavigateTab={navigateToTab}
+              onExploreExam={(examCategory) => {
+                setActiveCategory(examCategory);
+                navigateToTab('batches');
+              }}
+            />
+          ) : currentTab === 'weekly-schedule' ? (
+            /* VIEW -0.5: WEEKLY SCHEDULE SCREEN */
+            <WeeklyScheduleView
+              activeBatch={activeStudyBatch}
+              xp={adventureMetrics.xp}
+              onBack={() => navigateToTab('study')}
+              onOpenLeaderboard={() => navigateToTab('leaderboard')}
+              onOpenBatch={(batch) => setSelectedBatch(batch)}
+              onPlayScheduledClass={(cls, batch) => {
+                setActiveLecture({
+                  batchId: batch.batch_id,
+                  batchName: batch.name,
+                  subjectId: cls.subjectSlug || cls.batchSubjectId || 'subject',
+                  subjectName: cls.subjectName || 'Class',
+                  topicId: cls.topicId || cls._id,
+                  topicName: cls.topicName || 'Scheduled Class',
+                  videoId: cls._id,
+                  typeId: cls.typeId,
+                  title: cls.topic,
+                  videoType: (cls.urlType || '').toLowerCase() === 'youtube' ? 'youtube' : 'new',
+                  playType: cls.isDPPVideos ? 'solutions' : 'Lecture',
+                  rawVideoUrl: cls.url || '',
+                });
+                handleRefreshHistory();
+              }}
+            />
+          ) : currentTab === 'dashboard' ? (
             /* VIEW 0: STUDENT DASHBOARD */
             <div className="w-full px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
               <DashboardView
@@ -966,10 +1090,18 @@ export default function App() {
                 onClose={() => navigateToTab('batches')}
               />
             </div>
+          ) : currentTab === 'study-timer' ? (
+            /* VIEW 0C9: STUDY TIMER & ALARM */
+            <div className="w-full px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
+              <StudyTimerView onBack={() => navigateToTab('batches')} />
+            </div>
           ) : currentTab === 'doubts' ? (
             /* VIEW 0D: DOUBT SOLVING CENTER */
             <div className="w-full px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
-              <DoubtSolvingView />
+              <DoubtSolvingView
+                onBack={() => navigateToTab('study')}
+                onOpenAiGuru={() => navigateToTab('ai-guru')}
+              />
             </div>
           ) : currentTab === 'notifications' ? (
             /* VIEW 0E: NOTIFICATIONS & ALERTS */
@@ -979,7 +1111,10 @@ export default function App() {
           ) : currentTab === 'profile' ? (
             /* VIEW 0F: STUDENT PROFILE & CERTIFICATES */
             <div className="w-full px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
-              <ProfileView adventureState={adventureState} />
+              <ProfileView
+                adventureState={adventureState}
+                onBack={() => navigateToTab('study')}
+              />
             </div>
           ) : currentTab === 'cart' ? (
             /* VIEW 0G: COURSE STORE & CHECKOUT */
@@ -1040,14 +1175,13 @@ export default function App() {
               />
             </div>
           ) : currentTab === 'leaderboard' ? (
-            /* VIEW 1C2: TOTAL XP LEADERBOARD */
-            <div className="w-full px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
-              <LeaderboardView
-                adventureState={adventureState}
-                onBrowseBatches={() => navigateToTab('batches')}
-                onAttemptTests={() => navigateToTab('test')}
-              />
-            </div>
+            /* VIEW 1C2: LEADERBOARD (Screenshot Match) */
+            <LeaderboardView
+              adventureState={adventureState}
+              onBrowseBatches={() => navigateToTab('batches')}
+              onAttemptTests={() => navigateToTab('test')}
+              onBack={() => navigateToTab('study')}
+            />
           ) : currentTab === 'khazana' ? (
             /* VIEW 1D: STUDYSTARK KHAZANA LECTURE VAULT (DIRECT ACCESS) */
             <div className="w-full px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
@@ -1976,7 +2110,18 @@ export default function App() {
               adventureState.enrolledBatchIds.includes(selectedBatch.batch_id) ||
               adventureState.customBatches.some((b) => b.batch_id === selectedBatch.batch_id)
             }
-            onToggleEnroll={(batchId) => setAdventureState(toggleEnrolledBatch(batchId))}
+            onToggleEnroll={(batchId) => {
+              const wasEnrolled = adventureState.enrolledBatchIds.includes(batchId);
+              setAdventureState(toggleEnrolledBatch(batchId));
+              if (!wasEnrolled) {
+                setActiveBatchId(batchId);
+                try {
+                  localStorage.setItem('studycloud_active_batch_id_v1', batchId);
+                } catch {
+                  // ignore
+                }
+              }
+            }}
             onToggleLectureComplete={(params) => setAdventureState(toggleLectureCompleted(params))}
             onClose={() => setSelectedBatch(null)}
             onPlayLecture={(lec) => {
@@ -2066,6 +2211,21 @@ export default function App() {
 
       {/* Draggable Floating AI Icon (Switches AI mentor automatically per branch) */}
       {!activeLecture && <FloatingStudyAi currentTab={currentTab} />}
+
+      {/* Batch Switcher & Enroll Bottom Sheet */}
+      <BatchSwitcherSheet
+        open={isBatchSwitcherOpen}
+        onClose={() => setIsBatchSwitcherOpen(false)}
+        allBatches={[...adventureState.customBatches, ...allBatches, ...vidyapeethBatches]}
+        enrolledIds={adventureState.enrolledBatchIds}
+        starredIds={favorites}
+        activeBatchId={activeStudyBatch?.batch_id || null}
+        onToggleStar={handleToggleFavorite}
+        onConfirmBatch={handleConfirmStudyBatch}
+      />
+
+      {/* Global Study Timer / Alarm Ringing Overlay (visible even over full-screen video player) */}
+      <StudyAlarmRingingBanner />
 
       {/* Mobile Bottom Navigation Bar */}
       {!activeLecture && (

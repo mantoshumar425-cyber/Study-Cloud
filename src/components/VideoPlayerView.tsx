@@ -29,6 +29,7 @@ import {
   Eye,
   ExternalLink,
   KeyRound,
+  Sun,
 } from 'lucide-react';
 import { AiPersonaId, ResolvedStream } from '../types';
 import {
@@ -103,6 +104,15 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
   const stallRecoveryAttemptRef = useRef<number>(0);
   const bufferingTimerRef = useRef<number | null>(null);
   const lastMouseRevealRef = useRef<number>(0);
+  const brightnessSwipeRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startBrightness: number;
+    active: boolean;
+  } | null>(null);
+  const didSwipeRef = useRef<boolean>(false);
+  const brightnessHudTimerRef = useRef<number | null>(null);
 
   // Stream resolution state
   const [resolving, setResolving] = useState(true);
@@ -138,6 +148,36 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
   );
   const [fillMode, setFillMode] = useState<'contain' | 'cover'>('contain');
   const [controlsVisible, setControlsVisible] = useState(true);
+  const [brightness, setBrightness] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('studycloud_video_brightness_v1'));
+      if (Number.isFinite(saved) && saved >= 25 && saved <= 150) return Math.round(saved);
+    } catch {
+      // ignore
+    }
+    return 100;
+  });
+  const [showBrightnessHud, setShowBrightnessHud] = useState(false);
+
+  const updateBrightness = useCallback((nextVal: number, flashHud = false) => {
+    const clamped = Math.max(25, Math.min(150, Math.round(nextVal)));
+    setBrightness(clamped);
+    try {
+      localStorage.setItem('studycloud_video_brightness_v1', String(clamped));
+    } catch {
+      // ignore
+    }
+    if (flashHud) {
+      setShowBrightnessHud(true);
+      if (brightnessHudTimerRef.current) {
+        window.clearTimeout(brightnessHudTimerRef.current);
+      }
+      brightnessHudTimerRef.current = window.setTimeout(() => {
+        setShowBrightnessHud(false);
+        brightnessHudTimerRef.current = null;
+      }, 900);
+    }
+  }, []);
 
   // Quality levels
   const [qualityLevels, setQualityLevels] = useState<Array<{ index: number; label: string }>>([]);
@@ -221,6 +261,10 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
       if (bufferingTimerRef.current) {
         window.clearTimeout(bufferingTimerRef.current);
         bufferingTimerRef.current = null;
+      }
+      if (brightnessHudTimerRef.current) {
+        window.clearTimeout(brightnessHudTimerRef.current);
+        brightnessHudTimerRef.current = null;
       }
       try {
         (screen.orientation as any)?.unlock?.();
@@ -1175,7 +1219,75 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
       >
         {/* Full-Bleed Black Viewport */}
         <div
+          onPointerDown={(e) => {
+            if (streamData?.isYoutube || resolving || resolveError || isLocked || isAudioOnly) return;
+            if (e.pointerType === 'mouse' && e.button !== 0) return;
+            const rect = e.currentTarget.getBoundingClientRect();
+            const relLeft = isCssRotatedLandscape
+              ? rect.height > 0
+                ? (e.clientY - rect.top) / rect.height
+                : 0.5
+              : rect.width > 0
+                ? (e.clientX - rect.left) / rect.width
+                : 0.5;
+            // Left 35% supports smooth vertical swipe for brightness
+            if (relLeft <= 0.35) {
+              brightnessSwipeRef.current = {
+                pointerId: e.pointerId,
+                startX: e.clientX,
+                startY: e.clientY,
+                startBrightness: brightness,
+                active: false,
+              };
+            }
+          }}
+          onPointerMove={(e) => {
+            const drag = brightnessSwipeRef.current;
+            if (!drag || drag.pointerId !== e.pointerId) return;
+            const dx = isCssRotatedLandscape ? e.clientY - drag.startY : e.clientX - drag.startX;
+            const dy = isCssRotatedLandscape ? e.clientX - drag.startX : drag.startY - e.clientY; // up = brighter
+            if (!drag.active) {
+              if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx) * 1.2) {
+                drag.active = true;
+                didSwipeRef.current = true;
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // ignore
+                }
+              } else {
+                return;
+              }
+            }
+            const rect = e.currentTarget.getBoundingClientRect();
+            const axisSize = isCssRotatedLandscape ? rect.width : rect.height;
+            const scale = axisSize > 0 ? 140 / axisSize : 0.45;
+            updateBrightness(drag.startBrightness + dy * scale, true);
+          }}
+          onPointerUp={(e) => {
+            const drag = brightnessSwipeRef.current;
+            if (drag && drag.pointerId === e.pointerId) {
+              brightnessSwipeRef.current = null;
+              if (drag.active) {
+                try {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                } catch {
+                  // ignore
+                }
+              }
+            }
+          }}
+          onPointerCancel={(e) => {
+            const drag = brightnessSwipeRef.current;
+            if (drag && drag.pointerId === e.pointerId) {
+              brightnessSwipeRef.current = null;
+            }
+          }}
           onClick={(e) => {
+            if (didSwipeRef.current) {
+              didSwipeRef.current = false;
+              return;
+            }
             const hadMenuOpen = showSettingsMenu || showMoreMenu;
             setShowSettingsMenu(false);
             setShowMoreMenu(false);
@@ -1222,7 +1334,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
               }
             }
           }}
-          className="relative flex flex-1 min-w-0 min-h-0 items-center justify-center bg-black overflow-hidden touch-manipulation"
+          className="relative flex flex-1 min-w-0 min-h-0 items-center justify-center bg-black overflow-hidden touch-none"
         >
           {/* Top Minimal Header Bar (Back + Title + Download + 3-dots menu) */}
           <div
@@ -1397,6 +1509,34 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                 </button>
 
                 <div className="my-1 border-t border-white/10" />
+                <div className="px-3 py-1.5 space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-bold text-neutral-300">
+                    <span className="flex items-center gap-1.5">
+                      <Sun className="h-3.5 w-3.5 text-amber-400" />
+                      <span>Brightness</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => updateBrightness(100, true)}
+                      className="font-mono text-[10px] font-bold text-[#818CF8] hover:underline"
+                      title="Reset brightness to 100%"
+                    >
+                      {brightness}%
+                    </button>
+                  </div>
+                  <input
+                    type="range"
+                    min={25}
+                    max={150}
+                    step={5}
+                    value={brightness}
+                    onChange={(e) => updateBrightness(Number(e.target.value), true)}
+                    className="w-full h-1.5 accent-[#5B5CE6] cursor-pointer"
+                    aria-label="Video Brightness"
+                  />
+                </div>
+
+                <div className="my-1 border-t border-white/10" />
                 <div className="px-3 py-1 text-[11px] font-bold text-neutral-400 flex items-center gap-1.5">
                   <Moon className="h-3.5 w-3.5 text-[#818CF8]" />
                   <span>Sleep Timer {sleepTimerMinutes ? `(${sleepTimerMinutes}m)` : ''}</span>
@@ -1509,11 +1649,12 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
           />
         ) : (
           <>
-            {/* Real HTML5 Video Element */}
+            {/* Real HTML5 Video Element (brightness filter applies only to video, not HUD) */}
             <video
               ref={videoRef}
               playsInline
               preload="auto"
+              style={{ filter: brightness !== 100 ? `brightness(${brightness / 100})` : undefined }}
               onPlay={() => {
                 if (bufferingTimerRef.current) {
                   window.clearTimeout(bufferingTimerRef.current);
@@ -1642,7 +1783,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
             {!isAudioOnly && (
               <div
                 aria-hidden="true"
-                className="absolute inset-0 z-[5] cursor-pointer touch-manipulation"
+                className="absolute inset-0 z-[5] cursor-pointer touch-none"
               />
             )}
 
@@ -1671,6 +1812,22 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
             {seekToast && (
               <div className="pointer-events-none absolute top-20 z-20 rounded-full bg-[#5B5CE6] px-4 py-1.5 font-mono text-xs sm:text-sm font-bold text-white shadow-xl">
                 {seekToast}
+              </div>
+            )}
+
+            {/* Vertical Brightness HUD Indicator */}
+            {showBrightnessHud && !isAudioOnly && (
+              <div className="pointer-events-none absolute left-4 sm:left-6 top-1/2 -translate-y-1/2 z-30 flex flex-col items-center gap-2 rounded-2xl border border-white/15 bg-black/80 px-2.5 py-3 shadow-2xl backdrop-blur-md">
+                <Sun className="h-4.5 w-4.5 text-amber-400" />
+                <div className="relative h-24 w-1.5 overflow-hidden rounded-full bg-white/20">
+                  <div
+                    className="absolute inset-x-0 bottom-0 rounded-full bg-amber-400 transition-all duration-75"
+                    style={{ height: `${((brightness - 25) / 125) * 100}%` }}
+                  />
+                </div>
+                <span className="font-mono text-[11px] font-bold tabular-nums text-white">
+                  {brightness}%
+                </span>
               </div>
             )}
 
@@ -2028,6 +2185,32 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                               </button>
                             ))}
                           </div>
+                        </div>
+
+                        <div>
+                          <div className="mb-1.5 flex items-center justify-between font-bold text-neutral-400 uppercase tracking-wider text-[10px]">
+                            <span className="flex items-center gap-1">
+                              <Sun className="h-3 w-3 text-amber-400" />
+                              Brightness
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => updateBrightness(100, true)}
+                              className="font-mono text-[#818CF8] hover:underline normal-case font-semibold"
+                            >
+                              {brightness}% · Reset
+                            </button>
+                          </div>
+                          <input
+                            type="range"
+                            min={25}
+                            max={150}
+                            step={5}
+                            value={brightness}
+                            onChange={(e) => updateBrightness(Number(e.target.value), true)}
+                            className="w-full h-1.5 accent-[#5B5CE6] cursor-pointer"
+                            aria-label="Video Brightness"
+                          />
                         </div>
 
                         <div>

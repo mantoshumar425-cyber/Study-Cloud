@@ -1,5 +1,5 @@
 import React from 'react';
-import { BookOpen, LayoutDashboard, ClipboardCheck, Sigma, Menu } from 'lucide-react';
+import { BookOpen, FolderDown, PlaySquare, Sigma, Menu } from 'lucide-react';
 import { NavTab } from '../types';
 
 interface BottomNavProps {
@@ -14,13 +14,13 @@ export const BottomNav: React.FC<BottomNavProps> = ({
   onOpenSlidebar,
 }) => {
   const tabs = [
-    { id: 'batches' as NavTab, label: 'Explore', icon: BookOpen },
-    { id: 'dashboard' as NavTab, label: 'Dashboard', icon: LayoutDashboard },
-    { id: 'pi' as NavTab, label: 'Pi OTT', icon: Sigma },
-    { id: 'test' as NavTab, label: 'Tests', icon: ClipboardCheck },
+    { id: 'study' as NavTab, label: 'Study', icon: BookOpen },
+    { id: 'downloads' as NavTab, label: 'Offline', icon: FolderDown },
+    { id: 'batches' as NavTab, label: 'Batches', icon: PlaySquare },
+    { id: 'pi' as NavTab, label: 'Pi', icon: Sigma },
   ];
 
-  const isDrawerTabActive = !['batches', 'dashboard', 'pi', 'test'].includes(currentTab);
+  const isDrawerTabActive = !['study', 'downloads', 'batches', 'pi'].includes(currentTab);
 
   return (
     <nav className="fixed bottom-0 left-0 right-0 z-30 border-t border-[var(--card-border)]/80 bg-[var(--bg-primary)]/95 backdrop-blur-lg md:hidden pb-safe">

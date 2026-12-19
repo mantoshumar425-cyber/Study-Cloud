@@ -631,17 +631,25 @@ export const BatchDetailsModal: React.FC<BatchDetailsModalProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {isEnrolled && (
-              <button
-                type="button"
-                onClick={() => onToggleEnroll(batch.batch_id)}
-                className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/35 px-2.5 py-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/25 transition whitespace-nowrap"
-                title="Enrolled in this batch (tap to unenroll)"
-              >
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                <span className="hidden xs:inline sm:inline">Enrolled</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => onToggleEnroll(batch.batch_id)}
+              className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-bold transition whitespace-nowrap ${
+                isEnrolled
+                  ? 'bg-emerald-500/15 border border-emerald-500/35 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/25'
+                  : 'bg-[var(--primary-color)] text-white hover:opacity-92 shadow-sm'
+              }`}
+              title={isEnrolled ? 'Enrolled in this batch (tap to unenroll)' : 'Enroll in this batch'}
+            >
+              {isEnrolled ? (
+                <>
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <span>Enrolled</span>
+                </>
+              ) : (
+                <span>Enroll Now</span>
+              )}
+            </button>
 
             <div className="flex items-center gap-1.5 px-2 py-1 text-xs font-bold tabular-nums text-[var(--text-primary)]">
               <Gem className="h-3.5 w-3.5 text-[var(--primary-color)]" />

@@ -1,9 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { HelpCircle, ImagePlus, Send, CheckCircle2, Clock, Loader2, X } from 'lucide-react';
+import { ArrowLeft, Bot, HelpCircle, ImagePlus, Send, CheckCircle2, Clock, Loader2, X } from 'lucide-react';
 import { DoubtTicket } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 
-export const DoubtSolvingView: React.FC = () => {
+interface DoubtSolvingViewProps {
+  onBack?: () => void;
+  onOpenAiGuru?: () => void;
+}
+
+const SUBJECT_TABS = ['all', 'Physics', 'Chemistry', 'Mathematics', 'Biology', 'Science', 'General'];
+
+export const DoubtSolvingView: React.FC<DoubtSolvingViewProps> = ({ onBack, onOpenAiGuru }) => {
   const { user, isAdmin, getIdToken, openAuthModal } = useAuth();
   const [doubts, setDoubts] = useState<DoubtTicket[]>([]);
   const [subject, setSubject] = useState('Physics');
@@ -130,15 +137,70 @@ export const DoubtSolvingView: React.FC = () => {
       : doubts.filter((d) => d.subject.toLowerCase() === filterSubject.toLowerCase());
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5">
-      <div>
-        <h1 className="font-['Sora'] text-xl sm:text-2xl font-extrabold flex items-center gap-2">
-          <HelpCircle className="h-5 w-5 text-[#22C55E]" />
-          <span>Doubt Solving Center</span>
-        </h1>
-        <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
-          Upload question photos or type text doubts by subject to receive faculty answers and track your doubt history.
-        </p>
+    <div className="mx-auto max-w-4xl space-y-5 pb-8">
+      {/* Header matching My Doubts screen */}
+      <div className="space-y-4">
+        <div className="flex items-center gap-2">
+          {onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label="Back"
+              className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-[var(--bg-secondary)] transition"
+            >
+              <ArrowLeft className="h-5 w-5 text-[var(--text-primary)]" />
+            </button>
+          )}
+          <h1 className="font-display text-lg sm:text-xl font-bold text-[var(--text-primary)]">
+            My Doubts
+          </h1>
+        </div>
+
+        {/* Segmented Control: Ask Doubt / Ask AI doubts */}
+        <div className="grid grid-cols-2 rounded-xl bg-[var(--bg-secondary)] p-1 border border-[var(--card-border)]">
+          <button
+            type="button"
+            className="flex h-9 items-center justify-center gap-1.5 rounded-lg bg-[var(--card-bg)] text-xs sm:text-sm font-bold text-[var(--text-primary)] shadow-sm"
+          >
+            <HelpCircle className="h-4 w-4 text-[var(--primary-color)]" />
+            <span>Ask Doubt</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenAiGuru?.()}
+            className="flex h-9 items-center justify-center gap-1.5 rounded-lg text-xs sm:text-sm font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition"
+          >
+            <Bot className="h-4 w-4 text-[var(--primary-color)]" />
+            <span>Ask AI doubts</span>
+          </button>
+        </div>
+
+        {/* Scrollable Subject Underline Tabs */}
+        <div className="flex gap-4 overflow-x-auto no-scrollbar border-b border-[var(--card-border)]">
+          {SUBJECT_TABS.map((tab) => {
+            const active = filterSubject === tab;
+            return (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => {
+                  setFilterSubject(tab);
+                  if (tab !== 'all') setSubject(tab);
+                }}
+                className={`relative shrink-0 pb-2.5 text-xs sm:text-sm font-semibold transition ${
+                  active
+                    ? 'text-[var(--primary-color)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {tab === 'all' ? 'All Subjects' : tab}
+                {active && (
+                  <span className="absolute bottom-0 left-0 right-0 h-0.5 rounded-full bg-[var(--primary-color)]" />
+                )}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {errorMsg && (
@@ -209,24 +271,13 @@ export const DoubtSolvingView: React.FC = () => {
 
       {/* Doubt History */}
       <div className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-['Sora'] text-base font-extrabold">Your Doubt History</h2>
-          <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
-            {['all', 'Physics', 'Chemistry', 'Mathematics', 'Biology'].map((s) => (
-              <button
-                key={s}
-                type="button"
-                onClick={() => setFilterSubject(s)}
-                className={`rounded-xl px-3 py-1 text-xs font-bold ${
-                  filterSubject === s
-                    ? 'bg-[#16A34A] text-white'
-                    : 'border border-[var(--card-border)] bg-[var(--card-bg)] text-[var(--text-secondary)]'
-                }`}
-              >
-                {s === 'all' ? 'All' : s}
-              </button>
-            ))}
-          </div>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-display text-base font-bold text-[var(--text-primary)]">
+            Your Doubt History
+          </h2>
+          <span className="text-xs font-semibold text-[var(--text-tertiary)]">
+            {visibleDoubts.length} {visibleDoubts.length === 1 ? 'doubt' : 'doubts'}
+          </span>
         </div>
 
         {!user ? (
