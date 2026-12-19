@@ -140,6 +140,28 @@ export interface StudyParchamVideoStreamResult {
 
 const spStreamInFlight = new Map<string, Promise<StudyParchamVideoStreamResult>>();
 
+// Verified active StudyParcham batches that can sign any isFree/shared PW lecture when a batchId is missing from SP's pool
+const SP_ACTIVE_FALLBACK_BATCH_IDS = [
+  '6a8553ac1ce4c7917edf656c', // BPSC TRE 4.0 GS
+  '673b3aa287f8c1497d50f944', // Bihar Mahapack
+  '6afd667413c7439a07979336', // CLAT PRO 2028
+  '6729c45b0f9806a8f43cb205', // Teaching Mahapack
+];
+
+const SP_KNOWN_UNMAPPED_BATCH_IDS = new Set<string>([
+  '699d831e406ea7f6ca34fcf0', // BPSC TRE 4.0 2026 SST (9-10)
+]);
+const unmappedBatchCache = new Map<string, number>();
+
+function isBatchKnownUnmapped(batchId: string): boolean {
+  if (!batchId) return false;
+  if (SP_KNOWN_UNMAPPED_BATCH_IDS.has(batchId)) return true;
+  const exp = unmappedBatchCache.get(batchId) || 0;
+  if (exp > Date.now()) return true;
+  if (exp > 0) unmappedBatchCache.delete(batchId);
+  return false;
+}
+
 export async function resolveStudyParchamVideoStream(params: {
   batchId: string;
   subjectId?: string;
@@ -147,6 +169,7 @@ export async function resolveStudyParchamVideoStream(params: {
   findKey?: string;
   videoDetailsId?: string;
   extraIds?: string[];
+  extraBatchIds?: string[];
   forceRefresh?: boolean;
 }): Promise<StudyParchamVideoStreamResult> {
   const batchId = String(params.batchId || '').trim();
@@ -158,7 +181,14 @@ export async function resolveStudyParchamVideoStream(params: {
         .map((id) => String(id || '').trim())
         .filter(Boolean)
     )
-  ).slice(0, 4);
+  ).slice(0, 6);
+  const extraBatchIds = Array.from(
+    new Set(
+      (params.extraBatchIds || [])
+        .map((id) => String(id || '').trim())
+        .filter((id) => id && id !== batchId)
+    )
+  );
   if (!batchId || candidateIds.length === 0) {
     return { ok: false, url: '', signedQuery: '' };
   }
@@ -167,7 +197,9 @@ export async function resolveStudyParchamVideoStream(params: {
   const cacheKey = `sp_stream:${batchId}:${candidateIds.join('|')}`;
   if (!forceRefresh) {
     for (const cid of candidateIds) {
-      const cachedStream = readVaultJson<StudyParchamVideoStreamResult>(`sp_stream:${batchId}:${cid}`);
+      const cachedStream = readVaultJson<StudyParchamVideoStreamResult & { resolvedBatchId?: string }>(
+        `sp_stream:${batchId}:${cid}`
+      );
       if (
         cachedStream?.data?.ok &&
         cachedStream.data.url &&
@@ -177,7 +209,7 @@ export async function resolveStudyParchamVideoStream(params: {
         const cfRoot = getCfRootFromUrl(cachedStream.data.url);
         if (cfRoot && cachedStream.data.signedQuery && !cfSigCache.has(cfRoot)) {
           cfSigCache.set(cfRoot, {
-            batchId,
+            batchId: cachedStream.data.resolvedBatchId || batchId,
             subjectId: rawSubjectId || 'ABC',
             videoId: cid,
             signedQuery: cachedStream.data.signedQuery,
@@ -224,8 +256,13 @@ export async function resolveStudyParchamVideoStream(params: {
     let sawHardUpstreamError = false;
     let sawTransientPw403 = false;
     let sawCloudflareBlock = false;
+    let sawBatchNotFound = false;
 
-    const parseSpStreamJson = (json: any, cid: string): StudyParchamVideoStreamResult => {
+    const parseSpStreamJson = (
+      json: any,
+      cid: string,
+      usedBatchId: string
+    ): StudyParchamVideoStreamResult => {
       let payload = json;
       if (json?.encryptedData) {
         payload = decryptStudyParchamVideoPayload(String(json.encryptedData));
@@ -250,7 +287,7 @@ export async function resolveStudyParchamVideoStream(params: {
       const cfRoot = getCfRootFromUrl(baseUrl);
       if (cfRoot && signedQuery) {
         cfSigCache.set(cfRoot, {
-          batchId,
+          batchId: usedBatchId,
           subjectId,
           videoId: cid,
           signedQuery,
@@ -260,7 +297,7 @@ export async function resolveStudyParchamVideoStream(params: {
       }
 
       const drm = d?.drmDetails || {};
-      const result: StudyParchamVideoStreamResult = {
+      const result: StudyParchamVideoStreamResult & { resolvedBatchId?: string } = {
         ok: true,
         url: fullUrl,
         signedQuery,
@@ -268,6 +305,7 @@ export async function resolveStudyParchamVideoStream(params: {
         keyIdB64: String(d?.keyId || drm?.kid || drm?.keyId || ''),
         keyValB64: String(d?.key || drm?.key || drm?.keyValue || ''),
         expiresAt,
+        resolvedBatchId: usedBatchId,
       };
       recordUpstreamSuccess('studyparcham_video');
       writeVaultJson(`sp_stream:${batchId}:${candidateIds[0]}`, result);
@@ -279,6 +317,7 @@ export async function resolveStudyParchamVideoStream(params: {
 
     const tryCandidate = async (
       cid: string,
+      targetBatchId = batchId,
       timeoutMs = 8500
     ): Promise<StudyParchamVideoStreamResult> => {
       const controller = new AbortController();
@@ -291,10 +330,10 @@ export async function resolveStudyParchamVideoStream(params: {
           .digest('hex');
 
         const qs = new URLSearchParams({
-          batchId,
+          batchId: targetBatchId,
           contentId: cid,
           subjectId,
-          batch_id: batchId,
+          batch_id: targetBatchId,
           video_id: cid,
           subject_id: subjectId,
         });
@@ -329,6 +368,9 @@ export async function resolveStudyParchamVideoStream(params: {
           const innerErrMsg = String(
             debugApi2?.payload?.error || debugApi2?.reason || json?.error || ''
           );
+          if (/batch not found/i.test(innerErrMsg) || innerStatus === 404) {
+            sawBatchNotFound = true;
+          }
           const isPerItemUnavailable =
             Boolean(json) &&
             res.status === 500 &&
@@ -344,7 +386,7 @@ export async function resolveStudyParchamVideoStream(params: {
           throw err;
         }
 
-        return parseSpStreamJson(json, cid);
+        return parseSpStreamJson(json, cid, targetBatchId);
       } catch (err: any) {
         const st = Number(err?.httpStatus || 0);
         const isClientNotFound =
@@ -359,8 +401,15 @@ export async function resolveStudyParchamVideoStream(params: {
       }
     };
 
-    const tryFetchEndpoint = async (cid: string): Promise<StudyParchamVideoStreamResult | null> => {
-      if (!/^[a-f0-9]{24}$/i.test(batchId) || !/^[a-f0-9]{24}$/i.test(subjectId) || !/^[a-f0-9]{24}$/i.test(cid)) {
+    const tryFetchEndpoint = async (
+      cid: string,
+      targetBatchId = batchId
+    ): Promise<StudyParchamVideoStreamResult | null> => {
+      if (
+        !/^[a-f0-9]{24}$/i.test(targetBatchId) ||
+        !/^[a-f0-9]{24}$/i.test(subjectId) ||
+        !/^[a-f0-9]{24}$/i.test(cid)
+      ) {
         return null;
       }
       const controller = new AbortController();
@@ -372,7 +421,7 @@ export async function resolveStudyParchamVideoStream(params: {
           .update(`${ts}${SP_VIDEO_SECRET}`)
           .digest('hex');
         const qs = new URLSearchParams({
-          batchId,
+          batchId: targetBatchId,
           subjectId,
           videoId: cid,
         });
@@ -390,7 +439,7 @@ export async function resolveStudyParchamVideoStream(params: {
         if (!res.ok) return null;
         const json = await res.json().catch(() => null);
         if (!json) return null;
-        return parseSpStreamJson(json, cid);
+        return parseSpStreamJson(json, cid, targetBatchId);
       } catch {
         return null;
       } finally {
@@ -398,26 +447,67 @@ export async function resolveStudyParchamVideoStream(params: {
       }
     };
 
-    // Pass 1: race all distinct candidateIds concurrently so the first valid ID wins immediately
-    try {
-      return await Promise.any(candidateIds.map((cid) => tryCandidate(cid, 8500)));
-    } catch {
-      // All candidates in pass 1 failed
+    const primaryIsKnownUnmapped = isBatchKnownUnmapped(batchId);
+    if (primaryIsKnownUnmapped) {
+      sawBatchNotFound = true;
+    } else {
+      // Pass 1: race all distinct candidateIds concurrently against the primary batchId
+      try {
+        return await Promise.any(candidateIds.map((cid) => tryCandidate(cid, batchId, 9000)));
+      } catch {
+        // All candidates in pass 1 failed
+      }
+      if (sawBatchNotFound) {
+        unmappedBatchCache.set(batchId, Date.now() + 30 * 60 * 1000);
+      }
+    }
+
+    // Pass 1b: race primary videoIds against clubbed + verified active StudyParcham batches (unlocks all isFree/shared lectures)
+    if (!sawCloudflareBlock) {
+      const fallbackBatches = Array.from(
+        new Set([
+          ...extraBatchIds,
+          ...SP_ACTIVE_FALLBACK_BATCH_IDS,
+        ])
+      ).filter((bid) => bid !== batchId);
+      if (fallbackBatches.length > 0) {
+        try {
+          const primaryIds = candidateIds.slice(0, 2);
+          const tasks: Array<Promise<StudyParchamVideoStreamResult>> = [];
+          for (const fbBatch of fallbackBatches) {
+            for (const cid of primaryIds) {
+              tasks.push(tryCandidate(cid, fbBatch, 28000));
+            }
+          }
+          const winner = await Promise.any(tasks);
+          if (!primaryIsKnownUnmapped) {
+            unmappedBatchCache.set(batchId, Date.now() + 30 * 60 * 1000);
+          }
+          return winner;
+        } catch {
+          // fallback pool did not resolve (likely paid lecture not enrolled in public pool)
+        }
+      }
     }
 
     // Fallback to StudyParcham /api/fetch across all 24-hex candidate IDs if /api/video/ missed
-    if (!sawCloudflareBlock) {
+    if (!sawCloudflareBlock && !sawBatchNotFound) {
       const hexCandidates = candidateIds.filter((c) => /^[a-f0-9]{24}$/i.test(c));
       for (const hCid of hexCandidates) {
-        const fetchHit = await tryFetchEndpoint(hCid);
+        const fetchHit = await tryFetchEndpoint(hCid, batchId);
         if (fetchHit) return fetchHit;
       }
     }
 
-    // Pass 2: retry primary ID once on transient upstream/abort/token-rotation miss (not Cloudflare block)
-    if (!sawCloudflareBlock && (sawHardUpstreamError || sawTransientPw403) && !isCircuitOpen('studyparcham_video')) {
+    // Pass 2: retry primary ID once on transient upstream/abort/token-rotation miss (not Cloudflare block or missing batch)
+    if (
+      !sawCloudflareBlock &&
+      !sawBatchNotFound &&
+      (sawHardUpstreamError || sawTransientPw403) &&
+      !isCircuitOpen('studyparcham_video')
+    ) {
       try {
-        return await tryCandidate(candidateIds[0], 8500);
+        return await tryCandidate(candidateIds[0], batchId, 8500);
       } catch {
         // exhausted
       }

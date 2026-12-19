@@ -10,13 +10,14 @@ interface PwLoginModalProps {
 export const PwLoginModal: React.FC<PwLoginModalProps> = ({ onClose, onSuccess }) => {
   const [step, setStep] = useState<'phone' | 'otp'>('phone');
   const [phone, setPhone] = useState('');
+  const [smsType, setSmsType] = useState<0 | 1>(0);
   const [otp, setOtp] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
-  const handleSendOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSendOtp = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     setError(null);
     setInfoMsg(null);
     const digits = phone.replace(/\D/g, '');
@@ -26,7 +27,7 @@ export const PwLoginModal: React.FC<PwLoginModalProps> = ({ onClose, onSuccess }
     }
     setLoading(true);
     try {
-      const res = await sendPwOtp(digits);
+      const res = await sendPwOtp(digits, smsType);
       setInfoMsg(res.message || 'OTP sent to your mobile number.');
       setStep('otp');
     } catch (err: any) {
@@ -76,7 +77,7 @@ export const PwLoginModal: React.FC<PwLoginModalProps> = ({ onClose, onSuccess }
               Sign in with Physics Wallah
             </h3>
             <p className="text-xs text-[var(--text-secondary)]">
-              Direct PenPencil OTP login for chapters, notes &amp; lectures
+              Secure PW OTP login for chapters, notes &amp; lectures
             </p>
           </div>
         </div>
@@ -99,6 +100,31 @@ export const PwLoginModal: React.FC<PwLoginModalProps> = ({ onClose, onSuccess }
                   autoFocus
                 />
               </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSmsType(0)}
+                className={`flex-1 rounded-xl border py-2 text-xs font-semibold transition ${
+                  smsType === 0
+                    ? 'border-[var(--primary-color)] bg-[var(--primary-color)]/12 text-[var(--primary-color)]'
+                    : 'border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)]'
+                }`}
+              >
+                Via SMS
+              </button>
+              <button
+                type="button"
+                onClick={() => setSmsType(1)}
+                className={`flex-1 rounded-xl border py-2 text-xs font-semibold transition ${
+                  smsType === 1
+                    ? 'border-[var(--primary-color)] bg-[var(--primary-color)]/12 text-[var(--primary-color)]'
+                    : 'border-[var(--card-border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)]'
+                }`}
+              >
+                Via WhatsApp
+              </button>
             </div>
 
             {error && (
@@ -146,7 +172,7 @@ export const PwLoginModal: React.FC<PwLoginModalProps> = ({ onClose, onSuccess }
                   inputMode="numeric"
                   value={otp}
                   onChange={(e) => setOtp(e.target.value)}
-                  placeholder="Enter 6-digit OTP"
+                  placeholder="Enter 4 or 6-digit OTP"
                   maxLength={8}
                   className="w-full rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] py-2.5 pl-10 pr-3.5 text-sm font-mono tracking-widest text-[var(--text-primary)] placeholder-[var(--text-secondary)] focus:border-[var(--primary-color)] focus:outline-none"
                   autoFocus
@@ -162,17 +188,27 @@ export const PwLoginModal: React.FC<PwLoginModalProps> = ({ onClose, onSuccess }
             )}
 
             <div className="flex items-center justify-between gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setStep('phone');
-                  setOtp('');
-                  setError(null);
-                }}
-                className="text-xs font-semibold text-[var(--primary-color)] hover:underline"
-              >
-                Change number
-              </button>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStep('phone');
+                    setOtp('');
+                    setError(null);
+                  }}
+                  className="text-xs font-semibold text-[var(--primary-color)] hover:underline"
+                >
+                  Change number
+                </button>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => void handleSendOtp()}
+                  className="text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--primary-color)] hover:underline disabled:opacity-50"
+                >
+                  Resend OTP
+                </button>
+              </div>
               <div className="flex items-center gap-2">
                 <button
                   type="button"

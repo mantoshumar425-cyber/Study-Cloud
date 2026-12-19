@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { initializeFirestore, doc, getDocFromServer } from 'firebase/firestore';
+import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import firebaseConfig from '../../firebase-applet-config.json';
 
@@ -20,12 +20,7 @@ const resolvedFirebaseConfig = {
 const app = initializeApp(resolvedFirebaseConfig);
 
 // CRITICAL: Pass firestoreDatabaseId for named Enterprise Firestore database
-// Force HTTP long-polling so preview iframes/proxies never stall for 10s on WebChannel
-export const db = initializeFirestore(
-  app,
-  { experimentalForceLongPolling: true },
-  firebaseConfig.firestoreDatabaseId
-);
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const storage = getStorage(app);
 export const googleProvider = new GoogleAuthProvider();
@@ -90,6 +85,9 @@ export function handleFirestoreError(
 let connectionTested = false;
 export async function testConnection(): Promise<boolean> {
   if (connectionTested) return true;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return false;
+  }
   connectionTested = true;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
@@ -103,4 +101,8 @@ export async function testConnection(): Promise<boolean> {
   }
 }
 
-void testConnection();
+if (typeof window !== 'undefined') {
+  window.setTimeout(() => {
+    void testConnection();
+  }, 0);
+}

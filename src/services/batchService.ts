@@ -30,8 +30,10 @@ const LEGACY_CACHE_KEY = 'vidcloud_batches_cache';
 const LEGACY_CACHE_TIME_KEY = 'vidcloud_batches_cache_time';
 const IDB_NAME = 'vidcloud_catalog_db';
 const IDB_STORE = 'catalog';
-const IDB_RECORD_KEY = 'batches_v3';
+const IDB_RECORD_KEY = 'batches_v4';
 const CACHE_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
+
+const PINNED_TOP_BATCH_IDS = ['699d831e406ea7f6ca34fcf0'];
 
 const FAVORITES_KEY = 'studystark_favorites';
 const HISTORY_KEY = 'studystark_history';
@@ -53,6 +55,13 @@ function sortBatchesNewestFirst(list: BatchItem[]): BatchItem[] {
     deduped.push(item);
   }
   return deduped.sort((a, b) => {
+    const pinA = PINNED_TOP_BATCH_IDS.indexOf(a.batch_id);
+    const pinB = PINNED_TOP_BATCH_IDS.indexOf(b.batch_id);
+    if (pinA !== -1 || pinB !== -1) {
+      if (pinA === -1) return 1;
+      if (pinB === -1) return -1;
+      return pinA - pinB;
+    }
     const ta = a.start_date ? Date.parse(a.start_date) : 0;
     const tb = b.start_date ? Date.parse(b.start_date) : 0;
     const va = Number.isFinite(ta) ? ta : 0;
@@ -301,11 +310,14 @@ export function clearPwSession(): void {
   }
 }
 
-export async function sendPwOtp(phone: string): Promise<{ success: boolean; message: string }> {
+export async function sendPwOtp(
+  phone: string,
+  smsType: 0 | 1 = 0
+): Promise<{ success: boolean; message: string }> {
   const res = await fetch('/api/pw-auth/send-otp', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ phone, countryCode: '+91' }),
+    body: JSON.stringify({ phone, countryCode: '+91', smsType }),
   });
   const json = await res.json().catch(() => ({}));
   if (!res.ok || !json?.success) {

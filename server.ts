@@ -172,6 +172,8 @@ async function getBearerToken(forceRefresh = false): Promise<string> {
   }
 }
 
+const PINNED_TOP_BATCH_IDS = ['699d831e406ea7f6ca34fcf0'];
+
 function sortBatchesNewestFirst(list: any[]): any[] {
   if (!Array.isArray(list)) return [];
   const seen = new Set<string>();
@@ -184,6 +186,16 @@ function sortBatchesNewestFirst(list: any[]): any[] {
   }
   const activeHorizonMs = Date.now() + 30 * 24 * 60 * 60 * 1000;
   return deduped.sort((a, b) => {
+    const aId = String(a?.batch_id || a?._id || '');
+    const bId = String(b?.batch_id || b?._id || '');
+    const aPin = PINNED_TOP_BATCH_IDS.indexOf(aId);
+    const bPin = PINNED_TOP_BATCH_IDS.indexOf(bId);
+    if (aPin !== -1 || bPin !== -1) {
+      if (aPin === -1) return 1;
+      if (bPin === -1) return -1;
+      return aPin - bPin;
+    }
+
     const ta = a?.start_date ? Date.parse(a.start_date) : 0;
     const tb = b?.start_date ? Date.parse(b.start_date) : 0;
     const va = Number.isFinite(ta) ? ta : 0;
@@ -1034,6 +1046,42 @@ export function createApiApp(): express.Express {
         upsertBatch(batchMap, b, false, fallbackIso);
       });
 
+      // 5. Guarantee pinned top batches are always present in the catalog even if external feeds lag
+      for (const pinnedId of PINNED_TOP_BATCH_IDS) {
+        if (!batchMap.has(pinnedId)) {
+          try {
+            const det = await Promise.race([
+              getStudyParchamBatchDetails(pinnedId),
+              new Promise<null>((r) => setTimeout(() => r(null), 3500)),
+            ]);
+            if (det) {
+              upsertBatch(batchMap, { ...det, batch_id: pinnedId }, false);
+            }
+          } catch {
+            // fallback below
+          }
+          if (!batchMap.has(pinnedId) && pinnedId === '699d831e406ea7f6ca34fcf0') {
+            upsertBatch(
+              batchMap,
+              {
+                batch_id: '699d831e406ea7f6ca34fcf0',
+                name: 'BPSC TRE 4.0 2026 SST (9-10)',
+                byName: 'BPSC',
+                language: 'English',
+                exam: 'TET',
+                photo:
+                  'https://static.pw.live/5eb393ee95fab7468a79d189/ADMIN/c1c86b82-4424-4867-a096-a6218ea8c19a.png',
+                class: 'Graduation',
+                start_date: '2026-10-04T18:30:00.000Z',
+                end_date: '2027-08-01T18:29:59.000Z',
+                amount: 1499,
+              },
+              false
+            );
+          }
+        }
+      }
+
       const normalized = {
         success: true,
         data: sortBatchesNewestFirst(Array.from(batchMap.values())),
@@ -1147,74 +1195,130 @@ export function createApiApp(): express.Express {
     return res.json({ success: true, data: fallbackControls });
   });
 
-  // 1b. Physics Wallah Student OTP Login routes (direct api.penpencil.co)
+  // 1b. Physics Wallah Student OTP Login routes (Secure OTP Flow)
   app.post('/api/pw-auth/send-otp', async (req, res) => {
     try {
       const rawPhone = String(req.body?.phone || '').replace(/\D/g, '');
-      const countryCode = String(req.body?.countryCode || '+91').trim() || '+91';
+      const smsType = Number(req.body?.smsType) === 1 ? 1 : 0;
       if (rawPhone.length < 10) {
         return res.status(400).json({ success: false, message: 'Please enter a valid 10-digit mobile number.' });
       }
       const phone = rawPhone.slice(-10);
-      const r = await fetch(`${PENPENCIL_API_BASE}/v1/users/get-otp?smsType=0&fallback=true`, {
+
+      const r = await fetch('https://pww.peedablu.com/api/auth/send', {
         method: 'POST',
         headers: {
-          ...buildPwHeaders(),
           'Content-Type': 'application/json',
+          Accept: 'application/json, text/plain, */*',
+          Origin: 'https://pww.peedablu.com',
+          Referer: 'https://pww.peedablu.com/auth',
+          'User-Agent': USER_AGENT,
         },
         body: JSON.stringify({
-          username: phone,
-          countryCode,
-          organizationId: '5eb393ee95fab7468a79d189',
+          mobile: phone,
+          smsType,
         }),
+        signal: AbortSignal.timeout(12000),
       });
       const json = (await r.json().catch(() => ({}))) as any;
       if (!r.ok || json?.success === false) {
-        const msg = json?.error?.message || json?.message || `Failed to send OTP (${r.status})`;
+        const msg =
+          json?.data?.error?.message ||
+          json?.error?.message ||
+          json?.message ||
+          `Failed to send OTP (${r.status})`;
         return res.status(r.status >= 400 && r.status < 500 ? r.status : 502).json({
           success: false,
           message: msg,
         });
       }
-      return res.json({ success: true, message: 'OTP sent to your mobile number.' });
+      return res.json({
+        success: true,
+        message:
+          smsType === 1
+            ? 'OTP sent to your WhatsApp number via PW Secure Flow.'
+            : 'OTP sent to your mobile number via PW Secure Flow.',
+      });
     } catch (err: any) {
-      return res.status(502).json({ success: false, message: err?.message || 'Could not reach PW OTP service.' });
+      return res.status(502).json({ success: false, message: err?.message || 'Could not reach PW Secure OTP service.' });
     }
   });
 
   app.post('/api/pw-auth/verify-otp', async (req, res) => {
     try {
       const rawPhone = String(req.body?.phone || '').replace(/\D/g, '');
-      const otp = String(req.body?.otp || '').trim();
-      if (rawPhone.length < 10 || !otp) {
-        return res.status(400).json({ success: false, message: 'Phone number and OTP are required.' });
+      const otp = String(req.body?.otp || '').replace(/\D/g, '').trim();
+      if (rawPhone.length < 10 || otp.length < 4) {
+        return res.status(400).json({ success: false, message: 'Valid 10-digit mobile number and OTP are required.' });
       }
       const phone = rawPhone.slice(-10);
-      const r = await fetch(`${PENPENCIL_API_BASE}/v3/oauth/token`, {
+
+      const r = await fetch('https://pww.peedablu.com/api/auth/verify-otp', {
         method: 'POST',
         headers: {
-          ...buildPwHeaders(),
           'Content-Type': 'application/json',
+          Accept: 'application/json, text/plain, */*',
+          Origin: 'https://pww.peedablu.com',
+          Referer: 'https://pww.peedablu.com/auth',
+          'User-Agent': USER_AGENT,
         },
         body: JSON.stringify({
-          username: phone,
+          phoneNumber: phone,
           otp,
-          grant_type: 'password',
-          client_id: '5eb393ee95fab7468a79d189',
-          organizationId: '5eb393ee95fab7468a79d189',
         }),
+        signal: AbortSignal.timeout(12000),
       });
       const json = (await r.json().catch(() => ({}))) as any;
-      const accessToken = json?.data?.access_token || json?.access_token || '';
-      if (!r.ok || !accessToken) {
-        const msg = json?.error?.message || json?.message || `OTP verification failed (${r.status})`;
+      let accessToken = String(
+        json?.pwAccessToken ||
+          json?.data?.pwAccessToken ||
+          json?.pw_access_token ||
+          json?.data?.access_token ||
+          json?.access_token ||
+          ''
+      ).trim();
+
+      // Fallback to direct PenPencil v3/oauth/token if gateway omitted pwAccessToken or failed non-401
+      let directUser: any = null;
+      if ((!r.ok || !accessToken) && r.status !== 401 && r.status !== 400) {
+        const directRes = await fetch(`${PENPENCIL_API_BASE}/v3/oauth/token`, {
+          method: 'POST',
+          headers: {
+            ...buildPwHeaders(),
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            username: phone,
+            otp,
+            grant_type: 'password',
+            client_id: '5eb393ee95fab7468a79d189',
+            organizationId: '5eb393ee95fab7468a79d189',
+          }),
+          signal: AbortSignal.timeout(10000),
+        }).catch(() => null);
+        if (directRes) {
+          const directJson = (await directRes.json().catch(() => ({}))) as any;
+          const directTok = String(directJson?.data?.access_token || directJson?.access_token || '').trim();
+          if (directRes.ok && directTok) {
+            accessToken = directTok;
+            directUser = directJson?.data?.user || directJson?.user || null;
+          }
+        }
+      }
+
+      if (!accessToken) {
+        const msg =
+          json?.data?.error?.message ||
+          json?.error?.message ||
+          json?.message ||
+          `OTP verification failed (${r.status})`;
         return res.status(r.status >= 400 && r.status < 500 ? r.status : 401).json({
           success: false,
           message: msg,
         });
       }
 
-      const user = json?.data?.user || json?.user || { primaryNumber: phone };
+      const user = directUser || json?.user || json?.data?.user || { primaryNumber: phone };
       res.cookie('pw_token', accessToken, {
         httpOnly: true,
         sameSite: 'none',
@@ -1225,9 +1329,13 @@ export function createApiApp(): express.Express {
         success: true,
         accessToken,
         user: {
-          id: user?._id || '',
-          name: [user?.firstName, user?.lastName].filter(Boolean).join(' ').trim() || user?.username || phone,
-          phone: user?.primaryNumber || phone,
+          id: user?._id || user?.id || '',
+          name:
+            [user?.firstName, user?.lastName].filter(Boolean).join(' ').trim() ||
+            user?.name ||
+            user?.username ||
+            phone,
+          phone: user?.primaryNumber || user?.phoneNumber || phone,
         },
       });
     } catch (err: any) {
@@ -2372,19 +2480,28 @@ export function createApiApp(): express.Express {
           new Promise<null>((r) => setTimeout(() => r(null), resolvedUrl ? 300 : 2400)),
         ]);
 
-        // Extract any extra IDs, direct signed URL, YouTube URL, and attachments from pw_sch_dtl
+        // Extract any extra IDs, clubbed batchIds, direct signed URL, YouTube URL, and attachments from pw_sch_dtl
         const extraIdsFromSch: string[] = [];
+        const extraBatchIdsFromSch: string[] = [];
         let resolvedSchSubjectId = '';
         if (schData) {
           const extraFindKey = schData?.videoDetails?.findKey || '';
           const extraVdId = schData?.videoDetails?._id || schData?.videoDetails?.id || '';
           const extraParentSchId = schData?.parentScheduleId || schData?.scheduleId || '';
+          const extraScheduleIds = Array.isArray(schData?.scheduleIds) ? schData.scheduleIds : [];
+          const extraBatchList = Array.isArray(schData?.batchIds) ? schData.batchIds : [];
           resolvedSchSubjectId = String(schData?.subjectId?._id || schData?.batchSubjectId || '').trim();
-          for (const rawExtra of [extraFindKey, extraVdId, extraParentSchId]) {
+          for (const rawExtra of [extraFindKey, extraVdId, extraParentSchId, ...extraScheduleIds]) {
             const clean = String(rawExtra || '').trim();
             if (clean && !candidateIds.includes(clean)) {
               candidateIds.push(clean);
               extraIdsFromSch.push(clean);
+            }
+          }
+          for (const rawBid of extraBatchList) {
+            const cleanBid = String(rawBid || '').trim();
+            if (cleanBid && cleanBid !== effectiveParentBatch && !extraBatchIdsFromSch.includes(cleanBid)) {
+              extraBatchIdsFromSch.push(cleanBid);
             }
           }
           for (const hw of schData?.homeworkIds || []) {
@@ -2418,17 +2535,24 @@ export function createApiApp(): express.Express {
           }
         }
 
-        // If StudyParcham primary IDs missed AND pw_sch_dtl revealed new findKey/videoDetailsId/subjectId, resolve using those
+        // If StudyParcham primary IDs missed AND pw_sch_dtl revealed new findKey/videoDetailsId/scheduleIds/batchIds/subjectId, resolve using those
+        const schHasNewSearchableId = Boolean(
+          extraBatchIdsFromSch.length > 0 ||
+            (schData?.videoDetails?.findKey && !candidateIds.slice(0, -extraIdsFromSch.length).includes(String(schData.videoDetails.findKey).trim())) ||
+            (schData?.isFree !== false &&
+              (extraIdsFromSch.length > 0 || (resolvedSchSubjectId && resolvedSchSubjectId !== subjectId)))
+        );
         if (
           !resolvedUrl &&
           effectiveParentBatch &&
-          (extraIdsFromSch.length > 0 || (resolvedSchSubjectId && resolvedSchSubjectId !== subjectId))
+          schHasNewSearchableId
         ) {
           const spExtra = await resolveStudyParchamVideoStream({
             batchId: effectiveParentBatch,
             subjectId: resolvedSchSubjectId || subjectId,
             videoId: extraIdsFromSch[0] || candidateIds[0] || videoId,
             extraIds: candidateIds,
+            extraBatchIds: extraBatchIdsFromSch,
             forceRefresh,
           });
           if (spExtra.ok && spExtra.url) {
@@ -2592,6 +2716,7 @@ export function createApiApp(): express.Express {
 
         if (!resolvedUrl) {
           if (clientTokenExpired || !clientUserToken) {
+            const isPaidUnenrolledLecture = schData && schData.isFree === false;
             return {
               status: 401,
               payload: {
@@ -2599,6 +2724,8 @@ export function createApiApp(): express.Express {
                 needsPwLogin: true,
                 message: clientTokenExpired
                   ? 'Your Physics Wallah OTP session expired. Tap "Login with PW OTP" below to reconnect and stream this lecture.'
+                  : isPaidUnenrolledLecture
+                  ? 'This paid lecture is not yet in the public mirror pool. Tap "Login with PW OTP" with an enrolled PW account to stream it (Free/Demo lectures in this batch play without login).'
                   : 'Public video mirror servers are currently busy or blocked. Tap "Login with PW OTP" below to stream directly from Physics Wallah, or tap Retry Stream.',
               },
             };
@@ -2817,10 +2944,11 @@ export function createApiApp(): express.Express {
         upstreamHeaders.Range = String(req.headers.range);
       }
 
+      const isLikelyManifest = parsedTarget.pathname.toLowerCase().endsWith('.m3u8');
       const fetchWithTimeout = async (urlToFetch: string) => {
         return fetch(urlToFetch, {
           headers: upstreamHeaders,
-          signal: AbortSignal.timeout(15000),
+          signal: AbortSignal.timeout(isLikelyManifest ? 12000 : 22000),
         });
       };
 
@@ -2944,9 +3072,21 @@ export function createApiApp(): express.Express {
         return res.send(rewritten);
       }
 
-      // Stream binary segments, keys, mp4s without buffering whole chunk in RAM
+      // Stream binary segments, keys, mp4s immediately without proxy or RAM buffering
       res.status(upstream.status);
-      if (contentType) res.setHeader('Content-Type', contentType);
+      const lowerPath = parsedTarget.pathname.toLowerCase();
+      if (contentType && contentType !== 'application/octet-stream') {
+        res.setHeader('Content-Type', contentType);
+      } else if (lowerPath.endsWith('.ts')) {
+        res.setHeader('Content-Type', 'video/mp2t');
+      } else if (lowerPath.endsWith('.m4s')) {
+        res.setHeader('Content-Type', 'video/iso.segment');
+      } else if (lowerPath.endsWith('.aac')) {
+        res.setHeader('Content-Type', 'audio/aac');
+      } else if (contentType) {
+        res.setHeader('Content-Type', contentType);
+      }
+      res.setHeader('X-Accel-Buffering', 'no');
       const contentLen = upstream.headers.get('content-length');
       if (contentLen) res.setHeader('Content-Length', contentLen);
       const contentRange = upstream.headers.get('content-range');
@@ -2955,8 +3095,8 @@ export function createApiApp(): express.Express {
       if (acceptRanges) res.setHeader('Accept-Ranges', acceptRanges);
 
       if (
-        upstream.status === 200 &&
-        /\.(ts|m4s|aac|mp4|webm|key)$/i.test(parsedTarget.pathname)
+        (upstream.status === 200 || upstream.status === 206) &&
+        /\.(ts|m4s|aac|mp4|webm|key)$/i.test(lowerPath)
       ) {
         res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=3600');
       }

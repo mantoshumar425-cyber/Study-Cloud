@@ -2496,17 +2496,49 @@ export function registerPlatformRoutes(
         },
         body: JSON.stringify({ phoneNumber, smsType: '1', fallback: 'false' }),
         signal: AbortSignal.timeout(10000),
-      });
-      const json = (await upstream.json().catch(() => ({}))) as any;
-      if (!upstream.ok || json?.success === false) {
-        return res.status(upstream.status >= 400 && upstream.status < 500 ? upstream.status : 502).json({
-          success: false,
-          message: json?.message || 'Could not send OTP via PW Mirror Portal.',
+      }).catch(() => null);
+      const json = upstream ? ((await upstream.json().catch(() => ({}))) as any) : {};
+      const upMsg = String(json?.message || '');
+      if (upstream && upstream.ok && json?.success !== false) {
+        return res.json({
+          success: true,
+          message: json?.message || 'OTP sent to your registered PW number.',
         });
       }
-      return res.json({
-        success: true,
-        message: json?.message || 'OTP sent to your registered PW number.',
+
+      // If upstream mirror fails or reports "Flow is deprecated, please use secure flow", route via Secure OTP gateway
+      if (!upstream || /deprecated|secure flow/i.test(upMsg) || upstream.status >= 400) {
+        const secRes = await fetch('https://pww.peedablu.com/api/auth/send', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Origin: 'https://pww.peedablu.com',
+            Referer: 'https://pww.peedablu.com/auth',
+            'User-Agent': 'Mozilla/5.0 StudyCloud/2.0',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({ mobile: phoneNumber, smsType: 0 }),
+          signal: AbortSignal.timeout(12000),
+        });
+        const secJson = (await secRes.json().catch(() => ({}))) as any;
+        if (!secRes.ok || secJson?.success === false) {
+          return res.status(secRes.status >= 400 && secRes.status < 500 ? secRes.status : 502).json({
+            success: false,
+            message:
+              secJson?.data?.error?.message ||
+              secJson?.message ||
+              'Could not send OTP via PW Secure Flow.',
+          });
+        }
+        return res.json({
+          success: true,
+          message: 'OTP sent to your registered PW number via Secure Flow.',
+        });
+      }
+
+      return res.status(upstream.status >= 400 && upstream.status < 500 ? upstream.status : 502).json({
+        success: false,
+        message: upMsg || 'Could not send OTP via PW Mirror Portal.',
       });
     } catch {
       return res.status(502).json({
@@ -2528,6 +2560,34 @@ export function registerPlatformRoutes(
     }
 
     try {
+      const secRes = await fetch('https://pww.peedablu.com/api/auth/verify-otp', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://pww.peedablu.com',
+          Referer: 'https://pww.peedablu.com/auth',
+          'User-Agent': 'Mozilla/5.0 StudyCloud/2.0',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({ phoneNumber, otp }),
+        signal: AbortSignal.timeout(12000),
+      }).catch(() => null);
+      const secJson = secRes ? ((await secRes.json().catch(() => ({}))) as any) : {};
+      const pwTok = String(
+        secJson?.pwAccessToken ||
+          secJson?.data?.pwAccessToken ||
+          secJson?.accessToken ||
+          ''
+      ).trim();
+      if (secRes && secRes.ok && secJson?.success !== false && pwTok) {
+        return res.json({
+          success: true,
+          mirrorToken: pwTok,
+          pwAccessToken: secJson?.pwAccessToken || pwTok,
+          user: secJson?.user || { phoneNumber },
+        });
+      }
+
       const upstream = await fetch(`${PW_MIRROR_BASE}/api/auth/verify-otp`, {
         method: 'POST',
         headers: {
@@ -2537,14 +2597,14 @@ export function registerPlatformRoutes(
         },
         body: JSON.stringify({ phoneNumber, otp }),
         signal: AbortSignal.timeout(10000),
-      });
-      const json = (await upstream.json().catch(() => ({}))) as any;
-      const cookieStr = extractUpstreamCookies(upstream);
+      }).catch(() => null);
+      const json = upstream ? ((await upstream.json().catch(() => ({}))) as any) : {};
+      const cookieStr = upstream ? extractUpstreamCookies(upstream) : '';
       const tokenVal = String(json?.token || json?.access_token || cookieStr || '').trim();
-      if (!upstream.ok || !json?.success || !tokenVal) {
-        return res.status(upstream.status >= 400 && upstream.status < 500 ? upstream.status : 401).json({
+      if (!upstream || !upstream.ok || !json?.success || !tokenVal) {
+        return res.status((secRes?.status && secRes.status < 500 ? secRes.status : upstream?.status && upstream.status < 500 ? upstream.status : 401)).json({
           success: false,
-          message: json?.message || 'Invalid OTP or expired session.',
+          message: secJson?.message || json?.message || 'Invalid OTP or expired session.',
         });
       }
       return res.json({

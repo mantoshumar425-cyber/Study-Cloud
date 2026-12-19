@@ -101,6 +101,8 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
   const scrubBarRef = useRef<HTMLDivElement>(null);
   const resumeOverrideRef = useRef<number | null>(null);
   const stallRecoveryAttemptRef = useRef<number>(0);
+  const bufferingTimerRef = useRef<number | null>(null);
+  const lastMouseRevealRef = useRef<number>(0);
 
   // Stream resolution state
   const [resolving, setResolving] = useState(true);
@@ -140,6 +142,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
   // Quality levels
   const [qualityLevels, setQualityLevels] = useState<Array<{ index: number; label: string }>>([]);
   const [currentLevel, setCurrentLevel] = useState<number>(-1);
+  const [autoLevelLabel, setAutoLevelLabel] = useState<string>('');
 
   // Captions & Subtitles
   const [subtitleTracks, setSubtitleTracks] = useState<Array<{ id: number; name: string; lang?: string }>>([]);
@@ -215,6 +218,10 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
       if (lockHintTimerRef.current) {
         window.clearTimeout(lockHintTimerRef.current);
       }
+      if (bufferingTimerRef.current) {
+        window.clearTimeout(bufferingTimerRef.current);
+        bufferingTimerRef.current = null;
+      }
       try {
         (screen.orientation as any)?.unlock?.();
       } catch {
@@ -259,7 +266,12 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
   }, [scheduleAutoHide]);
 
   const revealControls = useCallback(() => {
-    setControlsVisible(true);
+    setControlsVisible((prev) => {
+      if (!prev) {
+        lastMouseRevealRef.current = Date.now();
+      }
+      return true;
+    });
     scheduleAutoHide();
   }, [scheduleAutoHide]);
 
@@ -275,6 +287,10 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
     setResolving(true);
     setResolveError(null);
     setResolveNeedsPwLogin(false);
+    if (bufferingTimerRef.current) {
+      window.clearTimeout(bufferingTimerRef.current);
+      bufferingTimerRef.current = null;
+    }
     setIsBuffering(false);
     setIsPlaying(false);
     if (!forceRefresh) {
@@ -541,21 +557,31 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
         enableWorker: true,
         lowLatencyMode: false,
         startLevel: -1,
-        abrEwmaDefaultEstimate: 500000,
+        capLevelToPlayerSize: true,
         startFragPrefetch: true,
-        backBufferLength: 45,
-        maxBufferLength: 35,
-        maxMaxBufferLength: 90,
-        manifestLoadingTimeOut: 15000,
-        manifestLoadingMaxRetry: 4,
-        levelLoadingTimeOut: 15000,
-        levelLoadingMaxRetry: 4,
-        fragLoadingTimeOut: 18000,
-        fragLoadingMaxRetry: 6,
-        fragLoadingRetryDelay: 750,
+        abrEwmaDefaultEstimate: 450000,
+        abrBandWidthFactor: 0.8,
+        abrBandWidthUpFactor: 0.65,
+        abrEwmaSlowVoD: 9,
+        backBufferLength: 60,
+        maxBufferLength: 90,
+        maxMaxBufferLength: 180,
+        maxBufferSize: 100 * 1000 * 1000,
+        maxBufferHole: 0.5,
+        highBufferWatchdogPeriod: 2,
+        maxFragLookUpTolerance: 0.25,
+        manifestLoadingTimeOut: 20000,
+        manifestLoadingMaxRetry: 5,
+        manifestLoadingRetryDelay: 600,
+        levelLoadingTimeOut: 20000,
+        levelLoadingMaxRetry: 5,
+        levelLoadingRetryDelay: 600,
+        fragLoadingTimeOut: 25000,
+        fragLoadingMaxRetry: 8,
+        fragLoadingRetryDelay: 700,
         fragLoadingMaxRetryTimeout: 12000,
-        nudgeOffset: 0.15,
-        nudgeMaxRetry: 5,
+        nudgeOffset: 0.1,
+        nudgeMaxRetry: 6,
       });
       hlsRef.current = hls;
       hls.loadSource(src);
@@ -571,6 +597,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
         }));
         setQualityLevels(levels);
         setCurrentLevel(-1);
+        setAutoLevelLabel('');
         const hlsSubs = (hls.subtitleTracks || []).map((t: any, idx: number) => ({
           id: idx,
           name: t.name || t.lang || `Subtitle ${idx + 1}`,
@@ -582,6 +609,13 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
           resumeOverrideRef.current = null;
         }
         safeAttemptPlay();
+      });
+
+      hls.on(Hls.Events.LEVEL_SWITCHED, (_event, data) => {
+        const lvl = hls.levels?.[data.level];
+        if (lvl?.height) {
+          setAutoLevelLabel(`${lvl.height}p`);
+        }
       });
 
       hls.on(Hls.Events.FRAG_LOADED, () => {
@@ -598,13 +632,38 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
         setSubtitleTracks(list);
       });
 
+      const hasBufferedAhead = (el: HTMLVideoElement, minGap = 0.25) => {
+        if (!el.buffered || el.buffered.length === 0) return false;
+        const cur = el.currentTime;
+        for (let i = 0; i < el.buffered.length; i++) {
+          if (el.buffered.end(i) > cur + minGap) {
+            return el.buffered.start(i) > cur + 0.05 || el.buffered.end(i) > cur + minGap;
+          }
+        }
+        return false;
+      };
+
       hls.on(Hls.Events.ERROR, (_event, data) => {
-        // Recover proactively on non-fatal buffer stalls or repeated fragment errors so 2-min mark never freezes
+        // Recover gently on transient stalls without flushing the in-flight buffer
         if (!data.fatal) {
           if (data.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR) {
-            if (videoEl && !videoEl.paused && videoEl.readyState < 3 && videoEl.currentTime > 0.5) {
+            if (
+              videoEl &&
+              !videoEl.paused &&
+              videoEl.readyState < 3 &&
+              videoEl.currentTime > 0.5 &&
+              hasBufferedAhead(videoEl, 0.35)
+            ) {
               try {
-                videoEl.currentTime = videoEl.currentTime + 0.05;
+                // Only nudge past an actual small gap inside already-buffered data
+                const cur = videoEl.currentTime;
+                for (let i = 0; i < videoEl.buffered.length; i++) {
+                  const start = videoEl.buffered.start(i);
+                  if (start > cur && start - cur < 2) {
+                    videoEl.currentTime = start + 0.05;
+                    break;
+                  }
+                }
               } catch {
                 // ignore seek error
               }
@@ -616,11 +675,11 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
           ) {
             consecutiveFragFails += 1;
             const code = Number((data as any)?.response?.code || 0);
-            if ((code === 403 || code === 502 || consecutiveFragFails >= 4) && stallRecoveryAttemptRef.current < 2) {
+            if ((code === 403 || consecutiveFragFails >= 6) && stallRecoveryAttemptRef.current < 2) {
               stallRecoveryAttemptRef.current += 1;
               const curPos = videoEl?.currentTime || 0;
               void loadStream(true, curPos);
-            } else if (consecutiveFragFails >= 2) {
+            } else if (consecutiveFragFails >= 3) {
               hls.startLoad();
             }
           }
@@ -667,7 +726,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
     };
   }, [streamData, lecture.resumeSeconds, loadStream]);
 
-  // 2b. Mid-lecture stall watchdog: auto-nudge & refresh if buffering stalls >5s / >13s
+  // 2b. Mid-lecture stall watchdog: gently kick loading after 10s, refresh expired stream after 25s
   useEffect(() => {
     if (!isBuffering || !isPlaying || resolving || resolveError || streamData?.isYoutube || streamData?.isDirectMp4) {
       return;
@@ -679,14 +738,24 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
         hlsRef.current.startLoad();
       }
       if (vid && !vid.paused && vid.readyState < 3 && vid.currentTime > 0.5) {
-        try {
-          vid.currentTime = vid.currentTime + 0.05;
-        } catch {
-          // ignore
+        const cur = vid.currentTime;
+        let hasAhead = false;
+        for (let i = 0; i < vid.buffered.length; i++) {
+          if (vid.buffered.end(i) > cur + 0.5) {
+            hasAhead = true;
+            break;
+          }
+        }
+        if (hasAhead) {
+          try {
+            vid.currentTime = cur + 0.05;
+          } catch {
+            // ignore
+          }
         }
         vid.play().catch(() => {});
       }
-    }, 4500);
+    }, 10000);
 
     const recoverTimer = window.setTimeout(() => {
       const vid = videoRef.current;
@@ -694,7 +763,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
         stallRecoveryAttemptRef.current += 1;
         void loadStream(true, vid.currentTime);
       }
-    }, 13000);
+    }, 25000);
 
     return () => {
       window.clearTimeout(nudgeTimer);
@@ -883,7 +952,12 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
   const handleQualityChange = (lvlIndex: number) => {
     setCurrentLevel(lvlIndex);
     if (hlsRef.current) {
-      hlsRef.current.currentLevel = lvlIndex;
+      if (lvlIndex === -1) {
+        hlsRef.current.currentLevel = -1;
+      } else {
+        // Switch at the next segment boundary so playback does not flash a loading spinner
+        hlsRef.current.nextLevel = lvlIndex;
+      }
     }
     setShowSettingsMenu(false);
     revealControls();
@@ -1073,7 +1147,11 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
   return (
     <div
       ref={containerRef}
-      onMouseMove={revealControls}
+      onPointerMove={(e) => {
+        if (e.pointerType === 'mouse') {
+          revealControls();
+        }
+      }}
       style={
         isCssRotatedLandscape
           ? {
@@ -1098,6 +1176,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
         {/* Full-Bleed Black Viewport */}
         <div
           onClick={(e) => {
+            const hadMenuOpen = showSettingsMenu || showMoreMenu;
             setShowSettingsMenu(false);
             setShowMoreMenu(false);
             if (streamData?.isYoutube || resolving || resolveError) return;
@@ -1125,13 +1204,25 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
               return;
             }
             lastTapRef.current = { time: now, x: relX };
-            setControlsVisible((prev) => {
-              const next = !prev;
-              if (next) scheduleAutoHide();
-              return next;
-            });
+            // If a menu was open, just close it and keep controls visible
+            if (hadMenuOpen) {
+              setControlsVisible(true);
+              scheduleAutoHide();
+              return;
+            }
+            // If a mouse move just revealed controls within the same click (<300ms), keep them visible
+            if (!controlsVisible || now - lastMouseRevealRef.current < 300) {
+              setControlsVisible(true);
+              scheduleAutoHide();
+            } else {
+              setControlsVisible(false);
+              if (hideTimerRef.current) {
+                window.clearTimeout(hideTimerRef.current);
+                hideTimerRef.current = null;
+              }
+            }
           }}
-          className="relative flex flex-1 min-w-0 min-h-0 items-center justify-center bg-black overflow-hidden"
+          className="relative flex flex-1 min-w-0 min-h-0 items-center justify-center bg-black overflow-hidden touch-manipulation"
         >
           {/* Top Minimal Header Bar (Back + Title + Download + 3-dots menu) */}
           <div
@@ -1422,30 +1513,75 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
             <video
               ref={videoRef}
               playsInline
+              preload="auto"
               onPlay={() => {
+                if (bufferingTimerRef.current) {
+                  window.clearTimeout(bufferingTimerRef.current);
+                  bufferingTimerRef.current = null;
+                }
                 setIsPlaying(true);
                 setIsBuffering(false);
               }}
               onPause={() => {
+                if (bufferingTimerRef.current) {
+                  window.clearTimeout(bufferingTimerRef.current);
+                  bufferingTimerRef.current = null;
+                }
                 setIsPlaying(false);
                 setIsBuffering(false);
                 flushWatchSeconds();
               }}
               onEnded={() => {
+                if (bufferingTimerRef.current) {
+                  window.clearTimeout(bufferingTimerRef.current);
+                  bufferingTimerRef.current = null;
+                }
                 setIsPlaying(false);
                 flushWatchSeconds();
               }}
               onWaiting={() => {
                 const vid = videoRef.current;
-                if (!vid || !vid.paused) setIsBuffering(true);
+                if (vid && vid.paused) return;
+                if (bufferingTimerRef.current) {
+                  window.clearTimeout(bufferingTimerRef.current);
+                }
+                bufferingTimerRef.current = window.setTimeout(() => {
+                  bufferingTimerRef.current = null;
+                  const curVid = videoRef.current;
+                  if (curVid && !curVid.paused && curVid.readyState < 3) {
+                    setIsBuffering(true);
+                  }
+                }, 320);
               }}
               onPlaying={() => {
+                if (bufferingTimerRef.current) {
+                  window.clearTimeout(bufferingTimerRef.current);
+                  bufferingTimerRef.current = null;
+                }
                 setIsPlaying(true);
                 setIsBuffering(false);
               }}
-              onCanPlay={() => setIsBuffering(false)}
-              onCanPlayThrough={() => setIsBuffering(false)}
-              onSeeked={() => setIsBuffering(false)}
+              onCanPlay={() => {
+                if (bufferingTimerRef.current) {
+                  window.clearTimeout(bufferingTimerRef.current);
+                  bufferingTimerRef.current = null;
+                }
+                setIsBuffering(false);
+              }}
+              onCanPlayThrough={() => {
+                if (bufferingTimerRef.current) {
+                  window.clearTimeout(bufferingTimerRef.current);
+                  bufferingTimerRef.current = null;
+                }
+                setIsBuffering(false);
+              }}
+              onSeeked={() => {
+                if (bufferingTimerRef.current) {
+                  window.clearTimeout(bufferingTimerRef.current);
+                  bufferingTimerRef.current = null;
+                }
+                setIsBuffering(false);
+              }}
               onError={() => {
                 if (streamData?.isDirectMp4) {
                   setResolveError('Offline or direct video file could not be played.');
@@ -1461,6 +1597,10 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
               onTimeUpdate={(e) => {
                 const vid = e.currentTarget;
                 if (isBuffering && !vid.paused && vid.readyState >= 3) {
+                  if (bufferingTimerRef.current) {
+                    window.clearTimeout(bufferingTimerRef.current);
+                    bufferingTimerRef.current = null;
+                  }
                   setIsBuffering(false);
                 }
                 const cur = vid.currentTime;
@@ -1600,13 +1740,13 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
               <div
                 ref={scrubBarRef}
                 onPointerDown={handleScrubPointerDown}
-                onMouseMove={(e) => {
-                  if (!duration || isScrubbing) return;
+                onPointerMove={(e) => {
+                  if (e.pointerType !== 'mouse' || !duration || isScrubbing) return;
                   const ratio = getScrubRatio(e.clientX, e.clientY);
                   setHoverTime({ ratio, time: ratio * duration });
                 }}
-                onMouseLeave={() => {
-                  if (!isScrubbing) setHoverTime(null);
+                onPointerLeave={(e) => {
+                  if (e.pointerType === 'mouse' && !isScrubbing) setHoverTime(null);
                 }}
                 className="group relative w-full py-2 -my-1 mb-2 cursor-pointer touch-none select-none"
               >
@@ -1846,7 +1986,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                                     : 'bg-white/10 text-neutral-200 hover:bg-[#5B5CE6]/30'
                                 }`}
                               >
-                                Auto
+                                {currentLevel === -1 && autoLevelLabel ? `Auto (${autoLevelLabel})` : 'Auto'}
                               </button>
                               {qualityLevels.map((lvl) => (
                                 <button

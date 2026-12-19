@@ -1,4 +1,4 @@
-import { Suspense, lazy, useState, useEffect, useMemo } from 'react';
+import { Suspense, lazy, useState, useEffect, useMemo, useRef } from 'react';
 import {
   Search,
   GraduationCap,
@@ -34,6 +34,7 @@ import studyCloudAtelierHeroImg from './assets/images/study_cloud_atelier_hero_1
 import { AdventureState, BatchItem, WatchHistoryItem, ThemeId, NavTab, AppControls } from './types';
 import {
   clearBatchCatalogCache,
+  fetchBatchDetails,
   fetchFastBatchesAndHydrate,
   fetchPiOttCategories,
   fetchAppControls,
@@ -454,6 +455,57 @@ export default function App() {
     };
   }, []);
 
+  const handledInitialBatchIdRef = useRef(false);
+
+  useEffect(() => {
+    if (handledInitialBatchIdRef.current || typeof window === 'undefined') return;
+    let paramBatchId = '';
+    try {
+      paramBatchId = (new URLSearchParams(window.location.search).get('batch_id') || '').trim();
+    } catch {
+      return;
+    }
+    if (!paramBatchId) {
+      handledInitialBatchIdRef.current = true;
+      return;
+    }
+
+    const combined = [
+      ...adventureState.customBatches,
+      ...allBatches,
+      ...vidyapeethBatches,
+    ];
+    const match = combined.find((b) => b.batch_id === paramBatchId);
+    if (match) {
+      handledInitialBatchIdRef.current = true;
+      setSelectedBatch(match);
+      return;
+    }
+
+    if (!isLoadingBatches) {
+      handledInitialBatchIdRef.current = true;
+      void fetchBatchDetails(paramBatchId)
+        .then((res) => {
+          const b = res?.batch;
+          if (!b) return;
+          setSelectedBatch({
+            batch_id: paramBatchId,
+            name: b.name || b.batchName || 'Study Batch',
+            byName: b.byName || b.description || '',
+            language: b.language || 'Hinglish',
+            exam: b.exam || '',
+            photo: b.previewImageUrl || b.photo || b.previewImage || '',
+            class: b.class || '',
+            start_date: b.startDate || b.start_date,
+            end_date: b.endDate || b.end_date,
+            amount: Number(b.price ?? b.amount ?? 0) || 0,
+            isVidyapeeth: false,
+          });
+        })
+        .catch(() => {});
+    }
+  }, [allBatches, vidyapeethBatches, adventureState.customBatches, isLoadingBatches]);
+
   const loadBatches = async () => {
     setIsLoadingBatches(true);
     setBatchError(null);
@@ -681,7 +733,6 @@ export default function App() {
 
   const featuredSpotlightBatch = useMemo(() => {
     return (
-      filteredBatches.find((b) => (b.name || '').toLowerCase().includes('project 45')) ||
       filteredBatches[0] ||
       allBatches[0] ||
       null
