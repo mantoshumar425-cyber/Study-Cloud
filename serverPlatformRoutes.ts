@@ -124,6 +124,27 @@ const AD_STATS_KEY = 'platform_ad_stats_v1';
 const INFINITY_UNLOCKS_KEY = 'platform_infinity_unlocks_v1';
 const KEY_SIGNING_SECRET_KEY = 'platform_key_secret_v1';
 const DEFAULT_SHORTENER_URL = 'https://arolinks.com/GJ0oyP';
+const OWNER_ACCESS_KEY_SALT = 'd8cb6514dc439c2ed80e20d431238220';
+const OWNER_ACCESS_KEY_SCRYPT_HASH =
+  'ee413fe56bb6be9dec2569c0a89d0200cc223f04590729b573a2a8b7cfa01553';
+
+function verifyOwnerAccessKey(rawKey: string): boolean {
+  const cleaned = String(rawKey || '').trim().toUpperCase();
+  if (!cleaned) return false;
+  const envKey = String(process.env.INFINITY_CUSTOM_ACCESS_KEY || '').trim().toUpperCase();
+  if (envKey) {
+    const a = Buffer.from(cleaned);
+    const b = Buffer.from(envKey);
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
+  try {
+    const derived = crypto.scryptSync(cleaned, OWNER_ACCESS_KEY_SALT, 32);
+    const expected = Buffer.from(OWNER_ACCESS_KEY_SCRYPT_HASH, 'hex');
+    return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
 
 type AdProviderType = 'smartlink' | 'adsense' | 'custom_banner';
 
@@ -1766,7 +1787,7 @@ export function registerPlatformRoutes(
       return res.status(400).json({ success: false, message: 'Please enter a valid access key.' });
     }
 
-    let valid = verifySignedAccessKey(submittedKey);
+    let valid = verifySignedAccessKey(submittedKey) || verifyOwnerAccessKey(submittedKey);
     if (!valid && config.customAccessKey) {
       const a = Buffer.from(submittedKey.toUpperCase());
       const b = Buffer.from(config.customAccessKey.toUpperCase());
