@@ -104,6 +104,7 @@ export const InfinityAdGateModal: React.FC<InfinityAdGateModalProps> = ({
             countdownSeconds: 10,
             unlockHours: 24,
             shortenerEnabled: true,
+            shortenerUrl: 'https://arolinks.com/GJ0oyP',
           });
           setSecondsLeft(10);
         }

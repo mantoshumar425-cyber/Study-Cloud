@@ -62,6 +62,8 @@ export async function fetchInfinityAdStatus(idToken?: string): Promise<{
     adsenseSlotId: '',
     countdownSeconds: 10,
     unlockHours: 24,
+    shortenerEnabled: true,
+    shortenerUrl: 'https://arolinks.com/GJ0oyP',
   };
 
   const serverUnlocked = Boolean(data?.unlockStatus?.unlocked);

@@ -68,6 +68,7 @@ import { FloatingStudyAi } from './components/FloatingStudyAi';
 import { AuthModal } from './components/AuthModal';
 import { HomeQuickToolsSection } from './components/HomeQuickToolsSection';
 import { InstituteLockGate } from './components/InstituteLockGate';
+import { AccessKeyGate } from './components/AccessKeyGate';
 import { VideoPlayerView, type ActiveLectureInput } from './components/VideoPlayerView';
 import { LectureDownloadCenter } from './components/LectureDownloadCenter';
 import { InfinityAdGateModal } from './components/InfinityAdGateModal';
@@ -997,7 +998,14 @@ export default function App() {
             currentTab === 'next-toppers-downloads' ? (
             /* VIEW 0C4: IN-APP NEXT TOPPERS SEPARATE BRANCH (BATCHES, AI, DOWNLOADS) */
             <div className="w-full px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
-              {!instUnlocked ? (
+              {!infinityUnlock.unlocked ? (
+                <AccessKeyGate
+                  title="Next Toppers — 24h Key Required"
+                  subtitle="Next Toppers batches, AI aur downloads open karne ke liye 24 ghante wali key generate karke verify karein."
+                  onUnlocked={(expiresAt) => setInfinityUnlock({ unlocked: true, expiresAt })}
+                  onBack={() => navigateToTab('study')}
+                />
+              ) : !instUnlocked ? (
                 <InstituteLockGate
                   title="Next Toppers Branch Locked"
                   onUnlocked={() => setInstUnlocked(true)}
@@ -1045,7 +1053,14 @@ export default function App() {
           ) : currentTab === 'pw-mirror' ? (
             /* VIEW 0C5: IN-APP PW BACKUP / PW MIRROR PORTAL */
             <div className="w-full px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
-              {!instUnlocked ? (
+              {!infinityUnlock.unlocked ? (
+                <AccessKeyGate
+                  title="PW Backup — 24h Key Required"
+                  subtitle="PW Backup & Mirror lectures open karne ke liye 24 ghante wali key generate karke verify karein."
+                  onUnlocked={(expiresAt) => setInfinityUnlock({ unlocked: true, expiresAt })}
+                  onBack={() => navigateToTab('study')}
+                />
+              ) : !instUnlocked ? (
                 <InstituteLockGate
                   title="PW Backup & Mirror Locked"
                   onUnlocked={() => setInstUnlocked(true)}

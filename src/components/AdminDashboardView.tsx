@@ -59,7 +59,7 @@ export const AdminDashboardView: React.FC = () => {
     countdownSeconds: 10,
     unlockHours: 24,
     shortenerEnabled: true,
-    shortenerUrl: '',
+    shortenerUrl: 'https://arolinks.com/GJ0oyP',
     shortenerApiUrl: '',
     customAccessKey: '',
   });
@@ -374,7 +374,7 @@ export const AdminDashboardView: React.FC = () => {
               type="url"
               value={adConfig.shortenerUrl || ''}
               onChange={(e) => setAdConfig((prev) => ({ ...prev, shortenerUrl: e.target.value }))}
-              placeholder="Static Shortener Link (optional fallback URL)"
+              placeholder="Static Shortener Link (e.g. https://arolinks.com/GJ0oyP)"
               className="w-full rounded-xl border border-[var(--card-border)] bg-[var(--bg-primary)] px-3 py-2 text-xs"
             />
             <input

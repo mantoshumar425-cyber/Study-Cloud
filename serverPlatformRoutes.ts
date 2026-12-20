@@ -123,6 +123,7 @@ const AD_CONFIG_KEY = 'platform_ad_config_v1';
 const AD_STATS_KEY = 'platform_ad_stats_v1';
 const INFINITY_UNLOCKS_KEY = 'platform_infinity_unlocks_v1';
 const KEY_SIGNING_SECRET_KEY = 'platform_key_secret_v1';
+const DEFAULT_SHORTENER_URL = 'https://arolinks.com/GJ0oyP';
 
 type AdProviderType = 'smartlink' | 'adsense' | 'custom_banner';
 
@@ -233,7 +234,7 @@ function getAdConfig(): PlatformAdConfig {
     countdownSeconds: Math.min(45, Math.max(5, Number(stored.countdownSeconds || 10))),
     unlockHours: Math.min(168, Math.max(1, Number(stored.unlockHours || 24))),
     shortenerEnabled: stored.shortenerEnabled !== false,
-    shortenerUrl: sanitizeSafeHttpUrl(stored.shortenerUrl),
+    shortenerUrl: sanitizeSafeHttpUrl(stored.shortenerUrl) || DEFAULT_SHORTENER_URL,
     shortenerApiUrl: sanitizeSafeHttpUrl(stored.shortenerApiUrl),
     customAccessKey: String(stored.customAccessKey || '').trim().slice(0, 64),
     updatedAt: Number(stored.updatedAt || Date.now()),
