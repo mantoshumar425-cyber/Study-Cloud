@@ -993,7 +993,7 @@ export default function App() {
             </div>
           ) : currentTab === 'books' ? (
             /* VIEW 0C2: FREE BOOKS & MODULES LIBRARY */
-            <div className="w-full px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
+            <div className="sc-inst-unified min-h-[calc(100dvh-4rem)] w-full px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
               {!instUnlocked ? (
                 <InstituteLockGate
                   title="Free Books Library Locked"
@@ -1006,7 +1006,7 @@ export default function App() {
             </div>
           ) : currentTab === 'institutes' ? (
             /* VIEW 0C3: MULTI-INSTITUTE COACHING HUB */
-            <div className="w-full px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
+            <div className="sc-inst-unified min-h-[calc(100dvh-4rem)] w-full px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
               {!instUnlocked ? (
                 <InstituteLockGate
                   title="Coaching Institutes Hub Locked"
@@ -1027,7 +1027,7 @@ export default function App() {
             currentTab === 'next-toppers-ai' ||
             currentTab === 'next-toppers-downloads' ? (
             /* VIEW 0C4: IN-APP NEXT TOPPERS SEPARATE BRANCH (BATCHES, AI, DOWNLOADS) */
-            <div className="w-full px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
+            <div className="sc-inst-unified min-h-[calc(100dvh-4rem)] w-full px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
               {!infinityUnlock.unlocked ? (
                 <AccessKeyGate
                   title="Next Toppers — 24h Key Required"
@@ -1069,7 +1069,7 @@ export default function App() {
             </div>
           ) : currentTab === 'selection-way-ai' ? (
             /* VIEW 0C4B: DEDICATED SELECTION WAY & EXAM AI */
-            <div className="w-full px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
+            <div className="sc-inst-unified min-h-[calc(100dvh-4rem)] w-full px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
               {!instUnlocked ? (
                 <InstituteLockGate
                   title="Selection Way AI Locked"
@@ -1082,7 +1082,7 @@ export default function App() {
             </div>
           ) : currentTab === 'pw-mirror' ? (
             /* VIEW 0C5: IN-APP PW BACKUP / PW MIRROR PORTAL */
-            <div className="w-full px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
+            <div className="sc-inst-unified min-h-[calc(100dvh-4rem)] w-full px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
               {!infinityUnlock.unlocked ? (
                 <AccessKeyGate
                   title="PW Backup — 24h Key Required"
@@ -1107,7 +1107,7 @@ export default function App() {
             </div>
           ) : currentTab.startsWith('inst-') ? (
             /* VIEW 0C6: IN-APP MULTI-INSTITUTE PORTALS (RWA, MISSION JEET, SCIENCE & FUN, ETC.) */
-            <div className="w-full px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
+            <div className="sc-inst-unified min-h-[calc(100dvh-4rem)] w-full px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
               {!instUnlocked ? (
                 <InstituteLockGate
                   title="Coaching Institute Portal Locked"
@@ -1173,9 +1173,10 @@ export default function App() {
             </div>
           ) : currentTab === 'pi' ? (
             /* VIEW 1A: PW PI PRO (OTT) WORKSPACE */
-            <div className="w-full px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
+            <div className="w-full bg-[#060709] min-h-[calc(100dvh-4rem)]">
               <PiView
                 onActivityUpdate={() => setAdventureState(getAdventureState())}
+                onBack={() => navigateToTab('study')}
                 xp={adventureMetrics.xp}
                 onPlayLecture={(lec) => {
                   setActiveLecture({
@@ -2292,7 +2293,7 @@ export default function App() {
       <NewYearFireworks triggerKey={fireworksKey} />
 
       {/* Mobile Bottom Navigation Bar */}
-      {!activeLecture && (
+      {!activeLecture && currentTab !== 'pi' && (
         <BottomNav
           currentTab={currentTab}
           onTabChange={navigateToTab}

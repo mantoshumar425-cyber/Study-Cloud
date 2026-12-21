@@ -10,13 +10,16 @@ import {
   Clock,
   Download,
   FileText,
+  Folder,
   GraduationCap,
+  Home,
   Loader2,
   LogOut,
   Play,
   RotateCcw,
   Search,
   Send,
+  SlidersHorizontal,
   Smartphone,
   Sparkles,
   Trophy,
@@ -66,6 +69,7 @@ import piCinemaVaultImg from '../assets/images/pi_cinema_vault_1797277923345.jpg
 interface PiViewProps {
   onActivityUpdate?: () => void;
   onPlayLecture?: (lecture: PlayLecturePayload) => void;
+  onBack?: () => void;
   xp?: number;
 }
 
@@ -99,8 +103,11 @@ function getInitials(name: string): string {
 export const PiView: React.FC<PiViewProps> = ({
   onActivityUpdate,
   onPlayLecture,
+  onBack,
   xp = 0,
 }) => {
+  // Bottom Tab Navigation ('home' | 'library')
+  const [piNavTab, setPiNavTab] = useState<'home' | 'library'>('home');
   // Categories & Selected Goal
   const [categories, setCategories] = useState<PiCategory[]>([]);
   const [selectedGoalId, setSelectedGoalId] = useState<string>(() => {
@@ -520,538 +527,644 @@ export const PiView: React.FC<PiViewProps> = ({
   const currentHero = heroSlides[heroIdx] || heroSlides[0] || null;
   const subcategories = homeData?.subcategories || activeCategory.subcategories || [];
 
+  // Group unique real series by subjectName for vertical 3:4 portrait shelves
+  const groupedSubjectShelves = useMemo(() => {
+    const seen = new Set<string>();
+    const combined: PiSeriesItem[] = [];
+    const pushUnique = (list?: PiSeriesItem[]) => {
+      for (const item of list || []) {
+        if (!item?.id || seen.has(item.id)) continue;
+        seen.add(item.id);
+        combined.push(item);
+      }
+    };
+    pushUnique(homeData?.latestSeries);
+    pushUnique(homeData?.top10Series);
+    pushUnique(homeData?.conceptPlaylists);
+
+    const map = new Map<string, PiSeriesItem[]>();
+    for (const s of combined) {
+      const key = (s.subjectName || 'Featured Series').trim();
+      if (!map.has(key)) map.set(key, []);
+      map.get(key)!.push(s);
+    }
+    return Array.from(map.entries()).map(([subject, items]) => ({
+      subject,
+      items,
+    }));
+  }, [homeData?.latestSeries, homeData?.top10Series, homeData?.conceptPlaylists]);
+
   return (
-    <div className="rounded-3xl border border-white/10 bg-[#090B10] text-slate-100 p-4 sm:p-6 lg:p-7 space-y-8 shadow-2xl">
-      {/* StudyParcham Pi Pro OTT Header Bar */}
-      <div className="space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-white/10 pb-4">
-          {/* Zone 1: Signature pı OTT Wordmark + Stream Selector */}
-          <div className="flex items-center justify-between gap-4">
-            <div className="flex items-center gap-4 min-w-0">
-              <div className="flex items-baseline gap-1.5 shrink-0">
-                <span className="font-['Sora'] text-2xl sm:text-3xl font-black tracking-tight text-white leading-none">
-                  p<span className="text-[#F5B400]">ı</span>
-                </span>
-                <span className="font-['Sora'] text-xs font-bold tracking-wide text-[#F5B400] whitespace-nowrap">
-                  Pro OTT
-                </span>
-              </div>
+    <div className="relative min-h-[calc(100dvh-4rem)] w-full bg-[#060709] text-slate-100 pb-28">
+      <div className="mx-auto w-full max-w-6xl px-3.5 sm:px-6 pt-3.5 sm:pt-5 space-y-5">
+        {/* Pi PRO Top Header */}
+        <header className="flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              setPiNavTab('home');
+              setConceptQuery('');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className="flex items-center gap-2 shrink-0 text-left"
+          >
+            <span className="font-['Sora'] text-[30px] sm:text-[34px] font-black tracking-tight text-[#F5C518] leading-none">
+              pi
+            </span>
+            <span className="inline-flex items-center rounded bg-[#F5C518] px-1.5 py-0.5 font-['Sora'] text-[10px] font-black uppercase tracking-wider text-[#060709] leading-none">
+              PRO
+            </span>
+          </button>
 
-              <span className="h-5 w-px bg-white/15 shrink-0" />
-
-              <button
-                type="button"
-                onClick={() => setShowGoalPicker(true)}
-                className="group flex items-center gap-2 rounded-lg border border-white/15 bg-[#121622] px-3 py-2 text-xs sm:text-sm font-semibold text-white hover:border-[#F5B400]/60 transition whitespace-nowrap shrink-0"
-                title="Switch Study Stream"
-              >
-                {activeCategory.icon && !failedImages[`cat-hdr-${activeCategory.id}`] ? (
-                  <img
-                    src={activeCategory.icon}
-                    alt={activeCategory.name}
-                    referrerPolicy="no-referrer"
-                    onError={() => markImgFailed(`cat-hdr-${activeCategory.id}`)}
-                    className="h-4 w-4 rounded-sm object-contain shrink-0"
-                  />
-                ) : (
-                  <GraduationCap className="h-4 w-4 text-[#F5B400] shrink-0" />
-                )}
-                <span className="max-w-[150px] truncate">{activeCategory.name}</span>
-                <ChevronDown className="h-3.5 w-3.5 text-slate-400 group-hover:text-[#F5B400] transition shrink-0" />
-              </button>
-            </div>
-
-            {/* Mobile Ask Pi + PW OTP + XP */}
-            <div className="flex items-center gap-2 lg:hidden shrink-0">
-              {pwConnected ? (
-                <button
-                  type="button"
-                  onClick={() => void handlePwDisconnect()}
-                  className="flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-2 text-[11px] font-bold text-emerald-300 transition whitespace-nowrap shrink-0"
-                  title="PW Mobile Account Connected (Tap to disconnect)"
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  <span>PW Live</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setShowPwLoginModal(true)}
-                  className="flex items-center gap-1 rounded-lg border border-white/15 bg-[#121622] px-2.5 py-2 text-[11px] font-bold text-slate-200 hover:border-[#F5B400]/60 transition whitespace-nowrap shrink-0"
-                  title="Connect PW Mobile OTP for direct Pi & batch playback"
-                >
-                  <Smartphone className="h-3.5 w-3.5 text-[#F5B400]" />
-                  <span>OTP</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setShowAskPi(true)}
-                className="flex items-center gap-1.5 rounded-lg bg-[#F5B400] px-3 py-2 text-xs font-extrabold text-[#090B10] hover:bg-[#ffc629] transition whitespace-nowrap shrink-0"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>Ask Pi</span>
-              </button>
-              <div className="flex items-center gap-1 font-mono tabular-nums text-xs font-bold text-[#F5B400] px-2">
-                <Trophy className="h-3.5 w-3.5 shrink-0" />
-                <span>{xp}</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Zone 2 & 3: Inline Concept Search + PW OTP Connect + Primary AI Solver + XP */}
-          <div className="flex flex-1 lg:max-w-3xl items-center gap-2.5">
-            <div className="relative flex-1 min-w-0">
-              <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-              <input
-                type="text"
-                value={conceptQuery}
-                onChange={(e) => setConceptQuery(e.target.value)}
-                placeholder="Search Concept Series, One-Shots, or Mentors..."
-                className="w-full rounded-lg border border-white/12 bg-[#121622] py-2.5 pl-10 pr-14 text-xs sm:text-sm text-white placeholder-slate-400 focus:border-[#F5B400] focus:outline-none transition"
-              />
-              {conceptQuery && (
-                <button
-                  type="button"
-                  onClick={() => setConceptQuery('')}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400 hover:text-white transition"
-                >
-                  Clear
-                </button>
-              )}
-            </div>
-
+          <div className="flex items-center gap-2 shrink-0">
             {pwConnected ? (
               <button
                 type="button"
                 onClick={() => void handlePwDisconnect()}
-                className="hidden lg:flex shrink-0 items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/12 px-3 py-2.5 text-xs font-bold text-emerald-300 hover:bg-emerald-500/20 transition whitespace-nowrap"
-                title={pwUser?.phone ? `Connected +91 ${pwUser.phone.slice(-10)} (Click to disconnect)` : 'PW OTP Connected'}
+                className="flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/12 px-2.5 py-1.5 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/20 transition whitespace-nowrap"
+                title={pwUser?.phone ? `Connected +91 ${pwUser.phone.slice(-10)} (Tap to disconnect)` : 'PW OTP Connected'}
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                <span>{pwUser?.phone ? `PW · ${pwUser.phone.slice(-4)}` : 'PW Connected'}</span>
-                <LogOut className="h-3 w-3 opacity-70" />
+                <span className="hidden sm:inline">
+                  {pwUser?.phone ? `PW · ${pwUser.phone.slice(-4)}` : 'PW Live'}
+                </span>
               </button>
             ) : (
               <button
                 type="button"
                 onClick={() => setShowPwLoginModal(true)}
-                className="hidden lg:flex shrink-0 items-center gap-1.5 rounded-lg border border-white/15 bg-[#121622] px-3.5 py-2.5 text-xs font-bold text-slate-200 hover:border-[#F5B400]/60 hover:text-[#F5B400] transition whitespace-nowrap"
-                title="Sign in with Physics Wallah Mobile OTP (DeltaStudy Pi Sync)"
+                className="flex items-center gap-1 rounded-full border border-white/15 bg-[#12141A] px-2.5 py-1.5 text-[11px] font-semibold text-slate-300 hover:border-[#F5C518]/50 hover:text-white transition whitespace-nowrap"
+                title="Connect PW Mobile OTP for direct Pi & batch playback"
               >
-                <Smartphone className="h-3.5 w-3.5 text-[#F5B400]" />
-                <span>Connect PW OTP</span>
+                <Smartphone className="h-3.5 w-3.5 text-[#F5C518]" />
+                <span className="hidden sm:inline">OTP</span>
               </button>
             )}
 
+            {/* Hexagon XP Pill */}
+            <div className="flex items-center gap-1.5 rounded-full border border-white/18 bg-[#12141A] pl-1.5 pr-3 py-1">
+              <svg
+                viewBox="0 0 28 28"
+                className="h-5 w-5 shrink-0"
+                aria-hidden="true"
+              >
+                <polygon
+                  points="14,1.5 25,7.8 25,20.2 14,26.5 3,20.2 3,7.8"
+                  fill="#DDE6F3"
+                  stroke="#94A3B8"
+                  strokeWidth="1.2"
+                />
+                <text
+                  x="14"
+                  y="17.3"
+                  textAnchor="middle"
+                  fill="#0F172A"
+                  fontSize="9"
+                  fontWeight="900"
+                  fontFamily="Inter, system-ui, sans-serif"
+                >
+                  XP
+                </text>
+              </svg>
+              <span className="font-mono tabular-nums text-sm font-bold text-white leading-none">
+                {xp}
+              </span>
+            </div>
+          </div>
+        </header>
+
+        {/* Full-Width Dark Search Bar */}
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 h-[18px] w-[18px] text-slate-400" />
+          <input
+            type="text"
+            value={conceptQuery}
+            onChange={(e) => {
+              setConceptQuery(e.target.value);
+              if (piNavTab !== 'home') setPiNavTab('home');
+            }}
+            placeholder="Search for a subject"
+            className="w-full rounded-xl border border-white/15 bg-[#101218] py-3 pl-11 pr-16 text-sm text-white placeholder-slate-400 focus:border-white/35 focus:outline-none transition"
+          />
+          {conceptQuery && (
             <button
               type="button"
-              onClick={() => setShowAskPi(true)}
-              className="hidden lg:flex shrink-0 items-center gap-1.5 rounded-lg bg-[#F5B400] px-4 py-2.5 text-xs font-extrabold text-[#090B10] hover:bg-[#ffc629] transition whitespace-nowrap"
-              title="Ask Pi Concept Solver"
+              onClick={() => setConceptQuery('')}
+              className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400 hover:text-white transition"
             >
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>Ask Pi AI</span>
+              Clear
             </button>
-
-            <div className="hidden lg:flex shrink-0 items-center gap-1.5 font-mono tabular-nums text-xs font-bold text-slate-200 px-2 whitespace-nowrap">
-              <Trophy className="h-3.5 w-3.5 text-[#F5B400]" />
-              <span>{xp} XP</span>
-            </div>
-          </div>
+          )}
         </div>
 
-        {/* Subcategory Segmented Control */}
-        {subcategories.length > 0 && (
-          <div className="flex items-center justify-between gap-4 flex-wrap">
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-              {subcategories.map((sub) => {
-                const isActive = activeSubId === sub.id;
-                return (
-                  <button
-                    key={sub.id}
-                    type="button"
-                    onClick={() => setActiveSubId(sub.id)}
-                    className={`shrink-0 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
-                      isActive
-                        ? 'bg-[#F5B400] text-[#090B10] font-bold shadow-sm'
-                        : 'bg-[#121622] text-slate-300 border border-white/10 hover:text-white hover:border-white/25'
-                    }`}
-                  >
-                    {sub.name}
-                  </button>
-                );
-              })}
-            </div>
-
-            <span className="hidden sm:inline text-xs text-slate-400 whitespace-nowrap">
-              {activeCategory.tagline}
-            </span>
-          </div>
-        )}
-      </div>
-
-      {/* Loading / Error State */}
-      {loadingHome ? (
-        <div className="space-y-8">
-          <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-[#11141D] min-h-[280px] sm:min-h-[330px] p-6 sm:p-10 flex flex-col justify-end gap-4">
-            <img
-              src={piCinemaVaultImg}
-              alt=""
-              aria-hidden="true"
-              className="absolute inset-0 h-full w-full object-cover opacity-35"
-            />
-            <div className="absolute inset-0 bg-gradient-to-r from-[#090B10] via-[#090B10]/85 to-[#090B10]/30" />
-            <div className="relative z-10 max-w-xl space-y-3">
-              <div className="flex items-center gap-2 text-xs font-semibold text-[#F5B400]">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                <span>Syncing {activeCategory.name} Pi Pro OTT Vault...</span>
-              </div>
-              <div className="h-8 w-3/4 rounded-lg bg-white/10 animate-pulse" />
-              <div className="h-4 w-1/2 rounded bg-white/10 animate-pulse" />
-              <div className="flex gap-3 pt-1">
-                <div className="h-10 w-40 rounded-lg bg-[#F5B400]/30 animate-pulse" />
-                <div className="h-10 w-28 rounded-lg bg-white/10 animate-pulse" />
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-            {Array.from({ length: 5 }).map((_, i) => (
-              <div
-                key={i}
-                className="overflow-hidden rounded-xl border border-white/10 bg-[#11141D]"
-              >
-                <div className="aspect-video w-full bg-white/8 animate-pulse" />
-                <div className="p-3 space-y-2">
-                  <div className="h-3 w-1/2 rounded bg-white/10 animate-pulse" />
-                  <div className="h-4 w-5/6 rounded bg-white/10 animate-pulse" />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : homeError ? (
-        <div className="rounded-2xl border border-red-500/30 bg-red-950/30 p-8 text-center space-y-3">
-          <p className="text-xs sm:text-sm text-red-200">{homeError}</p>
+        {/* Stream Selector + Horizontal Pills (Active = Solid White) */}
+        <div className="flex items-center gap-2.5 overflow-x-auto pb-0.5 no-scrollbar">
           <button
             type="button"
-            onClick={() => handleChooseGoal(selectedGoalId || categories[0]?.id || '')}
-            className="rounded-lg bg-[#F5B400] px-5 py-2 text-xs font-extrabold text-[#090B10] hover:bg-[#ffc629] transition whitespace-nowrap"
+            onClick={() => setShowGoalPicker(true)}
+            className="flex shrink-0 items-center gap-1.5 rounded-xl border border-white/15 bg-[#1A1C23] px-3 py-2 text-white hover:border-white/30 transition"
+            title={`Switch Stream (${activeCategory.name})`}
+            aria-label="Switch exam stream"
           >
-            Retry OTT Stream
+            <SlidersHorizontal className="h-4 w-4 text-slate-200" />
+            <ChevronDown className="h-3.5 w-3.5 text-slate-300" />
           </button>
+
+          {subcategories.length > 0 ? (
+            subcategories.map((sub) => {
+              const isActive = activeSubId === sub.id && piNavTab === 'home';
+              return (
+                <button
+                  key={sub.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveSubId(sub.id);
+                    setPiNavTab('home');
+                  }}
+                  className={`shrink-0 whitespace-nowrap rounded-xl px-4 py-2 text-[13px] font-semibold transition ${
+                    isActive
+                      ? 'bg-white text-[#0A0B0E] font-bold'
+                      : 'border border-white/10 bg-[#1A1C23] text-slate-200 hover:bg-[#242731] hover:text-white'
+                  }`}
+                >
+                  {sub.name}
+                </button>
+              );
+            })
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowGoalPicker(true)}
+              className="shrink-0 whitespace-nowrap rounded-xl bg-white px-4 py-2 text-[13px] font-bold text-[#0A0B0E]"
+            >
+              {activeCategory.name}
+            </button>
+          )}
         </div>
-      ) : (
-        <div className="space-y-10">
-          {/* 1. Cinema Billboard Hero Spotlight */}
-          {currentHero && (
-            <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-[#11141D] shadow-xl">
-              <div className="relative min-h-[260px] sm:min-h-[320px] lg:min-h-[360px] flex items-end">
-                <img
-                  src={
-                    currentHero.backdrop && !failedImages[`hero-${currentHero.id}`]
-                      ? currentHero.backdrop
-                      : piCinemaVaultImg
-                  }
-                  alt={currentHero.title}
-                  referrerPolicy="no-referrer"
-                  onError={() => markImgFailed(`hero-${currentHero.id}`)}
-                  className="absolute inset-0 h-full w-full object-cover object-center opacity-55"
-                />
-                <div className="absolute inset-0 bg-gradient-to-r from-[#090B10] via-[#090B10]/82 to-[#090B10]/20" />
-                <div className="absolute inset-0 bg-gradient-to-t from-[#090B10] via-transparent to-[#090B10]/40" />
 
-                <div className="relative z-10 flex w-full flex-col sm:flex-row sm:items-end justify-between gap-6 p-6 sm:p-8 lg:p-10">
-                  <div className="max-w-2xl space-y-3">
-                    <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-300">
-                      <span className="font-['Sora'] font-extrabold text-[#F5B400]">pı Original</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{currentHero.subjectName}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{currentHero.year || '2026'}</span>
+        {/* LIBRARY TAB */}
+        {piNavTab === 'library' ? (
+          <div className="space-y-7 pt-1">
+            {/* PW OTP Sync Card */}
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/12 bg-[#111319] p-4 sm:p-5">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F5C518]/15 text-[#F5C518]">
+                  <Smartphone className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="font-['Sora'] text-sm font-bold text-white">
+                    {pwConnected ? 'PW Account Connected' : 'Connect PW Mobile OTP'}
+                  </h3>
+                  <p className="text-xs text-slate-400 truncate">
+                    {pwConnected
+                      ? pwUser?.phone
+                        ? `Linked to +91 ${pwUser.phone.slice(-10)}`
+                        : 'Direct Pi & batch playback enabled'
+                      : 'Sync your PW account for direct Pi & batch playback'}
+                  </p>
+                </div>
+              </div>
+              {pwConnected ? (
+                <button
+                  type="button"
+                  onClick={() => void handlePwDisconnect()}
+                  className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-xs font-bold text-slate-200 hover:bg-red-500/15 hover:text-red-300 transition whitespace-nowrap"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>Disconnect</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowPwLoginModal(true)}
+                  className="rounded-xl bg-white px-4 py-2 text-xs font-bold text-[#0A0B0E] hover:bg-slate-200 transition whitespace-nowrap"
+                >
+                  Connect OTP
+                </button>
+              )}
+            </div>
+
+            {/* Saved Watchlist */}
+            <section className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-['Sora'] text-lg font-bold text-white">
+                  Saved Watchlist ({watchlist.length})
+                </h2>
+              </div>
+              {watchlist.length === 0 ? (
+                <div className="rounded-2xl border border-white/10 bg-[#111319] p-8 text-center space-y-2">
+                  <Bookmark className="mx-auto h-7 w-7 text-slate-500" />
+                  <p className="text-sm font-semibold text-slate-200">No saved series yet</p>
+                  <p className="text-xs text-slate-400">
+                    Tap Save on any series to keep it handy in your Pi Library.
+                  </p>
+                </div>
+              ) : (
+                <div className="flex gap-3 overflow-x-auto pb-1 no-scrollbar snap-x snap-mandatory">
+                  {watchlist.map((series, idx) => (
+                    <div
+                      key={`lib-wl-${series.id}-${idx}`}
+                      className="group relative shrink-0 snap-start w-[138px] sm:w-[154px]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleOpenSeries(series)}
+                        className="block w-full text-left"
+                      >
+                        <div className="relative aspect-[3/4] w-full overflow-hidden rounded-xl bg-[#14171F]">
+                          {series.poster && !failedImages[`lib-wl-${series.id}`] ? (
+                            <img
+                              src={series.poster}
+                              alt={series.title}
+                              loading="lazy"
+                              referrerPolicy="no-referrer"
+                              onError={() => markImgFailed(`lib-wl-${series.id}`)}
+                              className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
+                            />
+                          ) : (
+                            <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#1C202B] to-[#0B0D12]">
+                              <BookOpen className="h-7 w-7 text-[#F5C518]/80" />
+                            </div>
+                          )}
+                          <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/25 to-transparent" />
+                          <div className="absolute bottom-2.5 inset-x-2.5 space-y-0.5">
+                            <h4 className="font-['Sora'] text-xs font-bold text-white line-clamp-2 leading-snug">
+                              {series.title}
+                            </h4>
+                            <p className="text-[10px] text-slate-300 truncate">{series.subjectName}</p>
+                          </div>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleWatchlist(series)}
+                        className="absolute top-2 right-2 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-white hover:bg-red-500/80 transition"
+                        aria-label="Remove from Watchlist"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
                     </div>
+                  ))}
+                </div>
+              )}
+            </section>
 
-                    <h2 className="font-['Sora'] text-2xl sm:text-3xl lg:text-4xl font-extrabold text-white leading-tight [text-wrap:balance] line-clamp-2">
-                      {currentHero.title}
-                    </h2>
+            {/* Recent Watch History */}
+            {recentEpisodes.length > 0 && (
+              <section className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="font-['Sora'] text-lg font-bold text-white">
+                    Continue Watching
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={handleClearRecentPi}
+                    className="text-xs font-semibold text-slate-400 hover:text-white transition"
+                  >
+                    Clear History
+                  </button>
+                </div>
+                <div className="flex gap-3 overflow-x-auto pb-1 no-scrollbar snap-x snap-mandatory">
+                  {recentEpisodes.map((ep, idx) => (
+                    <button
+                      key={`lib-rec-${ep.id}-${idx}`}
+                      type="button"
+                      onClick={() => handlePlayEpisode(ep, ep.seriesTitle)}
+                      className="group shrink-0 snap-start w-[172px] sm:w-[196px] text-left space-y-2"
+                    >
+                      <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-[#14171F]">
+                        {ep.thumb && !failedImages[`lib-rec-${ep.id}`] ? (
+                          <img
+                            src={ep.thumb}
+                            alt={ep.title}
+                            loading="lazy"
+                            referrerPolicy="no-referrer"
+                            onError={() => markImgFailed(`lib-rec-${ep.id}`)}
+                            className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#1C202B] to-[#0B0D12]">
+                            <Video className="h-6 w-6 text-[#F5C518]/80" />
+                          </div>
+                        )}
+                        <div className="absolute bottom-0 inset-x-0 h-1 bg-white/20">
+                          <div className="h-full w-2/3 bg-[#F43F5E]" />
+                        </div>
+                      </div>
+                      <h4 className="text-[13px] font-bold text-white line-clamp-1">
+                        {ep.title}
+                      </h4>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
 
-                    <p className="text-xs sm:text-sm text-slate-300 line-clamp-2 max-w-xl">
-                      {currentHero.teacherName} · {currentHero.subtitle}
-                    </p>
-
-                    <div className="pt-2 flex flex-wrap items-center gap-3">
+            {/* Followed Mentors */}
+            {(homeData?.teachers || []).some((t) => followedTeacherIds.includes(t.id)) && (
+              <section className="space-y-3">
+                <h2 className="font-['Sora'] text-lg font-bold text-white">
+                  Followed Mentors
+                </h2>
+                <div className="flex gap-3 overflow-x-auto pb-1 no-scrollbar">
+                  {homeData!.teachers
+                    .filter((t) => followedTeacherIds.includes(t.id))
+                    .map((teacher, idx) => (
                       <button
+                        key={`lib-tch-${teacher.id}-${idx}`}
                         type="button"
-                        onMouseEnter={() => {
-                          void fetchPiOttSeriesDetail({
-                            seriesId: currentHero.id,
-                            type: currentHero.type,
-                            programId: currentHero.programId,
-                            subjectId: currentHero.subjectId,
-                          }).catch(() => {});
-                        }}
-                        onTouchStart={() => {
-                          void fetchPiOttSeriesDetail({
-                            seriesId: currentHero.id,
-                            type: currentHero.type,
-                            programId: currentHero.programId,
-                            subjectId: currentHero.subjectId,
-                          }).catch(() => {});
-                        }}
-                        onClick={() => handleOpenSeries(currentHero)}
-                        className="flex items-center gap-2 rounded-lg bg-[#F5B400] px-5 py-2.5 text-xs sm:text-sm font-extrabold text-[#090B10] hover:bg-[#ffc629] transition whitespace-nowrap shrink-0 shadow-md"
+                        onClick={() => handleOpenTeacher(teacher)}
+                        className="group shrink-0 w-[112px] rounded-xl bg-[#111319] p-2.5 text-center border border-white/10 hover:border-white/25 transition"
                       >
-                        <Play className="h-4 w-4 fill-current" />
-                        <span>Watch Concept Series</span>
+                        <div className="mx-auto aspect-square w-16 overflow-hidden rounded-full bg-[#1C202B]">
+                          {teacher.image && !failedImages[`lib-tch-${teacher.id}`] ? (
+                            <img
+                              src={upgradeTeacherPhotoHd(teacher.image)}
+                              alt={teacher.name}
+                              loading="lazy"
+                              referrerPolicy="no-referrer"
+                              onError={() => markImgFailed(`lib-tch-${teacher.id}`)}
+                              className="h-full w-full object-cover object-top"
+                            />
+                          ) : (
+                            <div className="flex h-full w-full items-center justify-center font-['Sora'] text-sm font-bold text-[#F5C518]">
+                              {getInitials(teacher.name)}
+                            </div>
+                          )}
+                        </div>
+                        <p className="mt-2 text-xs font-bold text-white truncate">{teacher.name}</p>
+                        <p className="text-[10px] text-slate-400 truncate">{teacher.subject}</p>
                       </button>
+                    ))}
+                </div>
+              </section>
+            )}
+          </div>
+        ) : loadingHome ? (
+          /* Loading Skeleton matching Dark Cinema Layout */
+          <div className="space-y-6">
+            <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-[#111319] min-h-[320px] sm:min-h-[360px] p-6 flex flex-col justify-end gap-3">
+              <img
+                src={piCinemaVaultImg}
+                alt=""
+                aria-hidden="true"
+                className="absolute inset-0 h-full w-full object-cover opacity-30"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#060709] via-[#060709]/65 to-transparent" />
+              <div className="relative z-10 space-y-3">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#F5C518]">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>Loading {activeCategory.name} Pi Pro...</span>
+                </div>
+                <div className="h-7 w-2/3 rounded-lg bg-white/10 animate-pulse" />
+                <div className="h-11 w-full max-w-xs rounded-xl bg-white/15 animate-pulse" />
+              </div>
+            </div>
 
-                      <button
-                        type="button"
-                        onClick={() => handleToggleWatchlist(currentHero)}
-                        className={`flex items-center gap-1.5 rounded-lg border px-4 py-2.5 text-xs font-semibold transition whitespace-nowrap shrink-0 ${
-                          watchlist.some((w) => w.id === currentHero.id)
-                            ? 'border-[#F5B400] bg-[#F5B400]/20 text-[#F5B400]'
-                            : 'border-white/20 bg-white/10 text-white hover:bg-white/15'
+            <div className="flex gap-3 overflow-hidden">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div key={i} className="shrink-0 w-[136px] space-y-2">
+                  <div className="aspect-[3/4] w-full rounded-xl bg-white/8 animate-pulse" />
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : homeError ? (
+          <div className="rounded-2xl border border-red-500/30 bg-red-950/30 p-8 text-center space-y-3">
+            <p className="text-xs sm:text-sm text-red-200">{homeError}</p>
+            <button
+              type="button"
+              onClick={() => handleChooseGoal(selectedGoalId || categories[0]?.id || '')}
+              className="rounded-xl bg-white px-5 py-2.5 text-xs font-bold text-[#0A0B0E] hover:bg-slate-200 transition"
+            >
+              Retry Pi Stream
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-7 pt-1">
+            {/* 1. Hero Carousel Card (Matches Pi PRO Reference Screenshot) */}
+            {currentHero && (
+              <div className="space-y-3">
+                <div className="relative overflow-hidden rounded-2xl border border-white/12 bg-[#111319] min-h-[340px] sm:min-h-[390px] flex flex-col justify-between p-5 sm:p-8 shadow-2xl">
+                  <img
+                    src={
+                      currentHero.backdrop && !failedImages[`hero-${currentHero.id}`]
+                        ? currentHero.backdrop
+                        : piCinemaVaultImg
+                    }
+                    alt={currentHero.title}
+                    referrerPolicy="no-referrer"
+                    onError={() => markImgFailed(`hero-${currentHero.id}`)}
+                    className="absolute inset-0 h-full w-full object-cover object-center opacity-70"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#060709] via-[#060709]/45 to-[#060709]/35" />
+
+                  {/* Top centered pi chip */}
+                  <div className="relative z-10 flex items-center justify-between">
+                    <span className="inline-flex items-center rounded-full bg-black/55 backdrop-blur-sm px-2.5 py-1 text-[11px] font-semibold text-slate-200 border border-white/10">
+                      {currentHero.subjectName}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleWatchlist(currentHero)}
+                      className={`flex h-9 w-9 items-center justify-center rounded-full border backdrop-blur-sm transition ${
+                        watchlist.some((w) => w.id === currentHero.id)
+                          ? 'border-[#F5C518] bg-[#F5C518]/20 text-[#F5C518]'
+                          : 'border-white/20 bg-black/50 text-white hover:bg-black/75'
+                      }`}
+                      title={watchlist.some((w) => w.id === currentHero.id) ? 'Saved in Library' : 'Save to Library'}
+                      aria-label="Save series"
+                    >
+                      <Bookmark
+                        className={`h-4 w-4 ${
+                          watchlist.some((w) => w.id === currentHero.id) ? 'fill-current' : ''
                         }`}
-                      >
-                        <Bookmark
-                          className={`h-3.5 w-3.5 ${
-                            watchlist.some((w) => w.id === currentHero.id) ? 'fill-current' : ''
-                          }`}
-                        />
-                        <span>
-                          {watchlist.some((w) => w.id === currentHero.id) ? 'In Watchlist' : 'Save Series'}
-                        </span>
-                      </button>
+                      />
+                    </button>
+                  </div>
 
-                      <button
-                        type="button"
-                        onClick={() => setShowGoalPicker(true)}
-                        className="rounded-lg border border-white/20 bg-white/10 px-4 py-2.5 text-xs font-semibold text-white hover:bg-white/15 transition whitespace-nowrap shrink-0"
-                      >
-                        Switch Stream
-                      </button>
+                  {/* Center pi wordmark */}
+                  <div className="relative z-10 mx-auto my-auto py-2">
+                    <div className="inline-flex items-center justify-center rounded-xl bg-[#0A0C10]/90 border border-white/15 px-3.5 py-1.5 shadow-lg">
+                      <span className="font-['Sora'] text-2xl font-black tracking-tight text-white leading-none">
+                        pi
+                      </span>
                     </div>
                   </div>
 
-                  {/* Minimal Cinema Slide Controls */}
-                  {heroSlides.length > 1 && (
-                    <div className="flex items-center gap-2 self-end shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => setHeroIdx((prev) => (prev - 1 + heroSlides.length) % heroSlides.length)}
-                        className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/15 bg-black/55 text-white hover:border-[#F5B400]/60 transition"
-                        aria-label="Previous spotlight slide"
-                      >
-                        <ChevronLeft className="h-4 w-4" />
-                      </button>
-                      <div className="flex items-center gap-1.5 px-1">
-                        {heroSlides.map((s, idx) => (
-                          <button
-                            key={`${s.id}-${idx}`}
-                            type="button"
-                            onClick={() => setHeroIdx(idx)}
-                            className={`h-1.5 rounded-sm transition-all ${
-                              idx === heroIdx ? 'w-6 bg-[#F5B400]' : 'w-2 bg-white/30 hover:bg-white/50'
-                            }`}
-                            aria-label={`Spotlight ${idx + 1}`}
-                          />
-                        ))}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setHeroIdx((prev) => (prev + 1) % heroSlides.length)}
-                        className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/15 bg-black/55 text-white hover:border-[#F5B400]/60 transition"
-                        aria-label="Next spotlight slide"
-                      >
-                        <ChevronRight className="h-4 w-4" />
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* 1B. Saved Watchlist Shelf */}
-          {watchlist.length > 0 && !debouncedQuery && (
-            <section className="space-y-3.5">
-              <div className="flex items-center justify-between gap-4">
-                <div className="flex items-center gap-2.5">
-                  <Bookmark className="h-4 w-4 text-[#F5B400] fill-current shrink-0" />
-                  <h3 className="font-['Sora'] text-base sm:text-lg font-bold text-white">
-                    My Pi Watchlist ({watchlist.length})
-                  </h3>
-                </div>
-                <span className="text-xs text-slate-400">Saved Concept Series</span>
-              </div>
-
-              <div className="flex gap-3.5 overflow-x-auto pb-2 no-scrollbar scroll-smooth">
-                {watchlist.map((series, idx) => (
-                  <div
-                    key={`wl-${series.id}-${idx}`}
-                    className="group relative shrink-0 w-[224px] sm:w-[248px] overflow-hidden rounded-xl border border-white/10 bg-[#11141D] hover:border-[#F5B400]/60 transition"
-                  >
+                  {/* Bottom Title + Solid White Explore CTA */}
+                  <div className="relative z-10 flex flex-col items-center text-center gap-2.5 max-w-xl mx-auto w-full">
+                    <h2 className="font-['Sora'] text-2xl sm:text-3xl font-extrabold text-white leading-tight line-clamp-2 drop-shadow">
+                      {currentHero.title}
+                    </h2>
+                    <p className="text-xs sm:text-sm text-slate-200/90 line-clamp-1">
+                      {currentHero.teacherName}
+                      {currentHero.subtitle ? ` · ${currentHero.subtitle}` : ''}
+                    </p>
                     <button
                       type="button"
-                      onClick={() => handleOpenSeries(series)}
-                      className="w-full text-left"
+                      onMouseEnter={() => {
+                        void fetchPiOttSeriesDetail({
+                          seriesId: currentHero.id,
+                          type: currentHero.type,
+                          programId: currentHero.programId,
+                          subjectId: currentHero.subjectId,
+                        }).catch(() => {});
+                      }}
+                      onClick={() => handleOpenSeries(currentHero)}
+                      className="mt-2 w-full max-w-[260px] rounded-xl bg-white/95 py-3 px-8 text-[15px] font-bold text-[#0A0B0E] hover:bg-white transition shadow-lg"
                     >
-                      <div className="relative aspect-video w-full bg-[#090B10] overflow-hidden">
-                        {series.poster && !failedImages[`wl-${series.id}`] ? (
+                      Explore
+                    </button>
+                  </div>
+                </div>
+
+                {/* Centered Dot Pagination */}
+                {heroSlides.length > 1 && (
+                  <div className="flex items-center justify-center gap-2 pt-0.5">
+                    {heroSlides.map((s, idx) => (
+                      <button
+                        key={`${s.id}-${idx}`}
+                        type="button"
+                        onClick={() => setHeroIdx(idx)}
+                        className={`h-2 w-2 rounded-full transition-all ${
+                          idx === heroIdx ? 'bg-white scale-110' : 'bg-white/25 hover:bg-white/45'
+                        }`}
+                        aria-label={`Slide ${idx + 1}`}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 2. Continue Watching Rail (Compact 16:9 + Thin Red Bottom Bar) */}
+            {recentEpisodes.length > 0 && !debouncedQuery && (
+              <section className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="flex items-center gap-2 font-['Sora'] text-xl sm:text-2xl font-bold text-white">
+                    <span>Continue Watching</span>
+                    <BookOpen className="h-5 w-5 text-emerald-400 shrink-0" />
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={handleClearRecentPi}
+                    className="text-xs font-semibold text-slate-400 hover:text-white transition"
+                  >
+                    Clear
+                  </button>
+                </div>
+
+                <div
+                  ref={continueRailRef}
+                  className="flex gap-3 overflow-x-auto pb-1 no-scrollbar snap-x snap-mandatory scroll-smooth"
+                >
+                  {recentEpisodes.map((ep, idx) => (
+                    <button
+                      key={`rec-${ep.id}-${idx}`}
+                      type="button"
+                      onMouseEnter={() => warmEpisode(ep)}
+                      onTouchStart={() => warmEpisode(ep)}
+                      onClick={() => handlePlayEpisode(ep, ep.seriesTitle)}
+                      className="group shrink-0 snap-start w-[172px] sm:w-[196px] text-left space-y-2"
+                    >
+                      <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-[#14171F]">
+                        {ep.thumb && !failedImages[`rec-${ep.id}`] ? (
+                          <img
+                            src={ep.thumb}
+                            alt={ep.title}
+                            loading="lazy"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                            onError={() => markImgFailed(`rec-${ep.id}`)}
+                            className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#1C202B] to-[#0B0D12]">
+                            <Video className="h-6 w-6 text-[#F5C518]/80" />
+                          </div>
+                        )}
+                        <div className="absolute bottom-0 inset-x-0 h-[3px] bg-white/20">
+                          <div className="h-full w-3/4 bg-[#F43F5E]" />
+                        </div>
+                      </div>
+                      <h4 className="font-['Sora'] text-[13px] font-bold text-white line-clamp-1">
+                        {ep.title}
+                      </h4>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* 3. Grouped Vertical 3:4 Portrait Series Shelves (Screenshot 2) */}
+            {groupedSubjectShelves.map((shelf) => (
+              <section key={shelf.subject} className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-['Sora'] text-xl sm:text-2xl font-bold text-white">
+                    {shelf.subject}
+                  </h3>
+                  <span className="text-xs font-medium text-slate-400">
+                    {shelf.items.length} Series
+                  </span>
+                </div>
+
+                <div className="flex gap-3 overflow-x-auto pb-1 no-scrollbar snap-x snap-mandatory scroll-smooth">
+                  {shelf.items.map((series, idx) => (
+                    <button
+                      key={`shelf-${shelf.subject}-${series.id}-${idx}`}
+                      type="button"
+                      onClick={() => handleOpenSeries(series)}
+                      className="group shrink-0 snap-start w-[134px] sm:w-[154px] text-left"
+                    >
+                      <div className="relative aspect-[3/4] w-full overflow-hidden rounded-xl bg-[#14171F] border border-white/8 group-hover:border-white/30 transition">
+                        {series.poster && !failedImages[`sh-${series.id}`] ? (
                           <img
                             src={series.poster}
                             alt={series.title}
                             loading="lazy"
                             decoding="async"
                             referrerPolicy="no-referrer"
-                            onError={() => markImgFailed(`wl-${series.id}`)}
+                            onError={() => markImgFailed(`sh-${series.id}`)}
                             className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
                           />
                         ) : (
-                          <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#191f30] to-[#0b0d14]">
-                            <BookOpen className="h-7 w-7 text-[#F5B400]/80" />
+                          <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[#1C202B] to-[#0B0D12] p-3 text-center">
+                            <BookOpen className="h-7 w-7 text-[#F5C518] mb-1.5" />
+                            <span className="text-[11px] font-semibold text-slate-200 line-clamp-2">
+                              {series.subjectName}
+                            </span>
                           </div>
                         )}
-                        <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent" />
-                      </div>
-                      <div className="p-3 pr-9 space-y-0.5">
-                        <div className="text-[11px] font-semibold text-[#F5B400] truncate">
-                          {series.subjectName}
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/30 to-transparent" />
+                        <div className="absolute bottom-2.5 inset-x-2.5 space-y-0.5">
+                          <h4 className="font-['Sora'] text-xs font-bold text-white line-clamp-2 leading-snug">
+                            {series.title}
+                          </h4>
+                          <p className="text-[10px] text-slate-300 truncate">
+                            {series.teacherName}
+                          </p>
                         </div>
-                        <h4 className="font-['Sora'] text-xs sm:text-sm font-bold text-white line-clamp-1">
-                          {series.title}
-                        </h4>
                       </div>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleToggleWatchlist(series)}
-                      className="absolute bottom-2.5 right-2.5 flex h-7 w-7 items-center justify-center rounded-lg border border-white/15 bg-[#181D2D] text-[#F5B400] hover:bg-red-500/20 hover:text-red-300 transition"
-                      title="Remove from Watchlist"
-                      aria-label="Remove from Watchlist"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
+                  ))}
+                </div>
+              </section>
+            ))}
 
-          {/* 2. Continue Watching Rail */}
-          {recentEpisodes.length > 0 && !debouncedQuery && (
-            <section className="space-y-3.5">
-              <div className="flex items-center justify-between gap-4">
-                <div className="flex items-center gap-2.5">
-                  <Clock className="h-4 w-4 text-[#F5B400] shrink-0" />
-                  <h3 className="font-['Sora'] text-base sm:text-lg font-bold text-white">
-                    Continue Watching
+            {/* 4. Quick Concept Shots */}
+            {(homeData?.quickShots || []).length > 0 && (
+              <section className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="flex items-center gap-2 font-['Sora'] text-lg sm:text-xl font-bold text-white">
+                    <Zap className="h-4 w-4 text-[#F5C518] shrink-0" />
+                    <span>Quick Concept Shots</span>
                   </h3>
-                </div>
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={handleClearRecentPi}
-                    className="text-xs font-semibold text-slate-400 hover:text-white transition whitespace-nowrap"
-                  >
-                    Clear History
-                  </button>
-                  <div className="hidden sm:flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => scrollRail(continueRailRef, 'left')}
-                      className="flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-[#121622] text-slate-300 hover:text-white"
-                      aria-label="Scroll Continue Watching left"
-                    >
-                      <ChevronLeft className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => scrollRail(continueRailRef, 'right')}
-                      className="flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-[#121622] text-slate-300 hover:text-white"
-                      aria-label="Scroll Continue Watching right"
-                    >
-                      <ChevronRight className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <div
-                ref={continueRailRef}
-                className="flex gap-4 overflow-x-auto pb-2 no-scrollbar scroll-smooth"
-              >
-                {recentEpisodes.map((ep, idx) => (
-                  <button
-                    key={`rec-${ep.id}-${idx}`}
-                    type="button"
-                    onMouseEnter={() => warmEpisode(ep)}
-                    onTouchStart={() => warmEpisode(ep)}
-                    onClick={() => handlePlayEpisode(ep, ep.seriesTitle)}
-                    className="group shrink-0 w-[228px] sm:w-[258px] overflow-hidden rounded-xl border border-white/10 bg-[#11141D] text-left hover:border-[#F5B400]/60 transition"
-                  >
-                    <div className="relative aspect-video w-full bg-[#090B10] overflow-hidden">
-                      {ep.thumb && !failedImages[`rec-${ep.id}`] ? (
-                        <img
-                          src={ep.thumb}
-                          alt={ep.title}
-                          loading="lazy"
-                          decoding="async"
-                          referrerPolicy="no-referrer"
-                          onError={() => markImgFailed(`rec-${ep.id}`)}
-                          className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
-                        />
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#191f30] to-[#0b0d14]">
-                          <Video className="h-7 w-7 text-[#F5B400]/80" />
-                        </div>
-                      )}
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent" />
-                      {ep.duration && (
-                        <span className="absolute bottom-2.5 left-2.5 font-mono tabular-nums text-[11px] font-semibold text-white/95">
-                          {ep.duration}
-                        </span>
-                      )}
-                      <span className="absolute bottom-2 right-2 flex h-8 w-8 items-center justify-center rounded-full bg-[#F5B400] text-[#090B10] shadow-md group-hover:scale-110 transition-transform">
-                        <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
-                      </span>
-                      <div className="absolute bottom-0 inset-x-0 h-0.5 bg-white/15">
-                        <div className="h-full w-2/3 bg-[#F5B400]" />
-                      </div>
-                    </div>
-                    <div className="p-3 space-y-1">
-                      <div className="text-[11px] font-semibold text-[#F5B400] truncate">
-                        {ep.seriesTitle || ep.topicName || 'Concept Session'}
-                      </div>
-                      <h4 className="font-['Sora'] text-xs sm:text-sm font-bold text-white line-clamp-1">
-                        {ep.title}
-                      </h4>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {/* 3. Quick Concept Shots (1-Tap Instant Play) */}
-          {(homeData?.quickShots || []).length > 0 && (
-            <section className="space-y-3.5">
-              <div className="flex items-center justify-between gap-4">
-                <div className="flex items-center gap-2.5">
-                  <Zap className="h-4 w-4 text-[#F5B400] shrink-0" />
-                  <h3 className="font-['Sora'] text-base sm:text-lg font-bold text-white">
-                    Quick Concept Shots
-                  </h3>
-                </div>
-                <div className="flex items-center gap-3">
-                  <span className="text-xs text-slate-400">1-Tap Instant Play</span>
                   <div className="hidden sm:flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => scrollRail(shotsRailRef, 'left')}
-                      className="flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-[#121622] text-slate-300 hover:text-white"
+                      className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/15 bg-[#12141A] text-slate-300 hover:text-white"
                       aria-label="Scroll Quick Concept Shots left"
                     >
                       <ChevronLeft className="h-3.5 w-3.5" />
@@ -1059,32 +1172,30 @@ export const PiView: React.FC<PiViewProps> = ({
                     <button
                       type="button"
                       onClick={() => scrollRail(shotsRailRef, 'right')}
-                      className="flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-[#121622] text-slate-300 hover:text-white"
+                      className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/15 bg-[#12141A] text-slate-300 hover:text-white"
                       aria-label="Scroll Quick Concept Shots right"
                     >
                       <ChevronRight className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 </div>
-              </div>
 
-              <div
-                ref={shotsRailRef}
-                className="flex gap-4 overflow-x-auto pb-2 no-scrollbar scroll-smooth"
-              >
-                {homeData!.quickShots!.map((ep, idx) => (
-                  <div
-                    key={`qs-${ep.id}-${idx}`}
-                    className="group shrink-0 w-[236px] sm:w-[266px] overflow-hidden rounded-xl border border-white/10 bg-[#11141D] hover:border-[#F5B400]/60 transition"
-                  >
-                    <button
-                      type="button"
-                      onMouseEnter={() => warmEpisode(ep)}
-                      onTouchStart={() => warmEpisode(ep)}
-                      onClick={() => handlePlayEpisode(ep, ep.topicName || activeCategory.name)}
-                      className="w-full text-left"
+                <div
+                  ref={shotsRailRef}
+                  className="flex gap-3 overflow-x-auto pb-1 no-scrollbar snap-x snap-mandatory scroll-smooth"
+                >
+                  {homeData!.quickShots!.map((ep, idx) => (
+                    <div
+                      key={`qs-${ep.id}-${idx}`}
+                      className="group shrink-0 snap-start w-[184px] sm:w-[216px] space-y-2"
                     >
-                      <div className="relative aspect-video w-full bg-[#090B10] overflow-hidden">
+                      <button
+                        type="button"
+                        onMouseEnter={() => warmEpisode(ep)}
+                        onTouchStart={() => warmEpisode(ep)}
+                        onClick={() => handlePlayEpisode(ep, ep.topicName || activeCategory.name)}
+                        className="relative block aspect-video w-full overflow-hidden rounded-xl bg-[#14171F]"
+                      >
                         {ep.thumb && !failedImages[`qs-${ep.id}`] ? (
                           <img
                             src={ep.thumb}
@@ -1096,418 +1207,294 @@ export const PiView: React.FC<PiViewProps> = ({
                             className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
                           />
                         ) : (
-                          <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#1d180c] via-[#10131e] to-[#090B10]">
-                            <Zap className="h-7 w-7 text-[#F5B400]" />
+                          <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#1C202B] to-[#0B0D12]">
+                            <Zap className="h-6 w-6 text-[#F5C518]" />
                           </div>
                         )}
-                        <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent" />
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent" />
                         {ep.duration && (
-                          <span className="absolute bottom-2.5 left-2.5 font-mono tabular-nums text-[11px] font-semibold text-white/95">
+                          <span className="absolute bottom-2 left-2 font-mono text-[10px] font-semibold text-white/95">
                             {ep.duration}
                           </span>
                         )}
-                        <span className="absolute bottom-2 right-2 flex h-8 w-8 items-center justify-center rounded-full bg-[#F5B400] text-[#090B10] shadow-md group-hover:scale-110 transition-transform">
-                          <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
-                        </span>
-                      </div>
-                    </button>
-                    <div className="flex items-center justify-between gap-2 p-3">
-                      <button
-                        type="button"
-                        onClick={() => handlePlayEpisode(ep, ep.topicName || activeCategory.name)}
-                        className="min-w-0 flex-1 text-left space-y-0.5"
-                      >
-                        <div className="text-[11px] font-semibold text-[#F5B400] truncate">
-                          {ep.topicName || activeCategory.name}
-                        </div>
-                        <h4 className="font-['Sora'] text-xs sm:text-sm font-bold text-white line-clamp-1">
-                          {ep.title}
-                        </h4>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          openLectureDownloadModal({
-                            batchId: ep.batchId || ep.programId || 'pi-ott',
-                            programId: ep.programId,
-                            subjectId: ep.subjectId,
-                            topicId: ep.topicId,
-                            videoId: ep.id,
-                            findKey: ep.findKey,
-                            videoDetailsId: ep.videoDetailsId,
-                            title: ep.title,
-                            videoImg: ep.thumb || '',
-                            videoType: ep.videoType || 'new',
-                            playType: 'Lecture',
-                            rawVideoUrl: ep.rawVideoUrl || '',
-                          })
-                        }
-                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/12 bg-[#161B29] text-slate-300 hover:border-[#F5B400]/50 hover:text-[#F5B400] transition"
-                        title="Save Lecture Offline"
-                        aria-label="Download Concept Shot"
-                      >
-                        <Download className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {/* 4. Top 10 Trending Series (OTT Rank Shelf) */}
-          {(homeData?.top10Series || []).length > 0 && (
-            <section className="space-y-3.5">
-              <div className="flex items-center justify-between gap-4">
-                <h3 className="font-['Sora'] text-base sm:text-lg font-bold text-white">
-                  Top 10 Series in {activeCategory.name}
-                </h3>
-                <div className="flex items-center gap-3">
-                  <span className="text-xs text-slate-400">Select a series to stream</span>
-                  <div className="hidden sm:flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => scrollRail(top10RailRef, 'left')}
-                      className="flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-[#121622] text-slate-300 hover:text-white"
-                      aria-label="Scroll Top 10 left"
-                    >
-                      <ChevronLeft className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => scrollRail(top10RailRef, 'right')}
-                      className="flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-[#121622] text-slate-300 hover:text-white"
-                      aria-label="Scroll Top 10 right"
-                    >
-                      <ChevronRight className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <div
-                ref={top10RailRef}
-                className="flex gap-5 overflow-x-auto pb-2 no-scrollbar scroll-smooth"
-              >
-                {homeData!.top10Series.map((series, idx) => (
-                  <button
-                    key={`${series.id}-${idx}`}
-                    type="button"
-                    onClick={() => handleOpenSeries(series)}
-                    className="group relative flex shrink-0 items-end text-left w-[212px] sm:w-[236px]"
-                  >
-                    <span className="font-['Sora'] tabular-nums text-6xl sm:text-7xl font-black leading-none tracking-tighter text-white/15 group-hover:text-[#F5B400]/75 select-none -mr-2.5 z-0 transition-colors">
-                      {idx + 1}
-                    </span>
-                    <div className="relative z-10 flex-1 overflow-hidden rounded-xl border border-white/12 bg-[#11141D] group-hover:border-[#F5B400]/65 transition">
-                      <div className="relative aspect-[4/3] w-full bg-[#090B10] overflow-hidden">
-                        {series.poster && !failedImages[`top10-${series.id}`] ? (
-                          <img
-                            src={series.poster}
-                            alt={series.title}
-                            loading="lazy"
-                            decoding="async"
-                            referrerPolicy="no-referrer"
-                            onError={() => markImgFailed(`top10-${series.id}`)}
-                            className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
-                          />
-                        ) : (
-                          <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#191f30] to-[#0b0d14] p-3">
-                            <Video className="h-7 w-7 text-[#F5B400]/80" />
-                          </div>
-                        )}
-                        <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent" />
-                        <span className="absolute bottom-2 right-2 flex h-7 w-7 items-center justify-center rounded-full bg-[#F5B400] text-[#090B10] shadow-md group-hover:scale-110 transition-transform">
+                        <span className="absolute bottom-2 right-2 flex h-7 w-7 items-center justify-center rounded-full bg-white text-[#0A0B0E] shadow">
                           <Play className="h-3 w-3 fill-current ml-0.5" />
                         </span>
-                      </div>
-                      <div className="p-2.5 space-y-0.5">
-                        <div className="text-[11px] font-semibold text-[#F5B400] truncate">
-                          {series.subjectName}
-                        </div>
-                        <h4 className="font-['Sora'] text-xs font-bold text-white line-clamp-1">
-                          {series.title}
-                        </h4>
+                      </button>
+                      <div className="flex items-start justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handlePlayEpisode(ep, ep.topicName || activeCategory.name)}
+                          className="min-w-0 flex-1 text-left"
+                        >
+                          <h4 className="text-[13px] font-bold text-white line-clamp-1">
+                            {ep.title}
+                          </h4>
+                          <p className="text-[11px] text-slate-400 truncate">
+                            {ep.topicName || activeCategory.name}
+                          </p>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openLectureDownloadModal({
+                              batchId: ep.batchId || ep.programId || 'pi-ott',
+                              programId: ep.programId,
+                              subjectId: ep.subjectId,
+                              topicId: ep.topicId,
+                              videoId: ep.id,
+                              findKey: ep.findKey,
+                              videoDetailsId: ep.videoDetailsId,
+                              title: ep.title,
+                              videoImg: ep.thumb || '',
+                              videoType: ep.videoType || 'new',
+                              playType: 'Lecture',
+                              rawVideoUrl: ep.rawVideoUrl || '',
+                            })
+                          }
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#14171F] text-slate-300 hover:text-white transition"
+                          title="Save Lecture Offline"
+                          aria-label="Download Concept Shot"
+                        >
+                          <Download className="h-3 w-3" />
+                        </button>
                       </div>
                     </div>
-                  </button>
-                ))}
-              </div>
-            </section>
-          )}
+                  ))}
+                </div>
+              </section>
+            )}
 
-          {/* 5. Star Educators Studio Grid */}
-          {(homeData?.teachers || []).length > 0 && (() => {
-            const followedCount = homeData!.teachers.filter((t) =>
-              followedTeacherIds.includes(t.id)
-            ).length;
-            const visibleTeachers =
-              followingOnly && followedCount > 0
-                ? homeData!.teachers.filter((t) => followedTeacherIds.includes(t.id))
-                : homeData!.teachers;
+            {/* 5. Master Mentors */}
+            {(homeData?.teachers || []).length > 0 && (() => {
+              const followedCount = homeData!.teachers.filter((t) =>
+                followedTeacherIds.includes(t.id)
+              ).length;
+              const visibleTeachers =
+                followingOnly && followedCount > 0
+                  ? homeData!.teachers.filter((t) => followedTeacherIds.includes(t.id))
+                  : homeData!.teachers;
 
-            return (
-              <section className="space-y-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="font-['Sora'] text-base sm:text-lg font-bold text-white">
-                    Star Educators · Master Mentors
-                  </h3>
-                  <div className="flex items-center gap-3">
+              return (
+                <section className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-['Sora'] text-lg sm:text-xl font-bold text-white">
+                      Star Educators
+                    </h3>
                     {followedCount > 0 && (
                       <button
                         type="button"
                         onClick={() => setFollowingOnly((prev) => !prev)}
-                        className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition whitespace-nowrap ${
+                        className={`flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
                           followingOnly
-                            ? 'bg-[#F5B400] text-[#090B10]'
-                            : 'border border-white/15 bg-[#121622] text-slate-300 hover:text-white'
+                            ? 'bg-white text-[#0A0B0E]'
+                            : 'border border-white/12 bg-[#14171F] text-slate-300 hover:text-white'
                         }`}
                       >
                         <UserCheck className="h-3.5 w-3.5" />
                         <span>Following ({followedCount})</span>
                       </button>
                     )}
-                    <span className="text-xs font-mono tabular-nums text-slate-400">
-                      {visibleTeachers.length} Mentors
-                    </span>
                   </div>
+
+                  <div className="flex gap-3 overflow-x-auto pb-1 no-scrollbar">
+                    {visibleTeachers.map((teacher, idx) => {
+                      const isFollowed = followedTeacherIds.includes(teacher.id);
+                      return (
+                        <button
+                          key={`${teacher.id}-${idx}`}
+                          type="button"
+                          onClick={() => handleOpenTeacher(teacher)}
+                          className="group relative shrink-0 w-[112px] sm:w-[126px] rounded-xl border border-white/10 bg-[#111319] p-3 text-center hover:border-white/30 transition"
+                        >
+                          {isFollowed && (
+                            <span className="absolute top-2 right-2 flex h-4 w-4 items-center justify-center rounded-full bg-[#F5C518] text-[#0A0B0E]">
+                              <UserCheck className="h-2.5 w-2.5" />
+                            </span>
+                          )}
+                          <div className="mx-auto aspect-square w-16 sm:w-[72px] overflow-hidden rounded-full bg-[#1C202B]">
+                            {teacher.image && !failedImages[`tch-${teacher.id}`] ? (
+                              <img
+                                src={upgradeTeacherPhotoHd(teacher.image)}
+                                alt={teacher.name}
+                                loading="lazy"
+                                decoding="async"
+                                referrerPolicy="no-referrer"
+                                onError={() => markImgFailed(`tch-${teacher.id}`)}
+                                className="h-full w-full object-cover object-top group-hover:scale-105 transition-transform duration-300"
+                              />
+                            ) : (
+                              <div className="flex h-full w-full items-center justify-center font-['Sora'] text-sm font-bold text-[#F5C518]">
+                                {getInitials(teacher.name)}
+                              </div>
+                            )}
+                          </div>
+                          <h4 className="mt-2 text-xs font-bold text-white truncate">
+                            {teacher.name}
+                          </h4>
+                          <p className="text-[10px] text-slate-400 truncate mt-0.5">
+                            {teacher.subject}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            })()}
+
+            {/* 6. Quiz of the Day */}
+            {(homeData?.quizCards || []).length > 0 && (
+              <section className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-['Sora'] text-lg sm:text-xl font-bold text-white">
+                    Quiz of the Day
+                  </h3>
+                  <span className="text-[11px] font-mono text-emerald-400">
+                    +4 / -1 CBT
+                  </span>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
-                  {visibleTeachers.map((teacher, idx) => {
-                    const isFollowed = followedTeacherIds.includes(teacher.id);
+                {quizError && (
+                  <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs text-red-200 flex items-center justify-between gap-2">
+                    <span>{quizError}</span>
+                    <button
+                      type="button"
+                      onClick={() => setQuizError(null)}
+                      className="font-semibold text-red-300 hover:text-white"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                  {homeData!.quizCards.map((card, idx) => {
+                    const isBusy = loadingQuizId === card.id;
                     return (
-                      <button
-                        key={`${teacher.id}-${idx}`}
-                        type="button"
-                        onClick={() => handleOpenTeacher(teacher)}
-                        className="group relative overflow-hidden rounded-xl border border-white/10 bg-[#11141D] p-3 text-center hover:border-[#F5B400]/60 transition"
+                      <div
+                        key={`${card.id}-${idx}`}
+                        onMouseEnter={() =>
+                          prefetchPwQuiz({
+                            batchName: homeData?.category?.name || 'PW Pi Pro',
+                            subjectName: card.subject,
+                            topicName: card.title,
+                            title: card.title,
+                            count: card.questionsCount || 8,
+                          })
+                        }
+                        className="flex flex-col justify-between gap-3.5 rounded-2xl border border-white/10 bg-[#111319] p-4"
                       >
-                        {isFollowed && (
-                          <span
-                            className="absolute top-2.5 right-2.5 flex h-5 w-5 items-center justify-center rounded-full bg-[#F5B400] text-[#090B10] shadow"
-                            title="Following Mentor"
-                          >
-                            <UserCheck className="h-3 w-3" />
-                          </span>
-                        )}
-                        <div className="mx-auto aspect-square w-full max-w-[104px] overflow-hidden rounded-xl bg-gradient-to-b from-white/5 to-[#090B10] p-1">
-                          {teacher.image && !failedImages[`tch-${teacher.id}`] ? (
-                            <img
-                              src={upgradeTeacherPhotoHd(teacher.image)}
-                              alt={teacher.name}
-                              loading="lazy"
-                              decoding="async"
-                              referrerPolicy="no-referrer"
-                              onError={() => markImgFailed(`tch-${teacher.id}`)}
-                              className="h-full w-full object-contain object-bottom group-hover:scale-105 transition-transform duration-300"
-                            />
-                          ) : (
-                            <div className="flex h-full w-full items-center justify-center font-['Sora'] text-lg font-extrabold text-[#F5B400]">
-                              {getInitials(teacher.name)}
-                            </div>
-                          )}
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                            <span className="font-semibold text-[#F5C518]">{card.subject}</span>
+                            <span className="font-mono tabular-nums">
+                              {card.questionsCount} Qs · {card.durationMinutes} min
+                            </span>
+                          </div>
+                          <h4 className="font-['Sora'] text-sm font-bold text-white leading-snug">
+                            {card.title}
+                          </h4>
                         </div>
-                        <h4 className="mt-2.5 font-['Sora'] text-xs sm:text-sm font-bold text-white truncate">
-                          {teacher.name}
-                        </h4>
-                        <p className="text-[11px] font-medium text-slate-400 truncate mt-0.5">
-                          {teacher.subject}
-                        </p>
-                      </button>
+
+                        <button
+                          type="button"
+                          disabled={Boolean(loadingQuizId)}
+                          onClick={() => handleLaunchPiQuiz(card)}
+                          className="flex w-full items-center justify-center gap-2 rounded-xl bg-white px-4 py-2.5 text-xs font-bold text-[#0A0B0E] hover:bg-slate-200 disabled:opacity-50 transition"
+                        >
+                          {isBusy ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Play className="h-3.5 w-3.5 fill-current" />
+                          )}
+                          <span>{isBusy ? 'Preparing...' : 'Attempt Quiz'}</span>
+                        </button>
+                      </div>
                     );
                   })}
                 </div>
               </section>
-            );
-          })()}
+            )}
+          </div>
+        )}
+      </div>
 
-          {/* 6. Pocket Concept Series Posters (3:4 Vertical OTT Cards) */}
-          {(homeData?.latestSeries || []).length > 0 && (
-            <section className="space-y-3.5">
-              <div className="flex items-center justify-between gap-4">
-                <h3 className="font-['Sora'] text-base sm:text-lg font-bold text-white">
-                  Latest Concept Series
-                </h3>
-                <span className="text-xs text-slate-400">
-                  Full Episodes &amp; Class Notes
-                </span>
-              </div>
+      {/* Floating Dark Bottom Navigation Bar (Matches Pi PRO Reference Screenshots) */}
+      <nav
+        aria-label="Pi Pro navigation"
+        className="fixed bottom-0 inset-x-0 z-40 border-t border-white/10 bg-[#0A0B0E]/95 backdrop-blur-xl"
+      >
+        <div className="mx-auto grid max-w-2xl grid-cols-4 items-center px-2 py-2">
+          <button
+            type="button"
+            onClick={() => {
+              if (onBack) onBack();
+              else window.history.back();
+            }}
+            className="flex flex-col items-center justify-center gap-1 py-1 text-slate-300 hover:text-white transition"
+          >
+            <span className="flex h-6 w-6 items-center justify-center rounded-full border border-slate-400/70">
+              <ArrowLeft className="h-3.5 w-3.5" />
+            </span>
+            <span className="text-[11px] font-medium">Back</span>
+          </button>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
-                {homeData!.latestSeries.map((series, idx) => (
-                  <button
-                    key={`lat-${series.id}-${idx}`}
-                    type="button"
-                    onClick={() => handleOpenSeries(series)}
-                    className="group overflow-hidden rounded-xl border border-white/10 bg-[#11141D] text-left hover:border-[#F5B400]/60 transition"
-                  >
-                    <div className="relative aspect-[3/4] w-full bg-[#090B10] overflow-hidden">
-                      {series.poster && !failedImages[`lat-${series.id}`] ? (
-                        <img
-                          src={series.poster}
-                          alt={series.title}
-                          loading="lazy"
-                          decoding="async"
-                          referrerPolicy="no-referrer"
-                          onError={() => markImgFailed(`lat-${series.id}`)}
-                          className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
-                        />
-                      ) : (
-                        <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[#191f30] to-[#090B10] p-3 text-center">
-                          <BookOpen className="h-7 w-7 text-[#F5B400] mb-1.5" />
-                          <span className="text-[11px] font-semibold text-slate-200 line-clamp-2">
-                            {series.subjectName}
-                          </span>
-                        </div>
-                      )}
-                      <div className="absolute inset-0 bg-gradient-to-t from-[#090B10] via-[#090B10]/35 to-transparent" />
-                      <div className="absolute bottom-3 inset-x-3 space-y-1">
-                        <div className="text-[10px] font-semibold text-[#F5B400] truncate">
-                          {series.subjectName} · {series.year}
-                        </div>
-                        <h4 className="font-['Sora'] text-xs sm:text-sm font-bold text-white line-clamp-2 leading-snug">
-                          {series.title}
-                        </h4>
-                        <p className="text-[11px] text-slate-300 truncate">{series.teacherName}</p>
-                      </div>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </section>
-          )}
+          <button
+            type="button"
+            onClick={() => {
+              setPiNavTab('home');
+              setConceptQuery('');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className={`relative flex flex-col items-center justify-center gap-1 py-1 transition ${
+              piNavTab === 'home' ? 'text-white' : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            {piNavTab === 'home' && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-2 h-8 w-20 rounded-full bg-white/20 blur-lg"
+              />
+            )}
+            <Home className={`relative h-5 w-5 ${piNavTab === 'home' ? 'fill-white/15' : ''}`} />
+            <span className={`relative text-[11px] ${piNavTab === 'home' ? 'font-bold' : 'font-medium'}`}>
+              Home
+            </span>
+          </button>
 
-          {/* 7. Most Watched Concept Playlists */}
-          {(homeData?.conceptPlaylists || []).length > 0 && (
-            <section className="space-y-3.5">
-              <div className="flex items-center justify-between gap-4">
-                <h3 className="font-['Sora'] text-base sm:text-lg font-bold text-white">
-                  Most Watched Concept Playlists
-                </h3>
-                <span className="text-xs text-slate-400">Chapterwise Video Vault</span>
-              </div>
+          <button
+            type="button"
+            onClick={() => setShowAskPi(true)}
+            className="flex flex-col items-center justify-center gap-1 py-1 text-slate-300 hover:text-white transition"
+          >
+            <Sparkles className="h-5 w-5" />
+            <span className="text-[11px] font-medium">Pro</span>
+          </button>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                {homeData!.conceptPlaylists.slice(0, 8).map((pl, idx) => (
-                  <button
-                    key={`pl-${pl.id}-${idx}`}
-                    type="button"
-                    onClick={() => handleOpenSeries(pl)}
-                    className="group overflow-hidden rounded-xl border border-white/10 bg-[#11141D] text-left hover:border-[#F5B400]/60 transition"
-                  >
-                    <div className="relative aspect-video w-full bg-[#090B10] overflow-hidden">
-                      {pl.backdrop && !failedImages[`pl-${pl.id}`] ? (
-                        <img
-                          src={pl.backdrop}
-                          alt={pl.title}
-                          loading="lazy"
-                          decoding="async"
-                          referrerPolicy="no-referrer"
-                          onError={() => markImgFailed(`pl-${pl.id}`)}
-                          className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
-                        />
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center bg-gradient-to-tr from-[#0d1018] to-[#1a1f33]">
-                          <Video className="h-8 w-8 text-[#F5B400]/80" />
-                        </div>
-                      )}
-                      <div className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity">
-                        <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#F5B400] text-[#090B10] shadow-lg">
-                          <Play className="h-4 w-4 fill-current ml-0.5" />
-                        </div>
-                      </div>
-                    </div>
-                    <div className="p-3.5 space-y-1">
-                      <div className="text-[11px] font-semibold text-[#F5B400] truncate">
-                        {pl.subjectName} · {pl.year}
-                      </div>
-                      <h4 className="font-['Sora'] text-xs sm:text-sm font-bold text-white line-clamp-1">
-                        {pl.title}
-                      </h4>
-                      <p className="text-xs text-slate-400 truncate">{pl.teacherName}</p>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {/* 8. Quiz of the Day · NTA CBT Test Arena */}
-          {(homeData?.quizCards || []).length > 0 && (
-            <section className="space-y-3.5">
-              <div className="flex items-center justify-between gap-4">
-                <h3 className="font-['Sora'] text-base sm:text-lg font-bold text-white">
-                  Quiz of the Day · Test Arena
-                </h3>
-                <span className="text-xs font-mono tabular-nums text-emerald-400">
-                  +4 / -1 NTA CBT Marking
-                </span>
-              </div>
-
-              {quizError && (
-                <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs text-red-200 flex items-center justify-between gap-2">
-                  <span>{quizError}</span>
-                  <button
-                    type="button"
-                    onClick={() => setQuizError(null)}
-                    className="font-semibold text-red-300 hover:text-white"
-                  >
-                    Dismiss
-                  </button>
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {homeData!.quizCards.map((card, idx) => {
-                  const isBusy = loadingQuizId === card.id;
-                  return (
-                    <div
-                      key={`${card.id}-${idx}`}
-                      onMouseEnter={() =>
-                        prefetchPwQuiz({
-                          batchName: homeData?.category?.name || 'PW Pi Pro',
-                          subjectName: card.subject,
-                          topicName: card.title,
-                          title: card.title,
-                          count: card.questionsCount || 8,
-                        })
-                      }
-                      className="flex flex-col justify-between gap-4 rounded-xl border border-white/10 bg-[#11141D] p-4"
-                    >
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
-                          <span className="font-semibold text-[#F5B400]">{card.subject}</span>
-                          <span className="font-mono tabular-nums">
-                            {card.questionsCount} Qs · {card.durationMinutes} min
-                          </span>
-                        </div>
-                        <h4 className="font-['Sora'] text-sm sm:text-base font-bold text-white leading-snug">
-                          {card.title}
-                        </h4>
-                      </div>
-
-                      <button
-                        type="button"
-                        disabled={Boolean(loadingQuizId)}
-                        onClick={() => handleLaunchPiQuiz(card)}
-                        className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#F5B400] px-4 py-2 text-xs font-extrabold text-[#090B10] hover:bg-[#ffc629] disabled:opacity-50 transition whitespace-nowrap"
-                      >
-                        {isBusy ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Play className="h-3.5 w-3.5 fill-current" />
-                        )}
-                        <span>{isBusy ? 'Preparing CBT...' : 'Attempt Sprint'}</span>
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          )}
+          <button
+            type="button"
+            onClick={() => {
+              setPiNavTab('library');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className={`relative flex flex-col items-center justify-center gap-1 py-1 transition ${
+              piNavTab === 'library' ? 'text-white' : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            {piNavTab === 'library' && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-2 h-8 w-20 rounded-full bg-white/20 blur-lg"
+              />
+            )}
+            <Folder className={`relative h-5 w-5 ${piNavTab === 'library' ? 'fill-white/15' : ''}`} />
+            <span className={`relative text-[11px] ${piNavTab === 'library' ? 'font-bold' : 'font-medium'}`}>
+              Library
+            </span>
+          </button>
         </div>
-      )}
+      </nav>
 
       {/* MODAL 1: Choose Exam Stream Modal */}
       {showGoalPicker && (

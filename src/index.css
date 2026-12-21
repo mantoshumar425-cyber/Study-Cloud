@@ -575,3 +575,55 @@ body.cyberpunk-neon .sc-play-hero {
 .sc-mote-rise-slow {
   animation: scMoteRise 12s ease-in-out 1.5s infinite;
 }
+
+/* Unified Clean Mobile Card Look across All Institute Portals */
+.sc-inst-unified {
+  --inst-surface: #f7f8fa;
+  --inst-card-border: rgba(15, 23, 42, 0.065);
+  --inst-card-shadow: 0 1px 5px rgba(15, 23, 42, 0.04);
+  background-color: var(--inst-surface);
+}
+
+.dark .sc-inst-unified {
+  --inst-surface: var(--bg-primary);
+  --inst-card-border: rgba(255, 255, 255, 0.09);
+  --inst-card-shadow: 0 1px 6px rgba(0, 0, 0, 0.25);
+}
+
+.sc-inst-unified
+  :is(.rounded-2xl.border, .rounded-3xl.border):not([class*='border-red']):not(
+    [class*='border-amber']
+  ):not([class*='border-emerald']):not([class*='border-indigo']) {
+  border-color: var(--inst-card-border);
+  box-shadow: var(--inst-card-shadow);
+}
+
+.sc-inst-unified :is(h1, h2, h3) {
+  font-family: 'Sora', var(--font-display, system-ui), sans-serif;
+  letter-spacing: -0.015em;
+}
+
+.sc-inst-unified .sc-card-cta {
+  background: #f1f5f9 !important;
+  color: #0f172a !important;
+  border: 1px solid rgba(15, 23, 42, 0.06) !important;
+  box-shadow: none !important;
+  border-radius: 0.75rem !important;
+}
+
+.sc-inst-unified .sc-card-cta:hover {
+  background: #2b2b30 !important;
+  color: #ffffff !important;
+}
+
+.dark .sc-inst-unified .sc-card-cta {
+  background: rgba(255, 255, 255, 0.08) !important;
+  color: #f8fafc !important;
+  border-color: rgba(255, 255, 255, 0.1) !important;
+}
+
+.dark .sc-inst-unified .sc-card-cta:hover {
+  background: #ffffff !important;
+  color: #0f172a !important;
+}
+
