@@ -276,7 +276,15 @@ export const DownloadQueueDeck: React.FC = () => {
                   </div>
                   <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)] tabular-nums">
                     <span className="truncate">
-                      {[speedStr, etaStr].filter(Boolean).join(' · ') || 'Downloading segments...'}
+                      {[
+                        speedStr,
+                        job.targetWorkers
+                          ? `${job.activeWorkers ?? job.targetWorkers}/${job.engineMode === 'proxy' ? 24 : 100} streams`
+                          : '',
+                        etaStr,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ') || 'Downloading segments...'}
                     </span>
                     <span className="font-mono font-bold text-[var(--text-primary)] shrink-0">
                       {job.percent}%

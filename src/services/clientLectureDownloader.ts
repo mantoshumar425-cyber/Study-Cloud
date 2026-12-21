@@ -8,6 +8,9 @@ export interface BrowserDownloadProgress {
   totalDurationSecs: number;
   speedBytesPerSec?: number;
   etaSecs?: number;
+  activeWorkers?: number;
+  targetWorkers?: number;
+  engineMode?: 'direct' | 'proxy';
 }
 
 export interface BrowserDownloadParams {
@@ -84,13 +87,19 @@ interface HlsSegmentItem {
   mapUri: string | null;
 }
 
-const MP4_DIRECT_CHUNK_BYTES = 3 * 1024 * 1024; // 3MB chunks when streaming direct from CDN
+const MP4_DIRECT_CHUNK_BYTES = 2 * 1024 * 1024; // 2MB chunks for instant parallel saturation on direct CDN
 const MP4_PROXY_CHUNK_BYTES = 1536 * 1024; // 1.5MB chunks via proxy (safely under Vercel 4.5MB limit)
 const PDF_PROXY_CHUNK_BYTES = 1536 * 1024; // 1.5MB chunks for large PDFs through Vercel proxy
-const HLS_DIRECT_WORKERS = 8; // Direct browser-to-CDN sliding workers
-const HLS_PROXY_WORKERS = 4; // Polite concurrency when falling back through proxy
-const MP4_DIRECT_WORKERS = 6;
-const MP4_PROXY_WORKERS = 3;
+const HLS_DIRECT_INITIAL_WORKERS = 24; // Start fast on HTTP/2+ direct CDNs
+const HLS_DIRECT_MAX_WORKERS = 100; // Adaptive ceiling up to 100 parallel segment streams
+const HLS_PROXY_INITIAL_WORKERS = 12; // Fast initial burst through server proxy
+const HLS_PROXY_MAX_WORKERS = 24; // Adaptive ceiling on proxy to avoid upstream 429 overload
+const HLS_MIN_WORKERS = 4;
+const MP4_DIRECT_INITIAL_WORKERS = 12;
+const MP4_DIRECT_MAX_WORKERS = 32;
+const MP4_PROXY_WORKERS = 6;
+const SEGMENT_TIMEOUT_MS = 18000;
+const TRANSMUX_FLUSH_BATCH = 16;
 
 const PORTAL_HOST_REGEX =
   /sf\.studybeepro|studybeepro|dylnd2lqy6eys|nexttoppers|missionjeet|rwa|rojgar|yesofficer|vibrant|mastersahab|sachinacademy|futurekul|selectionway|selectionbee|cors\.testfile\.eu\.org/i;
@@ -280,34 +289,85 @@ function buildIvBytes(ivHex: string | undefined, sequenceNum: number): Uint8Arra
   return iv;
 }
 
+function createLinkedAbortSignal(
+  parentSignal: AbortSignal | undefined,
+  timeoutMs: number
+): { signal: AbortSignal; cleanup: () => void; didTimeout: () => boolean } {
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const onParentAbort = () => {
+    controller.abort(new DOMException('Download cancelled', 'AbortError'));
+  };
+
+  if (parentSignal) {
+    if (parentSignal.aborted) {
+      onParentAbort();
+    } else {
+      parentSignal.addEventListener('abort', onParentAbort, { once: true });
+    }
+  }
+
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort(new DOMException('Request timeout', 'TimeoutError'));
+  }, timeoutMs);
+
+  return {
+    signal: controller.signal,
+    didTimeout: () => timedOut,
+    cleanup: () => {
+      clearTimeout(timer);
+      if (parentSignal) {
+        parentSignal.removeEventListener('abort', onParentAbort);
+      }
+    },
+  };
+}
+
+class HttpStatusError extends Error {
+  status: number;
+  constructor(status: number) {
+    super(`HTTP ${status}`);
+    this.status = status;
+  }
+}
+
 async function fetchWithRetry(
   url: string,
   init: RequestInit,
-  attempts = 4
+  attempts = 5,
+  timeoutMs = SEGMENT_TIMEOUT_MS
 ): Promise<Response> {
   let lastErr: any;
   for (let i = 0; i < attempts; i++) {
     if (init.signal?.aborted) {
       throw new DOMException('Download cancelled', 'AbortError');
     }
+    const linked = createLinkedAbortSignal(init.signal ?? undefined, timeoutMs);
     try {
-      const res = await instituteFetch(url, init);
+      const res = await instituteFetch(url, { ...init, signal: linked.signal });
       if (!res.ok && res.status !== 206) {
-        if (res.status >= 400 && res.status < 500 && res.status !== 403 && res.status !== 408 && res.status !== 429) {
-          throw new Error(`HTTP ${res.status}`);
-        }
-        throw new Error(`HTTP ${res.status}`);
+        throw new HttpStatusError(res.status);
       }
       return res;
     } catch (err: any) {
-      if (err?.name === 'AbortError' || init.signal?.aborted) {
+      if (init.signal?.aborted) {
         throw new DOMException('Download cancelled', 'AbortError');
       }
-      lastErr = err;
+      if (err?.name === 'AbortError' && !linked.didTimeout()) {
+        throw new DOMException('Download cancelled', 'AbortError');
+      }
+      lastErr = linked.didTimeout() ? new Error('Segment timeout') : err;
       if (i < attempts - 1) {
-        const delayMs = 300 * Math.pow(1.7, i);
+        const isThrottle = err instanceof HttpStatusError && (err.status === 429 || err.status === 503);
+        const baseDelay = isThrottle ? 450 : 160;
+        const jitter = Math.floor(Math.random() * 140);
+        const delayMs = baseDelay * Math.pow(1.6, i) + jitter;
         await new Promise((r) => setTimeout(r, delayMs));
       }
+    } finally {
+      linked.cleanup();
     }
   }
   throw lastErr || new Error('Network request failed');
@@ -341,25 +401,34 @@ async function smartMediaFetch(
         const rangeVal = reqH.get('Range');
         if (rangeVal) directHeaders.set('Range', rangeVal);
       }
-      const res = await fetch(directUrl, {
-        method: init.method || 'GET',
-        headers: directHeaders,
-        mode: 'cors',
-        credentials: 'omit',
-        cache: 'no-store',
-        signal: init.signal,
-      });
+      const linked = createLinkedAbortSignal(init.signal ?? undefined, SEGMENT_TIMEOUT_MS);
+      let res: Response;
+      try {
+        res = await fetch(directUrl, {
+          method: init.method || 'GET',
+          headers: directHeaders,
+          mode: 'cors',
+          credentials: 'omit',
+          cache: 'no-store',
+          signal: linked.signal,
+        });
+      } finally {
+        linked.cleanup();
+      }
 
       if (res.ok || res.status === 206) {
         return { response: res, usedDirect: true, directUrl, resolvedRef: ref };
       }
 
       // Expired signature / hotlink guard / auth -> remember origin and fall back to server proxy
-      if (origin && (res.status === 401 || res.status === 403 || res.status === 404)) {
+      if (origin && (res.status === 401 || res.status === 403)) {
         directBlockedOrigins.add(origin);
       }
     } catch (err: any) {
-      if (err?.name === 'AbortError' || init.signal?.aborted) {
+      if (init.signal?.aborted) {
+        throw new DOMException('Download cancelled', 'AbortError');
+      }
+      if (err?.name === 'AbortError') {
         throw new DOMException('Download cancelled', 'AbortError');
       }
       // CORS rejection or direct network block -> skip direct fetch for this origin in future calls
@@ -369,7 +438,7 @@ async function smartMediaFetch(
     }
   }
 
-  const res = await fetchWithRetry(proxyUrl, init, 4);
+  const res = await fetchWithRetry(proxyUrl, init, 5);
   return { response: res, usedDirect: false, directUrl, resolvedRef: ref };
 }
 
@@ -557,7 +626,9 @@ async function downloadDirectMp4(
     }
 
     const chunkBytes = usedDirect ? MP4_DIRECT_CHUNK_BYTES : MP4_PROXY_CHUNK_BYTES;
-    const parallelWorkers = usedDirect ? MP4_DIRECT_WORKERS : MP4_PROXY_WORKERS;
+    const initialWorkers = usedDirect ? MP4_DIRECT_INITIAL_WORKERS : MP4_PROXY_WORKERS;
+    const maxWorkers = usedDirect ? MP4_DIRECT_MAX_WORKERS : MP4_PROXY_WORKERS;
+    const engineMode: 'direct' | 'proxy' = usedDirect ? 'direct' : 'proxy';
 
     // Account for the exact first chunk offset (firstBuf.byteLength may differ from chunkBytes if probe fell back)
     const remainingStart = firstBuf.byteLength;
@@ -568,52 +639,102 @@ async function downloadDirectMp4(
     let received = firstBuf.byteLength;
     let lastEmitAt = 0;
 
+    let targetWorkers = Math.min(initialWorkers, Math.max(1, tailChunksCount));
+    let activeWorkers = 0;
+    let spawnedWorkers = 0;
+    let successStreak = 0;
+    let nextTailIdx = 0;
+    let firstError: unknown = null;
+
     onProgress?.({
       percent: Math.min(95, Math.max(2, Math.round((received / totalBytes) * 95))),
       downloadedBytes: received,
       processedSecs: Math.round((received / totalBytes) * durationSecs),
       totalDurationSecs: durationSecs,
+      activeWorkers: 0,
+      targetWorkers,
+      engineMode,
     });
 
-    let nextTailIdx = 0;
-    const workers = Math.min(parallelWorkers, Math.max(1, tailChunksCount));
-    const runWorker = async () => {
-      while (true) {
+    const workerPromises: Promise<void>[] = [];
+
+    const spawnMp4Workers = () => {
+      while (spawnedWorkers < Math.min(targetWorkers, tailChunksCount) && nextTailIdx < tailChunksCount && !firstError) {
+        const workerSlot = spawnedWorkers++;
+        workerPromises.push(runWorker(workerSlot));
+      }
+    };
+
+    const runWorker = async (workerSlot: number) => {
+      while (!firstError) {
+        if (workerSlot >= targetWorkers) {
+          await new Promise((r) => setTimeout(r, 80));
+          continue;
+        }
         const tailIdx = nextTailIdx++;
         if (tailIdx >= tailChunksCount) return;
         const start = remainingStart + tailIdx * chunkBytes;
         const end = Math.min(totalBytes - 1, start + chunkBytes - 1);
-        const { response } = await smartMediaFetch(
-          rawUrl,
-          { headers: { Range: `bytes=${start}-${end}` }, signal },
-          resolvedRef,
-          'hls'
-        );
-        const chunk = new Uint8Array(await response.arrayBuffer());
-        parts[1 + tailIdx] = chunk;
-        received += chunk.byteLength;
-        const speedBytesPerSec = tracker.record(received);
-        const now = Date.now();
-        if (now - lastEmitAt >= 120 || received >= totalBytes) {
-          lastEmitAt = now;
-          const etaSecs =
-            speedBytesPerSec > 0
-              ? Math.max(0, Math.round((totalBytes - received) / speedBytesPerSec))
-              : undefined;
-          onProgress?.({
-            percent: Math.min(95, Math.max(2, Math.round((received / totalBytes) * 95))),
-            downloadedBytes: received,
-            processedSecs: Math.round((received / totalBytes) * durationSecs),
-            totalDurationSecs: durationSecs,
-            speedBytesPerSec,
-            etaSecs,
-          });
+        activeWorkers += 1;
+        try {
+          const { response } = await smartMediaFetch(
+            rawUrl,
+            { headers: { Range: `bytes=${start}-${end}` }, signal },
+            resolvedRef,
+            'hls'
+          );
+          const chunk = new Uint8Array(await response.arrayBuffer());
+          parts[1 + tailIdx] = chunk;
+          received += chunk.byteLength;
+          successStreak += 1;
+          if (usedDirect && successStreak >= Math.max(4, Math.floor(targetWorkers / 2)) && targetWorkers < maxWorkers) {
+            successStreak = 0;
+            targetWorkers = Math.min(maxWorkers, targetWorkers + 4);
+            spawnMp4Workers();
+          }
+          const speedBytesPerSec = tracker.record(received);
+          const now = Date.now();
+          if (now - lastEmitAt >= 110 || received >= totalBytes) {
+            lastEmitAt = now;
+            const etaSecs =
+              speedBytesPerSec > 0
+                ? Math.max(0, Math.round((totalBytes - received) / speedBytesPerSec))
+                : undefined;
+            onProgress?.({
+              percent: Math.min(95, Math.max(2, Math.round((received / totalBytes) * 95))),
+              downloadedBytes: received,
+              processedSecs: Math.round((received / totalBytes) * durationSecs),
+              totalDurationSecs: durationSecs,
+              speedBytesPerSec,
+              etaSecs,
+              activeWorkers,
+              targetWorkers,
+              engineMode,
+            });
+          }
+        } catch (err) {
+          successStreak = 0;
+          if (targetWorkers > HLS_MIN_WORKERS) {
+            targetWorkers = Math.max(HLS_MIN_WORKERS, Math.floor(targetWorkers * 0.65));
+          }
+          firstError = err;
+          return;
+        } finally {
+          activeWorkers = Math.max(0, activeWorkers - 1);
         }
       }
     };
 
     if (tailChunksCount > 0) {
-      await Promise.all(Array.from({ length: workers }, () => runWorker()));
+      spawnMp4Workers();
+      // Wait dynamically for all spawned workers (including any ramped up mid-download)
+      let awaited = 0;
+      while (awaited < workerPromises.length) {
+        const batch = workerPromises.slice(awaited);
+        awaited = workerPromises.length;
+        await Promise.all(batch);
+      }
+      if (firstError) throw firstError;
     }
     const blob = new Blob(parts, { type: 'video/mp4' });
     return { blob, sizeBytes: blob.size, durationSecs, mimeType: 'video/mp4' };
@@ -1095,11 +1216,31 @@ export async function downloadLectureInBrowser(
     return p;
   };
 
-  // Pre-warm AES decryption key immediately so parallel workers don't wait on first key round-trip
-  const firstKeyUri = parsed.segments.find((s) => s.keyInfo && s.keyInfo.method === 'AES-128')?.keyInfo?.uri;
-  if (firstKeyUri) {
-    await getAesKey(firstKeyUri);
-  }
+  // Pre-warm ALL unique AES decryption keys + init (#EXT-X-MAP) segment in parallel
+  const uniqueKeyUris = Array.from(
+    new Set(
+      parsed.segments
+        .filter((s) => s.keyInfo && s.keyInfo.method === 'AES-128' && s.keyInfo.uri)
+        .map((s) => s.keyInfo!.uri)
+    )
+  );
+  const isFmp4Hls = Boolean(parsed.segments[0]?.mapUri);
+  const initMapUri = isFmp4Hls ? parsed.segments[0]?.mapUri || null : null;
+
+  const [initBytes] = await Promise.all([
+    initMapUri
+      ? (async () => {
+          const { response: initRes } = await smartMediaFetch(
+            initMapUri,
+            { signal },
+            resolvedRef,
+            'hls'
+          );
+          return new Uint8Array(await initRes.arrayBuffer());
+        })()
+      : Promise.resolve(null),
+    ...uniqueKeyUris.map((uri) => getAesKey(uri)),
+  ]);
 
   const fetchAndDecryptSegment = async (seg: HlsSegmentItem): Promise<Uint8Array> => {
     const { response: res } = await smartMediaFetch(seg.url, { signal }, resolvedRef, 'hls');
@@ -1116,18 +1257,10 @@ export async function downloadLectureInBrowser(
     return new Uint8Array(decrypted);
   };
 
-  const isFmp4Hls = Boolean(parsed.segments[0]?.mapUri);
   const outputParts: BlobPart[] = [];
   let totalOutputBytes = 0;
 
-  if (isFmp4Hls && parsed.segments[0]?.mapUri) {
-    const { response: initRes } = await smartMediaFetch(
-      parsed.segments[0].mapUri,
-      { signal },
-      resolvedRef,
-      'hls'
-    );
-    const initBytes = new Uint8Array(await initRes.arrayBuffer());
+  if (initBytes) {
     outputParts.push(initBytes);
     totalOutputBytes += initBytes.byteLength;
   }
@@ -1164,10 +1297,20 @@ export async function downloadLectureInBrowser(
     });
   }
 
-  // Sliding concurrency pool: 8 direct CDN workers or 4 proxy workers to avoid serverless 429 limits
+  // Adaptive 100x Turbo AIMD Pool:
+  // - Direct HTTP/2+ CDN: starts at 24 streams, scales smoothly up to 100 concurrent streams
+  // - Server Proxy: starts at 12 streams, scales smoothly up to 24 concurrent streams
+  // - Automatically throttles down on 429/timeout and guards memory window
   const totalSegs = parsed.segments.length;
-  const desiredWorkers = usedDirect ? HLS_DIRECT_WORKERS : HLS_PROXY_WORKERS;
-  const workerCount = Math.min(desiredWorkers, totalSegs);
+  const maxWorkers = usedDirect ? HLS_DIRECT_MAX_WORKERS : HLS_PROXY_MAX_WORKERS;
+  const initialWorkers = usedDirect ? HLS_DIRECT_INITIAL_WORKERS : HLS_PROXY_INITIAL_WORKERS;
+  const engineMode: 'direct' | 'proxy' = usedDirect ? 'direct' : 'proxy';
+  let targetWorkers = Math.min(initialWorkers, totalSegs);
+  let activeWorkers = 0;
+  let spawnedWorkers = 0;
+  let successStreak = 0;
+  let firstFatalError: unknown = null;
+
   const readyMap = new Map<number, Uint8Array>();
   let nextFetchIdx = 0;
   let flushCursor = 0;
@@ -1189,14 +1332,14 @@ export async function downloadLectureInBrowser(
       if (transmuxer) {
         transmuxer.push(segBytes);
         pushedSinceFlush += 1;
-        if (pushedSinceFlush >= 8) {
+        if (pushedSinceFlush >= TRANSMUX_FLUSH_BATCH) {
           transmuxer.flush();
           pushedSinceFlush = 0;
         }
       } else {
-        const copy = new Uint8Array(segBytes);
-        outputParts.push(copy);
-        totalOutputBytes += copy.byteLength;
+        // Zero-copy push for fMP4 segments (segBytes is already a fresh Uint8Array)
+        outputParts.push(segBytes as unknown as BlobPart);
+        totalOutputBytes += segBytes.byteLength;
       }
     }
     if (finalDrain && transmuxer && pushedSinceFlush > 0) {
@@ -1207,7 +1350,7 @@ export async function downloadLectureInBrowser(
 
   const emitProgress = (force = false) => {
     const now = Date.now();
-    if (!force && now - lastProgressEmitAt < 110) return;
+    if (!force && now - lastProgressEmitAt < 100) return;
     lastProgressEmitAt = now;
     const displayBytes = Math.max(totalOutputBytes, downloadedNetworkBytes);
     const speedBytesPerSec = hlsSpeedTracker.record(displayBytes);
@@ -1224,30 +1367,94 @@ export async function downloadLectureInBrowser(
       totalDurationSecs: totalDuration,
       speedBytesPerSec,
       etaSecs,
+      activeWorkers,
+      targetWorkers,
+      engineMode,
     });
   };
 
-  const runSegmentWorker = async () => {
-    while (true) {
+  const workerPromises: Promise<void>[] = [];
+
+  const spawnWorkers = () => {
+    const desired = Math.min(targetWorkers, totalSegs);
+    while (spawnedWorkers < desired && nextFetchIdx < totalSegs && !firstFatalError) {
+      const slot = spawnedWorkers++;
+      workerPromises.push(runSegmentWorker(slot));
+    }
+  };
+
+  const runSegmentWorker = async (workerSlot: number) => {
+    while (!firstFatalError) {
       if (signal?.aborted) {
-        throw new DOMException('Download cancelled', 'AbortError');
+        firstFatalError = new DOMException('Download cancelled', 'AbortError');
+        return;
+      }
+      // Pause extra slots when AIMD backs off
+      if (workerSlot >= targetWorkers) {
+        await new Promise((r) => setTimeout(r, 90));
+        continue;
+      }
+      // Memory backpressure window so stalled head segment never blows up RAM on mobile
+      const maxAhead = Math.max(targetWorkers * 2, 160);
+      if (nextFetchIdx - flushCursor >= maxAhead && flushCursor < totalSegs) {
+        await new Promise((r) => setTimeout(r, 40));
+        continue;
       }
       const idx = nextFetchIdx++;
       if (idx >= totalSegs) return;
       const seg = parsed.segments[idx];
-      const segBytes = await fetchAndDecryptSegment(seg);
-      if (signal?.aborted) {
-        throw new DOMException('Download cancelled', 'AbortError');
+      activeWorkers += 1;
+      try {
+        const segBytes = await fetchAndDecryptSegment(seg);
+        if (signal?.aborted) {
+          firstFatalError = new DOMException('Download cancelled', 'AbortError');
+          return;
+        }
+        readyMap.set(idx, segBytes);
+        completedSegs += 1;
+        downloadedNetworkBytes += segBytes.byteLength;
+        successStreak += 1;
+
+        // AIMD additive increase: ramp up smoothly after clean bursts
+        const burstNeeded = usedDirect ? Math.max(6, Math.floor(targetWorkers * 0.45)) : Math.max(8, Math.floor(targetWorkers * 0.75));
+        if (successStreak >= burstNeeded && targetWorkers < maxWorkers && nextFetchIdx < totalSegs) {
+          successStreak = 0;
+          const step = usedDirect ? 8 : 3;
+          targetWorkers = Math.min(maxWorkers, targetWorkers + step);
+          spawnWorkers();
+        }
+
+        drainOrderedSegments(false);
+        emitProgress(completedSegs >= totalSegs);
+      } catch (err: any) {
+        if (signal?.aborted || err?.name === 'AbortError') {
+          firstFatalError = new DOMException('Download cancelled', 'AbortError');
+          return;
+        }
+        // AIMD multiplicative decrease on hard failure after retries
+        successStreak = 0;
+        if (targetWorkers > HLS_MIN_WORKERS) {
+          targetWorkers = Math.max(HLS_MIN_WORKERS, Math.floor(targetWorkers * 0.65));
+        }
+        firstFatalError = err;
+        return;
+      } finally {
+        activeWorkers = Math.max(0, activeWorkers - 1);
       }
-      readyMap.set(idx, segBytes);
-      completedSegs += 1;
-      downloadedNetworkBytes += segBytes.byteLength;
-      drainOrderedSegments(false);
-      emitProgress(completedSegs >= totalSegs);
     }
   };
 
-  await Promise.all(Array.from({ length: workerCount }, () => runSegmentWorker()));
+  spawnWorkers();
+  let awaitedCount = 0;
+  while (awaitedCount < workerPromises.length) {
+    const batch = workerPromises.slice(awaitedCount);
+    awaitedCount = workerPromises.length;
+    await Promise.all(batch);
+  }
+  if (firstFatalError) {
+    throw firstFatalError;
+  }
+
   drainOrderedSegments(true);
   if (transmuxer) {
     transmuxer.flush();

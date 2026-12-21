@@ -420,3 +420,158 @@ body.cyberpunk-neon .sc-play-hero {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+/* New Year 2027 Festive Accents */
+.ny-gold-text {
+  background: linear-gradient(90deg, #fde68a 0%, #fbbf24 45%, #fef08a 70%, #f59e0b 100%);
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: nyShimmer 4s linear infinite;
+}
+
+@keyframes nyShimmer {
+  0% {
+    background-position: 0% center;
+  }
+  100% {
+    background-position: 200% center;
+  }
+}
+
+@keyframes nyTwinkle {
+  0%, 100% {
+    opacity: 0.25;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.3);
+  }
+}
+
+.ny-twinkle {
+  animation: nyTwinkle 2.4s ease-in-out infinite;
+}
+
+.ny-twinkle-delay {
+  animation: nyTwinkle 2.8s ease-in-out 0.9s infinite;
+}
+
+.ny-twinkle-slow {
+  animation: nyTwinkle 3.4s ease-in-out 0.4s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ny-gold-text,
+  .ny-twinkle,
+  .ny-twinkle-delay,
+  .ny-twinkle-slow,
+  .sc-cloud-drift-slow,
+  .sc-cloud-drift-mid,
+  .sc-cloud-drift-fast,
+  .sc-cloud-drift-slow-rev,
+  .sc-cloud-orb,
+  .sc-cloud-orb-delay,
+  .sc-cloud-orb-slow,
+  .sc-mote-rise,
+  .sc-mote-rise-delay,
+  .sc-mote-rise-slow {
+    animation: none;
+  }
+}
+
+/* Live Study Cloud Background Theme Animations */
+@keyframes scCloudDriftRight {
+  0% {
+    transform: translate3d(-10%, 0, 0);
+  }
+  100% {
+    transform: translate3d(125vw, 0, 0);
+  }
+}
+
+@keyframes scCloudDriftLeft {
+  0% {
+    transform: translate3d(10%, 0, 0);
+  }
+  100% {
+    transform: translate3d(-125vw, 0, 0);
+  }
+}
+
+@keyframes scOrbBreathe {
+  0%, 100% {
+    opacity: 0.65;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.14) translate3d(10px, -12px, 0);
+  }
+}
+
+@keyframes scMoteRise {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 24px, 0) scale(0.8);
+  }
+  30% {
+    opacity: 0.75;
+  }
+  80% {
+    opacity: 0.5;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(12px, -90px, 0) scale(1.15);
+  }
+}
+
+.sc-cloud-drift-slow {
+  animation: scCloudDriftRight 52s linear infinite;
+  will-change: transform;
+}
+
+.sc-cloud-drift-mid {
+  animation: scCloudDriftRight 38s linear -14s infinite;
+  will-change: transform;
+}
+
+.sc-cloud-drift-fast {
+  animation: scCloudDriftRight 29s linear -8s infinite;
+  will-change: transform;
+}
+
+.sc-cloud-drift-slow-rev {
+  animation: scCloudDriftLeft 46s linear -12s infinite;
+  will-change: transform;
+}
+
+.sc-cloud-orb {
+  animation: scOrbBreathe 9s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.sc-cloud-orb-delay {
+  animation: scOrbBreathe 11s ease-in-out 2.5s infinite;
+  will-change: transform, opacity;
+}
+
+.sc-cloud-orb-slow {
+  animation: scOrbBreathe 14s ease-in-out 1s infinite;
+  will-change: transform, opacity;
+}
+
+.sc-mote-rise {
+  animation: scMoteRise 8s ease-in-out infinite;
+}
+
+.sc-mote-rise-delay {
+  animation: scMoteRise 10s ease-in-out 3s infinite;
+}
+
+.sc-mote-rise-slow {
+  animation: scMoteRise 12s ease-in-out 1.5s infinite;
+}

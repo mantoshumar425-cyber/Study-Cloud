@@ -79,6 +79,8 @@ import { WeeklyScheduleView } from './components/WeeklyScheduleView';
 import { ReferAndEarnView } from './components/ReferAndEarnView';
 import { BatchDescriptionView } from './components/BatchDescriptionView';
 import { PdfBankView } from './components/PdfBankView';
+import { NewYearFireworks } from './components/NewYearFireworks';
+import { LiveStudyCloudBg } from './components/LiveStudyCloudBg';
 import { startStudyAlarmEngine } from './services/studyAlarmService';
 import {
   isInstituteUnlocked,
@@ -323,6 +325,7 @@ export default function App() {
   const [showKhazanaAdGate, setShowKhazanaAdGate] = useState(false);
   const [verifyBannerMsg, setVerifyBannerMsg] = useState<string | null>(null);
   const [isBatchSwitcherOpen, setIsBatchSwitcherOpen] = useState(false);
+  const [fireworksKey, setFireworksKey] = useState(0);
   const [activeBatchId, setActiveBatchId] = useState<string | null>(() => {
     try {
       return localStorage.getItem('studycloud_active_batch_id_v1');
@@ -388,6 +391,15 @@ export default function App() {
     setCurrentTheme(savedTheme);
     setStoredTheme(savedTheme);
     startStudyAlarmEngine();
+    try {
+      const welcomedKey = 'studycloud_ny2027_welcomed';
+      if (!sessionStorage.getItem(welcomedKey)) {
+        sessionStorage.setItem(welcomedKey, '1');
+        setTimeout(() => setFireworksKey((k) => k + 1), 450);
+      }
+    } catch {
+      // ignore storage errors
+    }
 
     // Enforce locked clean typography across sessions
     document.documentElement.style.fontSize = '16px';
@@ -890,6 +902,24 @@ export default function App() {
               onToggleStar={handleToggleFavorite}
               onNavigateTab={navigateToTab}
               onResumeHistory={handleResumeHistoryItem}
+              onPlayScheduledClass={(cls, batch) => {
+                setActiveLecture({
+                  batchId: batch.batch_id,
+                  batchName: batch.name,
+                  subjectId: cls.subjectSlug || cls.batchSubjectId || 'subject',
+                  subjectName: cls.subjectName || 'Class',
+                  topicId: cls.topicId || cls._id,
+                  topicName: cls.topicName || 'Scheduled Class',
+                  videoId: cls._id,
+                  typeId: cls.typeId,
+                  title: cls.topic,
+                  videoType: (cls.urlType || '').toLowerCase() === 'youtube' ? 'youtube' : 'new',
+                  playType: cls.isDPPVideos ? 'solutions' : 'Lecture',
+                  rawVideoUrl: cls.url || '',
+                });
+                handleRefreshHistory();
+              }}
+              onCelebrateNewYear={() => setFireworksKey((k) => k + 1)}
             />
           ) : currentTab === 'refer-earn' ? (
             /* VIEW -0.4: REFER & SHARE SCREEN */
@@ -1228,8 +1258,10 @@ export default function App() {
             </div>
           ) : currentTab === 'downloads' ? (
           /* VIEW 1E: IN-APP OFFLINE DOWNLOADS VAULT */
-          <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
+          <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 py-4 sm:py-6">
             <DownloadsView
+              xp={adventureMetrics.xp}
+              onBack={() => navigateToTab('study')}
               onPlayOffline={(item) => playOfflineItem(item)}
               onBrowseBatches={() => navigateToTab('batches')}
             />
@@ -1246,13 +1278,26 @@ export default function App() {
           </div>
         ) : currentTab === 'history' ? (
           /* VIEW 3: WATCH HISTORY */
-          <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
+          <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 py-4 sm:py-6">
             <WatchHistoryView
               history={watchHistory}
+              xp={adventureMetrics.xp}
+              onBack={() => navigateToTab('study')}
               onPlayItem={handleResumeHistoryItem}
               onDeleteItem={handleDeleteHistoryItem}
               onClearHistory={handleClearHistory}
               onBrowseBatches={() => navigateToTab('batches')}
+              onOpenDpp={() => navigateToTab('dpp')}
+              onOpenNotes={(item) => {
+                const found = [...allBatches, ...vidyapeethBatches].find(
+                  (b) => b.batch_id === item.batchId
+                );
+                if (found) {
+                  setSelectedBatch(found);
+                } else {
+                  navigateToTab('dpp');
+                }
+              }}
             />
           </div>
         ) : currentTab === 'settings' ? (
@@ -1292,10 +1337,11 @@ export default function App() {
             />
           </div>
         ) : (
-          /* VIEW 5: CLEAN STUDIO HOME */
-          <div className="w-full">
+          /* VIEW 5: CLEAN STUDIO HOME — LIVE STUDY CLOUD THEME */
+          <div className="relative w-full overflow-x-clip">
+            <LiveStudyCloudBg />
             {/* Band 1: Clean Studio Hero + Centered Search & Goal Bar */}
-            <section className="pw-hero-backdrop border-b border-[var(--card-border)]/70 py-8 sm:py-11">
+            <section className="relative z-20 border-b border-[var(--card-border)]/60 bg-transparent py-8 sm:py-11">
               <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 space-y-6">
                 <div className="mx-auto max-w-3xl text-center space-y-3">
                   <p className="text-xs font-semibold tracking-wide text-[var(--primary-color)] uppercase">
@@ -1562,7 +1608,7 @@ export default function App() {
             </section>
 
             {/* Band 2: Asymmetric Workspace Bento (Spotlight + Resume + Launchpad + Material Explorer) */}
-            <section className="bg-[var(--bg-primary)] border-b border-[var(--card-border)] py-8 sm:py-10">
+            <section className="relative z-10 bg-[var(--bg-primary)]/40 backdrop-blur-[2px] border-b border-[var(--card-border)]/60 py-8 sm:py-10">
               <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
                 <HomeQuickToolsSection
                   watchHistory={watchHistory}
@@ -1583,7 +1629,7 @@ export default function App() {
             </section>
 
             {/* Band 3: 2-Column Split-Layout Catalog Explorer (Sticky Facet Rail + 3-Col Grid) */}
-            <section id="batches-catalog" className="pw-section-band py-8 sm:py-10">
+            <section id="batches-catalog" className="relative z-10 bg-transparent py-8 sm:py-10">
               <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
                 <div className="flex flex-col lg:flex-row gap-7 items-start">
                   {/* Left Sticky Filter Facet Rail */}
@@ -2241,6 +2287,9 @@ export default function App() {
 
       {/* Global Study Timer / Alarm Ringing Overlay (visible even over full-screen video player) */}
       <StudyAlarmRingingBanner />
+
+      {/* Non-blocking New Year 2027 Fireworks Burst Overlay */}
+      <NewYearFireworks triggerKey={fireworksKey} />
 
       {/* Mobile Bottom Navigation Bar */}
       {!activeLecture && (

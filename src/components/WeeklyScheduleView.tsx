@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Filter,
   Play,
+  Video,
   X,
 } from 'lucide-react';
 import { BatchItem, ScheduledClassItem } from '../types';
@@ -44,12 +45,71 @@ function formatClassTime(iso?: string): string {
   if (!iso) return '';
   const dt = new Date(iso);
   if (Number.isNaN(dt.getTime())) return '';
-  return dt.toLocaleTimeString('en-IN', {
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true,
-  });
+  return dt
+    .toLocaleTimeString('en-IN', {
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    })
+    .toUpperCase();
 }
+
+const XpHexBadge: React.FC<{ xp: number }> = ({ xp }) => (
+  <svg viewBox="0 0 28 28" className="h-6 w-6 shrink-0" aria-hidden="true">
+    <polygon
+      points="14,1.5 25,7.5 25,20.5 14,26.5 3,20.5 3,7.5"
+      fill="#DBEAFE"
+      stroke="#93C5FD"
+      strokeWidth="1.4"
+    />
+    <polygon
+      points="14,4.2 22.6,8.9 22.6,19.1 14,23.8 5.4,19.1 5.4,8.9"
+      fill="#EFF6FF"
+    />
+    <text
+      x="14"
+      y="17.5"
+      textAnchor="middle"
+      fontSize="9.5"
+      fontWeight="800"
+      fill="#334155"
+      fontFamily="system-ui, -apple-system, sans-serif"
+    >
+      XP
+    </text>
+  </svg>
+);
+
+const ScheduleThumb: React.FC<{
+  imageUrl?: string;
+  alt: string;
+}> = ({ imageUrl, alt }) => {
+  const [broken, setBroken] = useState(false);
+
+  return (
+    <div className="relative h-[84px] w-[84px] shrink-0">
+      <div className="h-full w-full overflow-hidden rounded-2xl bg-[#D1F5E3] dark:bg-emerald-950/60 flex items-center justify-center">
+        {imageUrl && !broken ? (
+          <img
+            src={imageUrl}
+            alt={alt}
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            onError={() => setBroken(true)}
+            className="h-full w-full object-cover object-top"
+          />
+        ) : (
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/70 dark:bg-white/10 text-emerald-700 dark:text-emerald-300">
+            <Video className="h-6 w-6" />
+          </div>
+        )}
+      </div>
+      <span className="absolute -bottom-1 -right-1 flex h-7 w-7 items-center justify-center rounded-full border-2 border-white dark:border-[#16161e] bg-rose-500 text-white shadow-sm">
+        <Play className="h-3 w-3 fill-current ml-0.5" />
+      </span>
+    </div>
+  );
+};
 
 /** Crisp pastel clock & leaves empty-state illustration matching the screenshot. */
 const EmptyDayClockIllustration: React.FC = () => (
@@ -151,13 +211,35 @@ export const WeeklyScheduleView: React.FC<WeeklyScheduleViewProps> = ({
   }, [classes]);
 
   const dayClasses = useMemo(() => {
-    return classes.filter((c) => {
-      const rawKey = c.dateKey || (c.date ? c.date.slice(0, 10) : '');
-      const matchesDay = rawKey ? rawKey === selectedKey : false;
-      const matchesSubject = subjectFilter === 'all' || c.subjectName === subjectFilter;
-      return matchesDay && matchesSubject;
-    });
+    return classes
+      .filter((c) => {
+        const rawKey = c.dateKey || (c.date ? c.date.slice(0, 10) : '');
+        const matchesDay = rawKey ? rawKey === selectedKey : false;
+        const matchesSubject = subjectFilter === 'all' || c.subjectName === subjectFilter;
+        return matchesDay && matchesSubject;
+      })
+      .sort((a, b) => {
+        const ta = a.startTime ? new Date(a.startTime).getTime() : 0;
+        const tb = b.startTime ? new Date(b.startTime).getTime() : 0;
+        return ta - tb;
+      });
   }, [classes, selectedKey, subjectFilter]);
+
+  const timeGroups = useMemo(() => {
+    const groups: Array<{ timeLabel: string; items: ScheduledClassItem[] }> = [];
+    const indexByLabel = new Map<string, number>();
+    for (const cls of dayClasses) {
+      const label = formatClassTime(cls.startTime) || 'Scheduled';
+      const existingIdx = indexByLabel.get(label);
+      if (existingIdx !== undefined) {
+        groups[existingIdx].items.push(cls);
+      } else {
+        indexByLabel.set(label, groups.length);
+        groups.push({ timeLabel: label, items: [cls] });
+      }
+    }
+    return groups;
+  }, [dayClasses]);
 
   const shiftWeek = (deltaWeeks: number) => {
     setSelectedDate((prev) => {
@@ -192,13 +274,11 @@ export const WeeklyScheduleView: React.FC<WeeklyScheduleViewProps> = ({
             <button
               type="button"
               onClick={onOpenLeaderboard}
-              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--card-border)] bg-[var(--card-bg)] px-2.5 text-sm font-bold text-[var(--text-primary)] shadow-sm hover:border-[#5B5CE6]/50 transition"
+              className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/15 bg-white dark:bg-[var(--card-bg)] pl-1.5 pr-3 py-1 text-sm font-bold text-slate-900 dark:text-white shadow-[0_1px_2px_rgba(0,0,0,0.04)] hover:border-[#5B5CE6]/50 transition shrink-0"
               title="Open Leaderboard"
             >
-              <span className="flex h-5 w-5 items-center justify-center rounded-md bg-gradient-to-br from-sky-100 to-indigo-200 text-[8.5px] font-black tracking-tighter text-slate-900">
-                XP
-              </span>
-              <span className="font-mono tabular-nums text-[13px]">{xp}</span>
+              <XpHexBadge xp={xp} />
+              <span className="tabular-nums text-[14px] leading-none">{xp}</span>
             </button>
 
             <button
@@ -338,9 +418,9 @@ export const WeeklyScheduleView: React.FC<WeeklyScheduleViewProps> = ({
                     {DAY_LABELS[idx]}
                   </span>
                   <span
-                    className={`flex h-10 w-10 items-center justify-center rounded-full font-mono text-[15px] font-semibold tabular-nums transition ${
+                    className={`flex h-10 w-10 items-center justify-center rounded-full text-[15px] font-semibold tabular-nums transition ${
                       isSelected
-                        ? 'bg-[#3B3C46] dark:bg-[#5B5CE6] text-white shadow-sm'
+                        ? 'bg-[#2B2B30] dark:bg-[#5B5CE6] text-white shadow-sm'
                         : 'text-[var(--text-primary)] group-hover:bg-[var(--bg-secondary)]'
                     }`}
                   >
@@ -354,66 +434,109 @@ export const WeeklyScheduleView: React.FC<WeeklyScheduleViewProps> = ({
       </section>
 
       {/* Main Content Area */}
-      <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col px-4 sm:px-6 py-6">
-        {loading ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-3 py-16 text-sm text-[var(--text-secondary)]">
-            <div className="h-8 w-8 rounded-full border-[3px] border-[#5B5CE6]/20 border-t-[#5B5CE6] animate-spin" />
-            <span>Loading weekly schedule...</span>
-          </div>
-        ) : dayClasses.length === 0 ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-3 py-16 text-center">
-            <EmptyDayClockIllustration />
-            <p className="font-display text-lg font-bold text-[var(--text-primary)] leading-snug">
-              No events scheduled
-              <br />
-              for the day!
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {dayClasses.map((cls) => {
-              const timeStr = formatClassTime(cls.startTime);
-              const isLive = cls.liveStatus === 'LIVE';
-              return (
-                <button
-                  key={cls._id}
-                  type="button"
-                  onClick={() => {
-                    if (activeBatch && onPlayScheduledClass) {
-                      onPlayScheduledClass(cls, activeBatch);
-                    } else if (activeBatch) {
-                      onOpenBatch(activeBatch);
-                    }
-                  }}
-                  className="flex w-full items-center gap-3.5 rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4 text-left shadow-sm hover:border-[#5B5CE6]/50 transition"
-                >
-                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#5B5CE6]/12 text-[#5B5CE6]">
-                    <Play className="h-5 w-5 fill-current ml-0.5" />
+      <div className="w-full flex-1 bg-[#F7F8FA] dark:bg-[var(--bg-primary)]">
+        <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col px-4 sm:px-6 py-5">
+          {loading ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 py-16 text-sm text-[var(--text-secondary)]">
+              <div className="h-8 w-8 rounded-full border-[3px] border-[#5B5CE6]/20 border-t-[#5B5CE6] animate-spin" />
+              <span>Loading weekly schedule...</span>
+            </div>
+          ) : timeGroups.length === 0 ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 py-16 text-center">
+              <EmptyDayClockIllustration />
+              <p className="font-display text-lg font-bold text-[var(--text-primary)] leading-snug">
+                No events scheduled
+                <br />
+                for the day!
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-5">
+              {timeGroups.map((group) => (
+                <section key={group.timeLabel} className="space-y-2.5">
+                  <h2 className="px-0.5 text-[14px] font-bold text-slate-600 dark:text-slate-300 tabular-nums">
+                    {group.timeLabel}
+                  </h2>
+
+                  <div className="space-y-3">
+                    {group.items.map((cls) => {
+                      const isLive = cls.liveStatus === 'LIVE';
+                      const isCompleted = cls.liveStatus === 'COMPLETED';
+                      const isCancelled = Boolean(cls.isCancelled);
+                      const thumbUrl =
+                        cls.teacherImage ||
+                        cls.teacherImages?.[0] ||
+                        cls.videoDetails?.image ||
+                        '';
+                      const kindLabel = cls.isDPPVideos ? 'DPP' : 'Lecture';
+                      const subjectLabel = cls.subjectName || cls.tag || 'Class';
+                      const statusLabel = isCancelled
+                        ? 'CANCELLED'
+                        : isLive
+                          ? 'LIVE'
+                          : isCompleted
+                            ? 'COMPLETED'
+                            : 'UPCOMING';
+                      const statusClass = isCancelled
+                        ? 'bg-slate-100 text-slate-600 dark:bg-white/10 dark:text-slate-300'
+                        : isLive
+                          ? 'bg-rose-50 text-rose-600 dark:bg-rose-500/20 dark:text-rose-300'
+                          : isCompleted
+                            ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                            : 'bg-[#E0F2FE] text-[#0284C7] dark:bg-sky-500/20 dark:text-sky-300';
+
+                      return (
+                        <button
+                          key={cls._id}
+                          type="button"
+                          onClick={() => {
+                            if (activeBatch && onPlayScheduledClass) {
+                              onPlayScheduledClass(cls, activeBatch);
+                            } else if (activeBatch) {
+                              onOpenBatch(activeBatch);
+                            }
+                          }}
+                          className="flex w-full items-center gap-4 rounded-2xl border border-slate-100 dark:border-white/10 bg-white dark:bg-[var(--card-bg)] p-4 text-left shadow-[0_1px_5px_rgba(15,23,42,0.04)] hover:border-[#5B5CE6]/45 transition"
+                        >
+                          <ScheduleThumb
+                            imageUrl={thumbUrl}
+                            alt={cls.teacherNames?.[0] || cls.subjectName || cls.topic}
+                          />
+
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="text-[13px] font-medium text-slate-500 dark:text-slate-400 truncate">
+                                {kindLabel} · {subjectLabel}
+                              </div>
+                              <span
+                                className={`inline-flex shrink-0 items-center gap-1 rounded-md px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide ${statusClass}`}
+                              >
+                                {isLive && (
+                                  <span className="h-1.5 w-1.5 rounded-full bg-rose-500 animate-pulse" />
+                                )}
+                                <span>{statusLabel}</span>
+                              </span>
+                            </div>
+
+                            <div className="font-['Sora'] text-[16px] sm:text-[17px] font-bold leading-snug text-slate-900 dark:text-white line-clamp-2">
+                              {cls.topic || cls.subjectName || 'Scheduled Class'}
+                            </div>
+
+                            {cls.teacherNames && cls.teacherNames.length > 0 && (
+                              <div className="text-[12px] text-slate-500 dark:text-slate-400 truncate">
+                                {cls.teacherNames.join(', ')}
+                              </div>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <div className="flex items-center gap-2 text-[11px] font-semibold">
-                      <span className={isLive ? 'text-rose-500' : 'text-[#5B5CE6]'}>
-                        {isLive ? 'LIVE NOW' : cls.liveStatus || 'Scheduled'}
-                      </span>
-                      {timeStr && <span className="text-[var(--text-tertiary)]">· {timeStr}</span>}
-                      {cls.subjectName && (
-                        <span className="text-[var(--text-tertiary)] truncate">· {cls.subjectName}</span>
-                      )}
-                    </div>
-                    <div className="text-sm font-bold text-[var(--text-primary)] truncate">
-                      {cls.topic}
-                    </div>
-                    {cls.teacherNames && cls.teacherNames.length > 0 && (
-                      <div className="text-xs text-[var(--text-secondary)] truncate">
-                        {cls.teacherNames.join(', ')}
-                      </div>
-                    )}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        )}
+                </section>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

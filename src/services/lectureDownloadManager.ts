@@ -85,6 +85,9 @@ export interface LectureDownloadJobState {
   downloadedBytes: number;
   speedBytesPerSec?: number;
   etaSecs?: number;
+  activeWorkers?: number;
+  targetWorkers?: number;
+  engineMode?: 'direct' | 'proxy';
   totalDurationSecs: number;
   processedSecs: number;
   error?: string | null;
@@ -828,6 +831,9 @@ async function executeJob(jobId: string): Promise<void> {
           totalDurationSecs: p.totalDurationSecs || j.totalDurationSecs,
           speedBytesPerSec: p.speedBytesPerSec ?? j.speedBytesPerSec,
           etaSecs: p.etaSecs,
+          activeWorkers: p.activeWorkers ?? j.activeWorkers,
+          targetWorkers: p.targetWorkers ?? j.targetWorkers,
+          engineMode: p.engineMode ?? j.engineMode,
         }));
       },
     });
@@ -847,6 +853,8 @@ async function executeJob(jobId: string): Promise<void> {
       totalDurationSecs: result.durationSecs || j.totalDurationSecs,
       speedBytesPerSec: undefined,
       etaSecs: undefined,
+      activeWorkers: undefined,
+      targetWorkers: undefined,
     }));
 
     const galleryBlobUrl = wantsGallery ? URL.createObjectURL(result.blob) : undefined;

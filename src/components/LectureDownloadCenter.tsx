@@ -185,7 +185,7 @@ export const LectureDownloadCenter: React.FC = () => {
                 </div>
               </div>
               <span className="shrink-0 text-[11px] font-bold text-blue-400 whitespace-nowrap">
-                8x Fast Engine
+                100x Fast Engine
               </span>
             </div>
 
@@ -407,7 +407,11 @@ export const LectureDownloadCenter: React.FC = () => {
                         Download Mode
                       </span>
                       <span className="font-mono text-xs font-bold text-blue-600 dark:text-blue-400 tabular-nums">
-                        {topSpeedStr ? `${topSpeedStr} · 8x Streams` : '8x Turbo HLS Pool'}
+                        {topActive?.targetWorkers
+                          ? `${topSpeedStr ? `${topSpeedStr} · ` : ''}${topActive.activeWorkers ?? topActive.targetWorkers}/${topActive.engineMode === 'proxy' ? 24 : 100} Streams`
+                          : topSpeedStr
+                            ? `${topSpeedStr} · 100x Pool`
+                            : '100x Adaptive Turbo Pool'}
                       </span>
                     </div>
                     <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-[var(--card-border)] bg-[var(--bg-secondary)] p-1">

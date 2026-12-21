@@ -5,7 +5,6 @@ import {
   Bookmark,
   Bot,
   Building2,
-  CalendarX2,
   ChevronDown,
   ChevronUp,
   Compass,
@@ -19,15 +18,16 @@ import {
   LayoutGrid,
   MonitorPlay,
   MoreVertical,
-  Play,
   BookOpen,
   Share2,
   Star,
   BookOpenCheck,
   X,
 } from 'lucide-react';
-import { BatchItem, NavTab, WatchHistoryItem } from '../types';
+import { BatchItem, NavTab, ScheduledClassItem, WatchHistoryItem } from '../types';
 import { StudyStreakSheet } from './StudyStreakSheet';
+import { NewYearBanner } from './NewYearBanner';
+import { UpcomingEventsSection } from './UpcomingEventsSection';
 
 interface StudyZoneViewProps {
   activeBatch: BatchItem | null;
@@ -44,6 +44,8 @@ interface StudyZoneViewProps {
   onToggleStar: (batchId: string) => void;
   onNavigateTab: (tab: NavTab) => void;
   onResumeHistory: (item: WatchHistoryItem) => void;
+  onPlayScheduledClass?: (cls: ScheduledClassItem, batch: BatchItem) => void;
+  onCelebrateNewYear?: () => void;
 }
 
 const QUICK_ACTION_TILES = [
@@ -89,6 +91,8 @@ export const StudyZoneView: React.FC<StudyZoneViewProps> = ({
   onToggleStar,
   onNavigateTab,
   onResumeHistory,
+  onPlayScheduledClass,
+  onCelebrateNewYear,
 }) => {
   const [showMoreZone, setShowMoreZone] = useState(false);
   const [showBatchMenu, setShowBatchMenu] = useState(false);
@@ -228,16 +232,28 @@ export const StudyZoneView: React.FC<StudyZoneViewProps> = ({
 
   return (
     <div className="w-full pb-10">
-      {/* Dark Navy Active Batch Header Band (matching user screenshot) */}
-      <section className="relative bg-[#0d0a24] text-white overflow-hidden">
-        {/* Subtle diagonal line pattern */}
+      {/* Dark Navy Active Batch Header Band (New Year 2027 Edition) */}
+      <section className="relative bg-gradient-to-br from-[#0b0820] via-[#130e36] to-[#1e1247] text-white overflow-hidden">
+        {/* Subtle diagonal line pattern + golden ambient glow */}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 opacity-[0.07]"
           style={{
             backgroundImage:
-              'repeating-linear-gradient(125deg, #ffffff 0px, #ffffff 1px, transparent 1px, transparent 22px)',
+              'repeating-linear-gradient(125deg, #fde68a 0px, #fde68a 1px, transparent 1px, transparent 22px)',
           }}
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-12 right-8 h-32 w-32 rounded-full bg-amber-400/18 blur-3xl"
+        />
+        <span
+          aria-hidden="true"
+          className="ny-twinkle pointer-events-none absolute top-5 left-10 h-1.5 w-1.5 rounded-full bg-amber-200/80"
+        />
+        <span
+          aria-hidden="true"
+          className="ny-twinkle-delay pointer-events-none absolute bottom-5 left-1/3 h-1 w-1 rounded-full bg-amber-300/80"
         />
         <div className="relative mx-auto max-w-5xl px-4 sm:px-6 pt-3.5 pb-5 space-y-4">
           {/* Status Strip: Gift, Streak, XP, Bell (matching Screenshot 10) */}
@@ -328,6 +344,9 @@ export const StudyZoneView: React.FC<StudyZoneViewProps> = ({
 
       {/* Main Content Stack */}
       <div className="mx-auto max-w-5xl px-4 sm:px-6 pt-5 space-y-7">
+        {/* New Year 2027 Celebration & Countdown Banner */}
+        <NewYearBanner onCelebrate={() => onCelebrateNewYear?.()} />
+
         {/* Quick Action Squircle Icons Row (matching Screenshots 3–8) */}
         <section className="grid grid-cols-4 sm:grid-cols-5 gap-x-2 gap-y-4">
           {QUICK_ACTION_TILES.map((tile) => (
@@ -351,61 +370,15 @@ export const StudyZoneView: React.FC<StudyZoneViewProps> = ({
           ))}
         </section>
 
-        {/* Upcoming Events Section (matching Screenshot 3) */}
-        <section className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="font-display text-lg font-bold tracking-tight text-[var(--text-primary)]">
-              Upcoming Events ({recentItem ? 1 : 0})
-            </h2>
-            {activeBatch && (
-              <button
-                type="button"
-                onClick={() => onOpenBatch(activeBatch)}
-                className="text-xs font-semibold text-[var(--primary-color)] hover:underline"
-              >
-                Open Batch
-              </button>
-            )}
-          </div>
-
-          {recentItem ? (
-            <button
-              type="button"
-              onClick={() => onResumeHistory(recentItem)}
-              className="flex w-full items-center gap-3.5 rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-3.5 text-left shadow-[var(--card-shadow)] hover:border-[var(--primary-color)]/50 transition"
-            >
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[var(--primary-color)]/12 text-[var(--primary-color)]">
-                <Play className="h-5 w-5 fill-current ml-0.5" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="text-[11px] font-semibold text-[var(--primary-color)]">
-                  Continue Watching · {recentItem.progressPercent || 0}% done
-                </div>
-                <div className="text-sm font-bold text-[var(--text-primary)] truncate">
-                  {recentItem.title}
-                </div>
-                {recentItem.batchName && (
-                  <div className="text-[11px] text-[var(--text-tertiary)] truncate">
-                    {recentItem.batchName}
-                  </div>
-                )}
-              </div>
-            </button>
-          ) : (
-            <div className="flex items-center gap-2.5 text-sm text-[var(--text-secondary)] py-1">
-              <CalendarX2 className="h-5 w-5 text-[var(--text-tertiary)] shrink-0" />
-              <span>Today&apos;s live events have ended</span>
-            </div>
-          )}
-
-          <button
-            type="button"
-            onClick={() => onNavigateTab('weekly-schedule')}
-            className="h-11 w-full rounded-xl border border-[#5B5CE6] bg-transparent text-sm font-semibold text-[#5B5CE6] hover:bg-[#5B5CE6]/8 transition active:scale-[0.99]"
-          >
-            View Weekly Schedule
-          </button>
-        </section>
+        {/* Upcoming Events Section (matching reference card carousel) */}
+        <UpcomingEventsSection
+          activeBatch={activeBatch}
+          watchHistory={watchHistory}
+          onOpenWeeklySchedule={() => onNavigateTab('weekly-schedule')}
+          onResumeHistory={onResumeHistory}
+          onOpenBatch={onOpenBatch}
+          onPlayScheduledClass={onPlayScheduledClass}
+        />
 
         {/* My Study Zone 3-Column Grid (matching Screenshots 1 & 2) */}
         <section className="space-y-4">
@@ -472,6 +445,9 @@ export const StudyZoneView: React.FC<StudyZoneViewProps> = ({
 
         {/* Motivational Footer Line */}
         <footer className="pt-2 pb-4 space-y-1.5">
+          <div className="text-xs font-extrabold uppercase tracking-[0.12em] text-amber-500">
+            Happy New Year 2027
+          </div>
           <p className="font-display text-2xl sm:text-3xl font-bold leading-snug text-[var(--text-tertiary)]/75">
             Padhlo chahe kahi se,
             <br />
@@ -479,7 +455,7 @@ export const StudyZoneView: React.FC<StudyZoneViewProps> = ({
           </p>
           <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-secondary)] pt-1">
             <Heart className="h-3.5 w-3.5 fill-rose-500 text-rose-500" />
-            <span>From Study Cloud</span>
+            <span>From Study Cloud · 2027 Edition</span>
           </div>
         </footer>
       </div>

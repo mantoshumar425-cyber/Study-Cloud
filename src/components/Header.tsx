@@ -92,6 +92,9 @@ export const Header: React.FC<HeaderProps> = ({
             <span className="font-display text-base sm:text-[17px] font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap">
               Study Cloud
             </span>
+            <span className="hidden xs:inline-flex sm:inline-flex items-center rounded-md bg-gradient-to-r from-amber-400/20 to-yellow-300/20 px-1.5 py-0.5 text-[10px] font-extrabold tracking-wide text-amber-600 dark:text-amber-300 ring-1 ring-amber-400/35">
+              2027
+            </span>
           </button>
         </div>
 
